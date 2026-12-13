@@ -14,6 +14,9 @@ import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Cap Flutter's raster image cache to 16 MB (default 100 MB) for lean desktop RAM.
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 16 << 20;
+  PaintingBinding.instance.imageCache.maximumSize = 100;
   try {
     final model = await AppModel.load();
     runApp(Kazenlo(model));
@@ -105,28 +108,13 @@ class _ShellState extends State<Shell> {
               ? 14.0
               : 20.0;
 
-          final content = IndexedStack(
-            index: destination.index,
-            children: [
-              for (final page in Destination.values)
-                ExcludeFocus(
-                  excluding: page != destination,
-                  child: ExcludeSemantics(
-                    excluding: page != destination,
-                    child: switch (page) {
-                      Destination.overview => Overview(widget.model, visit),
-                      Destination.proxies => ProxiesPage(widget.model, visit),
-                      Destination.config => ConfigPage(widget.model, visit),
-                      Destination.connections => ConnectionsPage(widget.model),
-                      Destination.logs => LogsPage(
-                        widget.model,
-                        active: destination == page,
-                      ),
-                    },
-                  ),
-                ),
-            ],
-          );
+          final content = switch (destination) {
+            Destination.overview => Overview(widget.model, visit),
+            Destination.proxies => ProxiesPage(widget.model, visit),
+            Destination.config => ConfigPage(widget.model, visit),
+            Destination.connections => ConnectionsPage(widget.model),
+            Destination.logs => LogsPage(widget.model, active: true),
+          };
 
           return DecoratedBox(
             decoration: BoxDecoration(

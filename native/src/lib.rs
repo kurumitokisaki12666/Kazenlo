@@ -13,8 +13,12 @@ use std::panic::catch_unwind;
 use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
 use windows_sys::Win32::System::JobObjects::*;
+use windows_sys::Win32::System::ProcessStatus::{
+    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+};
 use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, OpenProcess, PROCESS_SYNCHRONIZE, WaitForSingleObject,
+    GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+    WaitForSingleObject,
 };
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -241,6 +245,40 @@ unsafe extern "C" fn kazenlo_dialog(input: *const c_char) -> *mut c_char {
     unsafe { json_call(input, dialog::choose) }
 }
 
+fn process_memory(raw: &str) -> Result<Value, String> {
+    #[derive(Deserialize)]
+    struct Request {
+        pid: u32,
+    }
+    let req: Request = serde_json::from_str(raw).map_err(|e| e.to_string())?;
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, req.pid) };
+    if handle.is_null() {
+        return Err(format!("无法查询进程 {} 的内存信息。", req.pid));
+    }
+    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+    counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+    let ok = unsafe {
+        K32GetProcessMemoryInfo(
+            handle,
+            (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
+            counters.cb,
+        )
+    };
+    unsafe { CloseHandle(handle) };
+    if ok == 0 {
+        return Err(format!("读取进程 {} 内存计数器失败。", req.pid));
+    }
+    Ok(json!({
+        "working_set_bytes": counters.WorkingSetSize as u64,
+        "private_bytes": counters.PrivateUsage as u64,
+    }))
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn kazenlo_memory(input: *const c_char) -> *mut c_char {
+    unsafe { json_call(input, process_memory) }
+}
+
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kazenlo_free(value: *mut c_char) {
     if !value.is_null() {
@@ -308,5 +346,12 @@ mod tests {
         assert!(parse(&text.replace("example.invalid", "-bad.invalid")).is_err());
         assert!(parse(&text.replace("192.0.2.0/24", "192.0.2.0/80")).is_err());
         assert!(parse(&text.replace("127.0.0.1:1080", "0.0.0.0:1080")).is_err());
+    }
+
+    #[test]
+    fn reads_current_process_memory() {
+        let info = process_memory(&json!({"pid": std::process::id()}).to_string()).unwrap();
+        assert!(info["working_set_bytes"].as_u64().unwrap() > 0);
+        assert!(info["private_bytes"].as_u64().unwrap() > 0);
     }
 }

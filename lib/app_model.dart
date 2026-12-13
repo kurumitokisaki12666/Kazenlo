@@ -32,7 +32,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const baseline = '0.2.6';
+  static const baseline = '0.2.7';
   static const logLimit = 1500;
   final NativeCore native;
   final Directory data;
@@ -81,6 +81,9 @@ class AppModel extends ChangeNotifier {
   int _lastUpBytes = 0;
   int _lastDownBytes = 0;
   DateTime? _lastTrafficAt;
+  int appMemoryBytes = 0;
+  int coreMemoryBytes = 0;
+  int get totalMemoryBytes => appMemoryBytes + coreMemoryBytes;
 
   final _history = ListQueue<CoreLog>();
   List<CoreLog> get history => _history.toList(growable: false);
@@ -232,9 +235,24 @@ class AppModel extends ChangeNotifier {
     return model;
   }
 
+  void _sampleMemory() {
+    final appMem = native.processMemory(pid);
+    if (appMem != null) {
+      appMemoryBytes = appMem.workingSetBytes;
+    }
+    final corePid = core.pid;
+    if (running && corePid != null) {
+      final coreMem = native.processMemory(corePid);
+      coreMemoryBytes = coreMem?.workingSetBytes ?? 0;
+    } else {
+      coreMemoryBytes = 0;
+    }
+  }
+
   void _onCoreChanged() {
     if (!running) {
       proxies = const {};
+      coreMemoryBytes = 0;
       traffic = const TrafficSnapshot(
         uploadTotal: 0,
         downloadTotal: 0,
@@ -251,10 +269,12 @@ class AppModel extends ChangeNotifier {
         wantSystemProxy = false;
       }
     }
+    _sampleMemory();
     notifyListeners();
   }
 
   void startUpdates() {
+    _sampleMemory();
     _updateTimer ??= Timer.periodic(
       const Duration(hours: 6),
       (_) => unawaited(checkUpdates()),
@@ -892,8 +912,12 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> _pollRuntime() async {
+    _sampleMemory();
     final api = _api;
-    if (api == null || !running) return;
+    if (api == null || !running) {
+      notifyListeners();
+      return;
+    }
     try {
       _recordTrafficSample(await api.getConnections());
       if (proxies.isEmpty) {
@@ -902,7 +926,9 @@ class AppModel extends ChangeNotifier {
         groupOrder = payload.groupOrder;
       }
       notifyListeners();
-    } catch (_) {}
+    } catch (_) {
+      notifyListeners();
+    }
   }
 
   Future<int> _allocateFreePort() async {

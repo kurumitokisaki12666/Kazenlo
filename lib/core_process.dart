@@ -51,6 +51,7 @@ class CoreProcess {
   String? error;
   _CoreRun? _current;
   bool get hasProcess => _current != null;
+  int? get pid => _current?.process.pid;
 
   /// Best local HTTP/Mixed proxy endpoint for Windows System Proxy.
   String? get systemProxyAddress {

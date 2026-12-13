@@ -9,6 +9,12 @@ import 'package:path/path.dart' as p;
 typedef _JsonNative = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _FreeNative = Void Function(Pointer<Utf8>);
 
+class ProcessMemory {
+  const ProcessMemory(this.workingSetBytes, this.privateBytes);
+  final int workingSetBytes;
+  final int privateBytes;
+}
+
 class NativeCore {
   NativeCore({String? bundledDirectory})
     : _library = DynamicLibrary.open(
@@ -34,6 +40,18 @@ class NativeCore {
 
   int? portError(String endpoint) =>
       _call('kazenlo_port', endpoint)['error_code'] as int?;
+
+  ProcessMemory? processMemory(int pid) {
+    try {
+      final map = _call('kazenlo_memory', jsonEncode({'pid': pid}));
+      return ProcessMemory(
+        (map['working_set_bytes'] as num?)?.toInt() ?? 0,
+        (map['private_bytes'] as num?)?.toInt() ?? 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
 
   Map<String, dynamic> importNodes(String raw, {String? existingYaml}) => _call(
     'kazenlo_import_nodes',

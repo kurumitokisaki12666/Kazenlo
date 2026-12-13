@@ -30,6 +30,11 @@ class Overview extends StatelessWidget {
     return '${(bytesPerSec / (1024 * 1024)).toStringAsFixed(2)} MB/s';
   }
 
+  static String _formatMemMb(int bytes) {
+    if (bytes <= 0) return '0.0 MB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
   @override
   Widget build(BuildContext context) {
     final core = model.core;
@@ -39,6 +44,12 @@ class Overview extends StatelessWidget {
     final primaryNode = model.proxyGroups.isNotEmpty
         ? (model.proxyGroups.first.now ?? model.applied.name)
         : model.applied.name;
+    final memTotalText = model.totalMemoryBytes > 0
+        ? _formatMemMb(model.totalMemoryBytes)
+        : '—';
+    final memDetailText = model.running
+        ? '内核 ${_formatMemMb(model.coreMemoryBytes)} · 界面 ${_formatMemMb(model.appMemoryBytes)}'
+        : '内核未运行 · 界面 ${_formatMemMb(model.appMemoryBytes)}';
 
     return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: 104),
@@ -53,6 +64,12 @@ class Overview extends StatelessWidget {
                 label: '当前配置 / 出口',
                 value: primaryNode,
                 isText: true,
+              ),
+              _StatChip(
+                label: '内存占用',
+                value: memTotalText,
+                subtitle: memDetailText,
+                width: 210,
               ),
               _StatChip(
                 label: '累计下载',
@@ -402,17 +419,31 @@ class _TrafficWaveformPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _TrafficWaveformPainter oldDelegate) => true;
+  bool shouldRepaint(covariant _TrafficWaveformPainter oldDelegate) {
+    if (downColor != oldDelegate.downColor ||
+        upColor != oldDelegate.upColor ||
+        gridColor != oldDelegate.gridColor ||
+        down.length != oldDelegate.down.length ||
+        up.length != oldDelegate.up.length) {
+      return true;
+    }
+    if (down.isEmpty) return false;
+    return down.last != oldDelegate.down.last || up.last != oldDelegate.up.last;
+  }
 }
 
 class _StatChip extends StatelessWidget {
   const _StatChip({
     required this.label,
     required this.value,
+    this.subtitle,
+    this.width,
     this.isText = false,
   });
   final String label;
   final String value;
+  final String? subtitle;
+  final double? width;
   final bool isText;
 
   @override
@@ -422,7 +453,7 @@ class _StatChip extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
         child: SizedBox(
-          width: isText ? 185 : 135,
+          width: width ?? (isText ? 185 : 135),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -439,6 +470,15 @@ class _StatChip extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                       ),
               ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 3),
+                Text(
+                  subtitle!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.bodySmall?.copyWith(fontSize: 11),
+                ),
+              ],
             ],
           ),
         ),
