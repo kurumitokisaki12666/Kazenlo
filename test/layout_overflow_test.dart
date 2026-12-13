@@ -45,6 +45,19 @@ void main() {
         expect(tester.takeException(), isNull);
       }
 
+      // No elevated adapter needed for navigation, focus and text scaling.
+      tester.view.physicalSize = const Size(1160, 760);
+      tester.view.devicePixelRatio = 1.5;
+      tester.platformDispatcher.textScaleFactorTestValue = 1.5;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(
+        tester.getBottomLeft(find.byTooltip('概览')).dy,
+        lessThanOrEqualTo(760 / 1.5),
+      );
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+
       // 520x680 @ 2.0x (narrow mobile-like viewport)
       tester.view.physicalSize = const Size(520, 680);
       tester.view.devicePixelRatio = 2.0;

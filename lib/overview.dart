@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -35,6 +36,46 @@ class Overview extends StatelessWidget {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  Future<void> _diagnose(BuildContext context, String endpoint) async {
+    final target = Uri.https('gemini.google.com', '/');
+    final result = (
+      probeConnection(target, null),
+      probeConnection(target, endpoint),
+    ).wait;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Gemini 连接检测'),
+        content: FutureBuilder<((String, bool), (String, bool))>(
+          builder: (context, snapshot) {
+            final values = snapshot.data;
+            if (values == null) {
+              return Text(
+                snapshot.hasError ? '请求失败，请稍后重试。' : '正在比较系统网络和本机代理，最多等待 6 秒…',
+              );
+            }
+            final (direct, proxy) = values;
+            final tip = proxy.$2 && !direct.$2
+                ? '本机代理可用。可尝试开启系统代理，再由你重新加载 Gemini。'
+                : proxy.$2 && direct.$2
+                ? '两条路径均可访问首页。此检测不验证账号或客户端登录。'
+                : '请检查当前节点、分流规则和 DNS。HTTP 错误响应表示已到达服务端。';
+            return SelectableText(
+              '系统网络（可能经过 TUN）  ${direct.$1}\n本机代理 $endpoint  ${proxy.$1}\n\n$tip',
+            );
+          },
+          future: result,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('关闭'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final core = model.core;
@@ -52,77 +93,100 @@ class Overview extends StatelessWidget {
         : '内核未运行 · 界面 ${_formatMemMb(model.appMemoryBytes)}';
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 104),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              _StatChip(
-                label: '当前配置 / 出口',
-                value: primaryNode,
-                isText: true,
-              ),
-              _StatChip(
-                label: '内存占用',
-                value: memTotalText,
-                subtitle: memDetailText,
-                width: 210,
-              ),
-              _StatChip(
-                label: '累计下载',
-                value: _formatBytes(model.traffic.downloadTotal),
-              ),
-              _StatChip(
-                label: '累计上传',
-                value: _formatBytes(model.traffic.uploadTotal),
-              ),
-              _StatChip(
-                label: '活跃连接',
-                value: '${model.traffic.activeConnections}',
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          // Real-time traffic waveform chart + Traffic Takeover controls
           LayoutBuilder(
             builder: (context, constraints) {
+              final dark = Theme.of(context).brightness == Brightness.dark;
+              final blue = colors.accent;
+              final orange = dark
+                  ? const Color(0xffffae68)
+                  : const Color(0xffad4800);
               final chartCard = Panel(
                 child: Padding(
-                  padding: const EdgeInsets.all(18),
+                  padding: const EdgeInsets.all(20),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Wrap(
-                        spacing: 12,
-                        runSpacing: 4,
                         alignment: WrapAlignment.spaceBetween,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text('实时流量波形', style: theme.titleMedium),
+                          Text('网络活动', style: theme.titleMedium),
                           Text(
-                            '↓ ${_formatRate(model.downBytesPerSec)}  ·  ↑ ${_formatRate(model.upBytesPerSec)}',
-                            style: Desk.mono.copyWith(
-                              fontSize: 12,
-                              color: colors.good,
+                            model.sampled
+                                ? '最近 60 秒'
+                                : model.running
+                                ? '等待采样'
+                                : '内核未运行',
+                            style: theme.bodySmall,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _Metric(
+                              '↓ 下载',
+                              model.sampled
+                                  ? _formatRate(model.downBytesPerSec)
+                                  : '—',
+                              blue,
+                            ),
+                          ),
+                          Expanded(
+                            child: _Metric(
+                              '↑ 上传',
+                              model.sampled
+                                  ? _formatRate(model.upBytesPerSec)
+                                  : '—',
+                              orange,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 8),
                       SizedBox(
-                        height: 136,
+                        height: 76,
                         child: CustomPaint(
-                          painter: _TrafficWaveformPainter(
-                            down: model.downSpeedHistory,
-                            up: model.upSpeedHistory,
-                            downColor: colors.good,
-                            upColor: colors.accent,
-                            gridColor: colors.line,
+                          painter: _TrafficBars(
+                            model,
+                            blue,
+                            dark
+                                ? const Color(0xffffae68)
+                                : const Color(0xffef812d),
+                            colors.line,
                           ),
                         ),
+                      ),
+                      const Divider(height: 24),
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: [
+                          _Metric(
+                            '累计下载',
+                            _formatBytes(model.traffic.downloadTotal),
+                            colors.muted,
+                            small: true,
+                          ),
+                          _Metric(
+                            '累计上传',
+                            _formatBytes(model.traffic.uploadTotal),
+                            colors.muted,
+                            small: true,
+                          ),
+                          _Metric(
+                            '活跃连接',
+                            '${model.traffic.activeConnections}',
+                            colors.muted,
+                            small: true,
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -135,7 +199,26 @@ class Overview extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text('路由模式与流量接管', style: theme.titleMedium),
+                      Text('网络与出口', style: theme.titleMedium),
+                      const SizedBox(height: 10),
+                      Text(
+                        model.applied.name,
+                        style: theme.bodySmall,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 12),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          alignment: Alignment.centerLeft,
+                        ),
+                        onPressed: () => visit(Destination.proxies),
+                        icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+                        label: Text(
+                          primaryNode,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
                       const SizedBox(height: 12),
                       SingleChildScrollView(
                         scrollDirection: Axis.horizontal,
@@ -147,7 +230,7 @@ class Overview extends StatelessWidget {
                           ],
                           selected: {model.routeMode},
                           showSelectedIcon: false,
-                          onSelectionChanged: model.busy
+                          onSelectionChanged: model.busy || core.apiUrl == null
                               ? null
                               : (values) => unawaited(
                                   model.setRouteMode(values.single),
@@ -170,15 +253,13 @@ class Overview extends StatelessWidget {
                                 value: model.systemProxy,
                                 onChanged: model.busy
                                     ? null
-                                    : (val) => unawaited(
-                                        model.setSystemProxy(val),
-                                      ),
+                                    : (val) =>
+                                          unawaited(model.setSystemProxy(val)),
                               ),
                             ],
                           ),
                           Tooltip(
-                            message:
-                                '全局 TUN 虚拟网卡：自动接管系统 TCP/UDP/DNS 流量并绑定物理出口防回环，退出自动清理路由。',
+                            message: '通过虚拟网卡接管流量，实际范围取决于配置和系统路由。',
                             child: Wrap(
                               spacing: 8,
                               runSpacing: 4,
@@ -189,37 +270,46 @@ class Overview extends StatelessWidget {
                                   value: model.tunEnabled,
                                   onChanged: model.busy
                                       ? null
-                                      : (val) => unawaited(
-                                          model.setTunMode(val),
-                                        ),
+                                      : (val) =>
+                                            unawaited(model.setTunMode(val)),
                                 ),
                               ],
                             ),
                           ),
                         ],
                       ),
+                      const Divider(height: 20),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          alignment: Alignment.centerLeft,
+                        ),
+                        onPressed: model.busy || core.systemProxyAddress == null
+                            ? null
+                            : () =>
+                                  _diagnose(context, core.systemProxyAddress!),
+                        icon: const Icon(Icons.network_check_rounded, size: 18),
+                        label: const Text('检测 Gemini 连接'),
+                      ),
                     ],
                   ),
                 ),
               );
 
-              if (constraints.maxWidth >= 760) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(flex: 3, child: chartCard),
-                    const SizedBox(width: 16),
-                    Expanded(flex: 2, child: controlCard),
-                  ],
+              if (constraints.maxWidth >= 686) {
+                return IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(flex: 11, child: chartCard),
+                      const SizedBox(width: 16),
+                      Expanded(flex: 9, child: controlCard),
+                    ],
+                  ),
                 );
               }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  chartCard,
-                  const SizedBox(height: 14),
-                  controlCard,
-                ],
+                children: [chartCard, const SizedBox(height: 14), controlCard],
               );
             },
           ),
@@ -263,7 +353,18 @@ class Overview extends StatelessWidget {
           const SizedBox(height: 18),
           Semantics(
             header: true,
-            child: Text('监听入口（回环保护 + 随机鉴权）', style: theme.titleMedium),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 12,
+              runSpacing: 4,
+              children: [
+                Text('监听入口', style: theme.titleMedium),
+                Text(
+                  '内存 $memTotalText  ·  $memDetailText',
+                  style: theme.bodySmall,
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 10),
           Panel(
@@ -271,7 +372,7 @@ class Overview extends StatelessWidget {
               children: [
                 if (core.mixed != null ||
                     (core.socks == null && core.http == null)) ...[
-                  _Endpoint('Mixed (SOCKS5 + HTTP)', core.mixed),
+                  _Endpoint('Mixed · SOCKS5 / HTTP', core.mixed),
                   if (core.socks != null ||
                       core.http != null ||
                       core.apiUrl != null)
@@ -279,15 +380,13 @@ class Overview extends StatelessWidget {
                 ],
                 if (core.socks != null) ...[
                   _Endpoint('SOCKS5', core.socks),
-                  if (core.http != null || core.apiUrl != null)
-                    const Divider(),
+                  if (core.http != null || core.apiUrl != null) const Divider(),
                 ],
                 if (core.http != null) ...[
                   _Endpoint('HTTP CONNECT', core.http),
                   if (core.apiUrl != null) const Divider(),
                 ],
-                if (core.apiUrl != null)
-                  _Endpoint('Clash Control API', core.apiUrl),
+                if (core.apiUrl != null) _Endpoint('控制接口', core.apiUrl),
               ],
             ),
           ),
@@ -303,7 +402,10 @@ class Overview extends StatelessWidget {
                     runSpacing: 10,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Text('内置内核 AvenRoute v${model.version}', style: Desk.mono),
+                      Text(
+                        '内置内核 AvenRoute v${model.version}',
+                        style: Desk.mono,
+                      ),
                       OutlinedButton.icon(
                         onPressed: model.checking || model.busy
                             ? null
@@ -335,155 +437,108 @@ class Overview extends StatelessWidget {
   }
 }
 
-class _TrafficWaveformPainter extends CustomPainter {
-  _TrafficWaveformPainter({
-    required this.down,
-    required this.up,
-    required this.downColor,
-    required this.upColor,
-    required this.gridColor,
-  });
+class _Metric extends StatelessWidget {
+  const _Metric(this.label, this.value, this.color, {this.small = false});
+  final String label, value;
+  final Color color;
+  final bool small;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(
+        label,
+        style: TextStyle(
+          color: color,
+          fontSize: 12.5,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      const SizedBox(height: 4),
+      Text(
+        value,
+        style: TextStyle(
+          fontSize: small ? 16 : 24,
+          fontWeight: FontWeight.w700,
+          color: Desk.of(context).ink,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    ],
+  );
+}
 
-  final List<double> down;
-  final List<double> up;
-  final Color downColor;
-  final Color upColor;
-  final Color gridColor;
+class _TrafficBars extends CustomPainter {
+  _TrafficBars(this.model, this.blue, this.orange, this.line)
+    : revision = model.sampleRevision;
+  final AppModel model;
+  final Color blue, orange, line;
+  final int revision;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final gridPaint = Paint()
-      ..color = gridColor
-      ..strokeWidth = 1;
-    for (var i = 1; i <= 3; i++) {
-      final y = size.height * i / 4;
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    final mid = size.height / 2;
+    final paint = Paint()..color = line;
+    canvas.drawLine(Offset(0, mid), Offset(size.width, mid), paint);
+    final down = model.downSpeedHistory, up = model.upSpeedHistory;
+    final step = size.width / down.length;
+    double maxRate = 1;
+    for (var i = 0; i < down.length; i++) {
+      maxRate = math.max(maxRate, math.max(down[i], up[i]));
     }
-
-    double peak = 1024;
-    for (final v in down) {
-      peak = math.max(peak, v);
-    }
-    for (final v in up) {
-      peak = math.max(peak, v);
-    }
-
-    _drawSeries(canvas, size, down, peak, downColor);
-    _drawSeries(canvas, size, up, peak, upColor);
-  }
-
-  void _drawSeries(
-    Canvas canvas,
-    Size size,
-    List<double> values,
-    double peak,
-    Color color,
-  ) {
-    if (values.length < 2) return;
-    final line = Path();
-    final fill = Path();
-    for (var i = 0; i < values.length; i++) {
-      final x = size.width * i / (values.length - 1);
-      final ratio = (values[i] / peak).clamp(0.0, 1.0);
-      final y = size.height - 6 - ratio * (size.height - 14);
-      if (i == 0) {
-        line.moveTo(x, y);
-        fill.moveTo(x, size.height);
-        fill.lineTo(x, y);
-      } else {
-        line.lineTo(x, y);
-        fill.lineTo(x, y);
+    paint
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = math.min(4, step * .52);
+    for (var i = 0; i < down.length; i++) {
+      final x = (i + .5) * step;
+      if (down[i] > 0) {
+        canvas.drawLine(
+          Offset(x, mid - 4),
+          Offset(x, mid - 4 - (mid - 7) * down[i] / maxRate),
+          paint..color = blue,
+        );
+      }
+      if (up[i] > 0) {
+        canvas.drawLine(
+          Offset(x, mid + 4),
+          Offset(x, mid + 4 + (mid - 7) * up[i] / maxRate),
+          paint..color = orange,
+        );
       }
     }
-    fill
-      ..lineTo(size.width, size.height)
-      ..close();
-
-    final fillPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          color.withValues(alpha: 0.28),
-          color.withValues(alpha: 0.0),
-        ],
-      ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
-    canvas.drawPath(fill, fillPaint);
-
-    final strokePaint = Paint()
-      ..color = color
-      ..strokeWidth = 2.0
-      ..style = PaintingStyle.stroke
-      ..strokeJoin = StrokeJoin.round;
-    canvas.drawPath(line, strokePaint);
   }
 
   @override
-  bool shouldRepaint(covariant _TrafficWaveformPainter oldDelegate) {
-    if (downColor != oldDelegate.downColor ||
-        upColor != oldDelegate.upColor ||
-        gridColor != oldDelegate.gridColor ||
-        down.length != oldDelegate.down.length ||
-        up.length != oldDelegate.up.length) {
-      return true;
-    }
-    if (down.isEmpty) return false;
-    return down.last != oldDelegate.down.last || up.last != oldDelegate.up.last;
-  }
+  bool shouldRepaint(_TrafficBars old) =>
+      old.revision != revision ||
+      old.blue != blue ||
+      old.orange != orange ||
+      old.model != model;
 }
 
-class _StatChip extends StatelessWidget {
-  const _StatChip({
-    required this.label,
-    required this.value,
-    this.subtitle,
-    this.width,
-    this.isText = false,
-  });
-  final String label;
-  final String value;
-  final String? subtitle;
-  final double? width;
-  final bool isText;
+Future<(String, bool)> probeConnection(Uri uri, String? proxy) async {
+  final client = HttpClient()
+    ..findProxy = (_) => proxy == null ? 'DIRECT' : 'PROXY $proxy';
+  Future<int> status() async {
+    final req = await client.getUrl(uri);
+    req.followRedirects = false;
+    final res = await req.close();
+    return res.statusCode;
+  }
 
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context).textTheme;
-    return Panel(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
-        child: SizedBox(
-          width: width ?? (isText ? 185 : 135),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(label, style: theme.bodySmall),
-              const SizedBox(height: 5),
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: isText
-                    ? theme.titleMedium
-                    : Desk.mono.copyWith(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                      ),
-              ),
-              if (subtitle != null) ...[
-                const SizedBox(height: 3),
-                Text(
-                  subtitle!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.bodySmall?.copyWith(fontSize: 11),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
+  try {
+    final code = await status().timeout(const Duration(seconds: 6));
+    return ('HTTP $code', code >= 200 && code < 400);
+  } on TimeoutException {
+    return ('连接超时', false);
+  } on HandshakeException {
+    return ('TLS 握手失败', false);
+  } on SocketException catch (e) {
+    return (e.message.contains('lookup') ? '域名解析失败' : '无法建立连接', false);
+  } on IOException {
+    return ('请求失败', false);
+  } finally {
+    client.close(force: true);
   }
 }
 
@@ -557,10 +612,7 @@ class _EndpointState extends State<_Endpoint> {
               _feedback == '已复制' ? Icons.check : Icons.copy_outlined,
               size: 15,
             ),
-            label: Semantics(
-              liveRegion: true,
-              child: Text(_feedback ?? '复制'),
-            ),
+            label: Semantics(liveRegion: true, child: Text(_feedback ?? '复制')),
           );
           if (constraints.maxWidth < 435) {
             return Column(

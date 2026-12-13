@@ -27,7 +27,6 @@ class Desk {
       warn,
       bad;
 
-  /// User-locked design spec: 22px corner radius, liquid glass surface, #7c5cff accent.
   static const radius = 22.0;
   static const radiusSm = 14.0;
   static const gap = 12.0;
@@ -42,28 +41,28 @@ class Desk {
   static const dark = Desk(
     Color(0xff0b0e14),
     Color(0xff101520),
-    Color(0xb8161c28),
+    Color(0xff171d28),
     Color(0xffeef2f8),
     Color(0xff94a3b8),
     Color(0x1fffffff),
-    Color(0xff7c5cff),
-    Color(0x2e7c5cff),
+    Color(0xff82b3ff),
+    Color(0x293d82ff),
     Color(0xff2dd4bf),
     Color(0xfff59e0b),
     Color(0xfff43f5e),
   );
 
   static const light = Desk(
-    Color(0xfff3f5fa),
+    Color(0xfff1f4fa),
     Color(0xffe9eef7),
-    Color(0xd4ffffff),
+    Color(0xffffffff),
     Color(0xff111827),
     Color(0xff526077),
     Color(0x1f0f172a),
-    Color(0xff6d4aff),
-    Color(0x1f6d4aff),
-    Color(0xff0d9488),
-    Color(0xffd97706),
+    Color(0xff1358cc),
+    Color(0x171358cc),
+    Color(0xff08745d),
+    Color(0xff994900),
     Color(0xffe11d48),
   );
 
@@ -77,10 +76,13 @@ class Desk {
     final colors = brightness == Brightness.dark ? dark : light;
     final scheme =
         ColorScheme.fromSeed(
-          seedColor: const Color(0xff7c5cff),
+          seedColor: const Color(0xff82b3ff),
           brightness: brightness,
         ).copyWith(
           primary: colors.accent,
+          onPrimary: brightness == Brightness.dark
+              ? const Color(0xff0b1628)
+              : Colors.white,
           surface: colors.panel,
           onSurface: colors.ink,
           onSurfaceVariant: colors.muted,
@@ -132,9 +134,9 @@ class Desk {
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.disabled)
                 ? colors.muted
-                : Colors.white,
+                : scheme.onPrimary,
           ),
-          overlayColor: overlay(Colors.white),
+          overlayColor: overlay(scheme.onPrimary),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -247,29 +249,12 @@ class Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Desk.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final r = borderRadius ?? Desk.radius;
-    final base = fillColor ?? colors.panel;
     return ClipRRect(
       borderRadius: BorderRadius.circular(r),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: fillColor,
-          gradient: fillColor == null
-              ? LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: isDark
-                      ? [
-                          Color.lerp(base, const Color(0xffffffff), 0.045)!,
-                          base,
-                        ]
-                      : [
-                          base,
-                          Color.lerp(base, const Color(0xff0f172a), 0.025)!,
-                        ],
-                )
-              : null,
+          color: fillColor ?? colors.panel,
           borderRadius: BorderRadius.circular(r),
           border: Border.all(color: borderColor ?? colors.line),
         ),

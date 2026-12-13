@@ -20,7 +20,7 @@ class ConnectionsPage extends StatelessWidget {
     final list = model.traffic.connections;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 104),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

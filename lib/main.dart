@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -107,7 +106,9 @@ class _ShellState extends State<Shell> {
       body: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 780;
-          final compact = constraints.maxWidth < 460;
+          final compact =
+              constraints.maxWidth < 460 ||
+              MediaQuery.textScalerOf(context).scale(14) > 19;
           final inset = wide
               ? 32.0
               : compact
@@ -123,212 +124,153 @@ class _ShellState extends State<Shell> {
           };
 
           return DecoratedBox(
-            decoration: BoxDecoration(
-              color: colors.canvas,
-              gradient: isDark
-                  ? const RadialGradient(
-                      center: Alignment(-0.75, -0.95),
-                      radius: 1.35,
-                      colors: [
-                        Color(0x307c5cff),
-                        Color(0x142dd4bf),
-                        Color(0xff0b0e14),
-                      ],
-                      stops: [0.0, 0.42, 1.0],
-                    )
-                  : const RadialGradient(
-                      center: Alignment(-0.75, -0.95),
-                      radius: 1.35,
-                      colors: [
-                        Color(0x1c7c5cff),
-                        Color(0x102dd4bf),
-                        Color(0xfff3f5fa),
-                      ],
-                      stops: [0.0, 0.45, 1.0],
-                    ),
-            ),
+            decoration: BoxDecoration(color: colors.canvas),
             child: FocusTraversalGroup(
-              child: Stack(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Minimal frosted top bar
-                      Container(
-                        padding: EdgeInsets.symmetric(
-                          horizontal: inset,
-                          vertical: 11,
+                  // Header
+                  Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: inset,
+                      vertical: 11,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border(bottom: BorderSide(color: colors.line)),
+                    ),
+                    child: Row(
+                      children: [
+                        Image.asset(
+                          'assets/app_icon.png',
+                          width: 26,
+                          height: 26,
+                          filterQuality: FilterQuality.high,
                         ),
-                        decoration: BoxDecoration(
-                          border: Border(
-                            bottom: BorderSide(color: colors.line),
+                        const SizedBox(width: 9),
+                        if (constraints.maxWidth > 340)
+                          Text(
+                            'Kazenlo',
+                            style: TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w700,
+                              color: colors.ink,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                        if (!compact) ...[
+                          const SizedBox(width: 12),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: statusColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(99),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.circle, size: 7, color: statusColor),
+                                const SizedBox(width: 6),
+                                Text(
+                                  core.phase == CorePhase.running
+                                      ? '运行中'
+                                      : core.phase.label,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: statusColor,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const Spacer(),
+                        IconButton(
+                          tooltip: isDark ? '切换浅色主题' : '切换深色主题',
+                          onPressed: widget.model.busy
+                              ? null
+                              : () => unawaited(
+                                  widget.model.setTheme(
+                                    isDark ? ThemeMode.light : ThemeMode.dark,
+                                  ),
+                                ),
+                          icon: Icon(
+                            isDark
+                                ? Icons.light_mode_outlined
+                                : Icons.dark_mode_outlined,
+                            size: 19,
                           ),
                         ),
-                        child: Row(
-                          children: [
-                            Image.asset(
-                              'assets/app_icon.png',
-                              width: 26,
-                              height: 26,
-                              filterQuality: FilterQuality.high,
+                        const SizedBox(width: 6),
+                        FilledButton.icon(
+                          onPressed: widget.model.busy
+                              ? null
+                              : widget.model.toggleCore,
+                          style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 34),
+                            padding: EdgeInsets.symmetric(
+                              horizontal: compact ? 10 : 14,
+                              vertical: 6,
                             ),
-                            const SizedBox(width: 9),
-                            Flexible(
-                              child: Text(
-                                'Kazenlo',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                  color: colors.ink,
-                                  letterSpacing: -0.3,
-                                ),
-                              ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(99),
                             ),
-                            if (!compact) ...[
-                              const SizedBox(width: 12),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 10,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: statusColor.withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(99),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      Icons.circle,
-                                      size: 7,
-                                      color: statusColor,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      core.phase == CorePhase.running
-                                          ? 'AvenRoute v${widget.model.version}'
-                                          : core.phase.label,
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                        color: statusColor,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                            const Spacer(),
-                            IconButton(
-                              tooltip: isDark ? '切换浅色主题' : '切换深色主题',
-                              onPressed: widget.model.busy
-                                  ? null
-                                  : () => unawaited(
-                                      widget.model.setTheme(
-                                        isDark
-                                            ? ThemeMode.light
-                                            : ThemeMode.dark,
-                                      ),
-                                    ),
-                              icon: Icon(
-                                isDark
-                                    ? Icons.light_mode_outlined
-                                    : Icons.dark_mode_outlined,
-                                size: 19,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            FilledButton.icon(
-                              onPressed: widget.model.busy
-                                  ? null
-                                  : widget.model.toggleCore,
-                              style: FilledButton.styleFrom(
-                                minimumSize: const Size(0, 34),
-                                padding: EdgeInsets.symmetric(
-                                  horizontal: compact ? 10 : 14,
-                                  vertical: 6,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(99),
-                                ),
-                              ),
-                              icon: Icon(
-                                core.hasProcess
-                                    ? Icons.stop_rounded
-                                    : Icons.play_arrow_rounded,
-                                size: 17,
-                              ),
-                              label: Text(
-                                core.hasProcess ? '停止' : '启动',
-                                style: const TextStyle(fontSize: 12.5),
-                              ),
-                            ),
-                          ],
+                          ),
+                          icon: Icon(
+                            core.hasProcess
+                                ? Icons.stop_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 17,
+                          ),
+                          label: Text(
+                            core.hasProcess ? '停止' : '启动',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
                         ),
-                      ),
-                      // Main full-width content area
-                      Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(inset, 18, inset, 0),
-                          child: content,
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                  // Floating Liquid-Glass Bottom Dock
-                  Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 14,
+                  // Main full-width content area
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(inset, 18, inset, 0),
+                      child: content,
+                    ),
+                  ),
+                  // Reserve space so the dock never covers scrolling controls.
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
                     child: Center(
                       child: ConstrainedBox(
                         constraints: BoxConstraints(
                           maxWidth: constraints.maxWidth - 24,
                         ),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(99),
-                          child: BackdropFilter(
-                            filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? const Color(0xd6161c28)
-                                    : const Color(0xe8ffffff),
-                                borderRadius: BorderRadius.circular(99),
-                                border: Border.all(
-                                  color: colors.line.withValues(alpha: 0.22),
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: Colors.black.withValues(
-                                      alpha: isDark ? 0.45 : 0.12,
-                                    ),
-                                    blurRadius: 28,
-                                    offset: const Offset(0, 10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 7,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.panel,
+                            borderRadius: BorderRadius.circular(99),
+                            border: Border.all(color: colors.line),
+                          ),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (final page in Destination.values)
+                                  _DockItem(
+                                    label: page.label,
+                                    icon: page.icon,
+                                    selected: destination == page,
+                                    onTap: () => visit(page),
                                   ),
-                                ],
-                              ),
-                              child: SingleChildScrollView(
-                                scrollDirection: Axis.horizontal,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    for (final page in Destination.values)
-                                      _DockItem(
-                                        label: page.label,
-                                        icon: page.icon,
-                                        selected: destination == page,
-                                        onTap: () => visit(page),
-                                      ),
-                                  ],
-                                ),
-                              ),
+                              ],
                             ),
                           ),
                         ),
@@ -372,8 +314,7 @@ class _DockItem extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             borderRadius: BorderRadius.circular(99),
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
+            child: Container(
               padding: EdgeInsets.symmetric(
                 horizontal: selected ? 15 : 12,
                 vertical: 9,
@@ -388,16 +329,18 @@ class _DockItem extends StatelessWidget {
                   Icon(
                     icon,
                     size: 19,
-                    color: selected ? Colors.white : colors.muted,
+                    color: selected
+                        ? Theme.of(context).colorScheme.onPrimary
+                        : colors.muted,
                   ),
                   if (selected) ...[
                     const SizedBox(width: 7),
                     Text(
                       label,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: Colors.white,
+                        color: Theme.of(context).colorScheme.onPrimary,
                       ),
                     ),
                   ],
