@@ -17,6 +17,16 @@ class LogsPage extends StatefulWidget {
 }
 
 class _LogsPageState extends State<LogsPage> {
+  @override
+  void initState() {
+    super.initState();
+    widget.model.logRevision.addListener(_refresh);
+  }
+
+  void _refresh() {
+    if (widget.active && _frozen == null) setState(() {});
+  }
+
   final _scroll = ScrollController();
   LogSource? _source;
   String _query = '';
@@ -89,6 +99,7 @@ class _LogsPageState extends State<LogsPage> {
 
   @override
   void dispose() {
+    widget.model.logRevision.removeListener(_refresh);
     _scroll.dispose();
     _copyTimer?.cancel();
     super.dispose();
@@ -102,7 +113,7 @@ class _LogsPageState extends State<LogsPage> {
     final entries = _filtered(_rendered);
     if (widget.active && _frozen == null) _jumpToLatest();
     return Padding(
-      padding: const EdgeInsets.only(bottom: 88),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

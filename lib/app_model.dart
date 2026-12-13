@@ -19,6 +19,11 @@ class CoreRelease {
   final String path;
 }
 
+class LogRevision extends ValueNotifier<int> {
+  LogRevision() : super(0);
+  bool get observed => hasListeners;
+}
+
 class AppModel extends ChangeNotifier {
   AppModel._(
     this.native,
@@ -32,7 +37,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const baseline = '0.3.0';
+  static const baseline = '0.3.1';
   static const logLimit = 1500;
   final NativeCore native;
   final Directory data;
@@ -46,7 +51,9 @@ class AppModel extends ChangeNotifier {
   late Profile applied;
   List<StoredProfile> profiles = [];
   String? activeProfileId;
-  Map<String, String> selectedProxies = {};
+  final _selections = <String, Map<String, String>>{};
+  Map<String, String> get selectedProxies =>
+      _selections.putIfAbsent(activeProfileId ?? '', () => {});
   ThemeMode theme = ThemeMode.dark;
   final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.dark);
   var version = baseline;
@@ -75,18 +82,30 @@ class AppModel extends ChangeNotifier {
     downloadTotal: 0,
     activeConnections: 0,
   );
-  final List<double> downSpeedHistory = List<double>.filled(30, 0, growable: true);
-  final List<double> upSpeedHistory = List<double>.filled(30, 0, growable: true);
+  final List<double> downSpeedHistory = List<double>.filled(
+    30,
+    0,
+    growable: true,
+  );
+  final List<double> upSpeedHistory = List<double>.filled(
+    30,
+    0,
+    growable: true,
+  );
   double downBytesPerSec = 0;
   double upBytesPerSec = 0;
   int _lastUpBytes = 0;
   int _lastDownBytes = 0;
   DateTime? _lastTrafficAt;
+  int sampleRevision = 0;
+  bool get sampled => _lastTrafficAt != null;
   int appMemoryBytes = 0;
   int coreMemoryBytes = 0;
   int get totalMemoryBytes => appMemoryBytes + coreMemoryBytes;
 
   final _history = ListQueue<CoreLog>();
+  Timer? _logTimer;
+  final logRevision = LogRevision();
   List<CoreLog> get history => _history.toList(growable: false);
   bool get dirty => draft != saved;
   bool get unapplied => draft != applied;
@@ -113,9 +132,27 @@ class AppModel extends ChangeNotifier {
     return ordered;
   }
 
-  ClashApiClient? get _api => core.apiUrl == null
-      ? null
-      : ClashApiClient(core.apiUrl!, secret: _activeSecret);
+  ClashApiClient? _controller;
+  ClashApiClient? _batch;
+  bool _compatibleReload = false;
+  bool _polling = false;
+  bool _disposed = false;
+  ClashApiClient? get _api {
+    final url = core.apiUrl;
+    if (!running || url == null || _disposed) return null;
+    return _controller ??= ClashApiClient(url, secret: _activeSecret);
+  }
+
+  void _resetSession() {
+    _controller?.dispose();
+    _controller = null;
+    _compatibleReload = false;
+    _stopBatch();
+    proxies = const {};
+    groupOrder = const [];
+    liveDelays.clear();
+    liveDelayErrors.clear();
+  }
 
   File _executable(String version) => version == baseline
       ? File(p.join(bin, 'AvenRoute.exe'))
@@ -193,8 +230,16 @@ class AppModel extends ChangeNotifier {
               .toList();
         }
         model.activeProfileId = json['activeProfileId'] as String?;
-        if (json['selectedProxies'] is Map) {
-          model.selectedProxies = (json['selectedProxies'] as Map).map(
+        if (json['profileSelections'] is Map) {
+          for (final entry in (json['profileSelections'] as Map).entries) {
+            if (entry.value is Map) {
+              model._selections[entry.key.toString()] =
+                  Map<String, String>.from(entry.value as Map);
+            }
+          }
+        } else if (json['selectedProxies'] is Map) {
+          model._selections[model.activeProfileId ??
+              ''] = (json['selectedProxies'] as Map).map(
             (k, v) => MapEntry(k.toString(), v.toString()),
           );
         }
@@ -224,14 +269,13 @@ class AppModel extends ChangeNotifier {
       );
       model.profiles = [migrated];
       model.activeProfileId = migrated.id;
+      final legacy = model._selections.remove('');
+      if (legacy != null) model._selections[migrated.id] = legacy;
     }
     try {
       final rec = native.recoverSystemProxy(model._sysProxyBackupPath);
       if (rec['recovered'] == true) {
-        model._log(
-          LogSource.system,
-          '检测到上次异常退出残留的系统代理，已自动恢复原有 Windows 代理设置。',
-        );
+        model._log(LogSource.system, '检测到上次异常退出残留的系统代理，已自动恢复原有 Windows 代理设置。');
       }
     } catch (error) {
       model._log(LogSource.system, '启动恢复系统代理检查失败：$error');
@@ -256,7 +300,12 @@ class AppModel extends ChangeNotifier {
 
   void _onCoreChanged() {
     if (!running) {
-      proxies = const {};
+      _resetSession();
+      _lastTrafficAt = null;
+      downBytesPerSec = upBytesPerSec = 0;
+      sampleRevision++;
+      downSpeedHistory.fillRange(0, downSpeedHistory.length, 0);
+      upSpeedHistory.fillRange(0, upSpeedHistory.length, 0);
       coreMemoryBytes = 0;
       traffic = const TrafficSnapshot(
         uploadTotal: 0,
@@ -265,10 +314,7 @@ class AppModel extends ChangeNotifier {
       );
       if (systemProxy && !_restartingCore) {
         try {
-          native.setSystemProxy(
-            enable: false,
-            statePath: _sysProxyBackupPath,
-          );
+          native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
         } catch (_) {}
         systemProxy = false;
         wantSystemProxy = false;
@@ -298,6 +344,10 @@ class AppModel extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _resetSession();
+    _logTimer?.cancel();
+    logRevision.dispose();
     _updateTimer?.cancel();
     _pollTimer?.cancel();
     themeNotifier.dispose();
@@ -327,7 +377,12 @@ class AppModel extends ChangeNotifier {
   void _log(LogSource source, String text) {
     if (_history.length == logLimit) _history.removeFirst();
     _history.add(CoreLog(source, text));
-    notifyListeners();
+    if (!_disposed && logRevision.observed) {
+      _logTimer ??= Timer(const Duration(milliseconds: 150), () {
+        _logTimer = null;
+        logRevision.value++;
+      });
+    }
   }
 
   Future<void> _persist({
@@ -338,7 +393,6 @@ class AppModel extends ChangeNotifier {
     List<StoredProfile>? profiles,
     String? activeProfileId,
     bool updateActiveId = false,
-    Map<String, String>? selectedProxies,
   }) async {
     final temp = File(p.join(data.path, 'settings-$pid.tmp'));
     await temp.writeAsString(
@@ -351,7 +405,11 @@ class AppModel extends ChangeNotifier {
         'activeProfileId': updateActiveId
             ? activeProfileId
             : this.activeProfileId,
-        'selectedProxies': selectedProxies ?? this.selectedProxies,
+        'profileSelections': {
+          if (_selections.containsKey('')) '': _selections[''],
+          for (final item in profiles ?? this.profiles)
+            if (_selections.containsKey(item.id)) item.id: _selections[item.id],
+        },
       }),
       flush: true,
     );
@@ -359,7 +417,7 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> _operation(Future<void> Function() action) async {
-    if (busy) return;
+    if (busy || _disposed) return;
     busy = true;
     notifyListeners();
     try {
@@ -474,7 +532,9 @@ class AppModel extends ChangeNotifier {
     var replacedEnable = false;
     for (final line in lines) {
       final trimmed = line.trim();
-      if (!line.startsWith(' ') && !line.startsWith('\t') && trimmed.isNotEmpty) {
+      if (!line.startsWith(' ') &&
+          !line.startsWith('\t') &&
+          trimmed.isNotEmpty) {
         if (inTun && !replacedEnable) {
           out.add('  enable: $enable');
           replacedEnable = true;
@@ -508,71 +568,24 @@ class AppModel extends ChangeNotifier {
 
   Future<void> setTunMode(bool enable) => _operation(() async {
     if (!draft.isYaml) {
-      throw const FormatException('TUN 模式需要 Mihomo YAML 配置。请先在「配置」页导入订阅或新建 YAML。');
-    }
-    final previousDraft = draft;
-    final previousApplied = applied;
-    final wasRunning = running;
-    final next = Profile(draft.name, _setYamlTunEnable(draft.text, enable));
-
-    if (!enable) {
-      draft = next;
-      final updatedProfiles = _syncActiveProfileText(next);
-      await _persist(saved: next, profiles: updatedProfiles);
-      profiles = updatedProfiles;
-      saved = next;
-      await _applyProfileInternal(next, autoStart: wasRunning);
-      configurationMessage = '已关闭 TUN 虚拟网卡。';
-      return;
-    }
-
-    // Attempt to start core with TUN enabled and verify actual adapter readiness
-    applyFailure = null;
-    if (core.hasProcess) await core.stop();
-    try {
-      await _launch(next, version);
-    } catch (error) {
-      applyFailure = 'TUN 启动失败：${_message(error)}';
-      configurationMessage = applyFailure;
-      await _restore(previousApplied, version, wasRunning);
-      return;
-    }
-
-    final ready = await core.waitForTunReady();
-    if (!ready) {
-      final reason =
-          core.tunError ?? '虚拟网卡未就绪（请确认程序目录存在 wintun.dll 并以管理员身份运行）。';
-      applyFailure = 'TUN 虚拟网卡启动失败：$reason';
-      configurationMessage = applyFailure;
-      _log(LogSource.system, applyFailure!);
-      // Roll back to non-TUN profile so regular proxy remains usable
-      final rollback = Profile(
-        previousDraft.name,
-        _setYamlTunEnable(previousDraft.text, false),
+      throw const FormatException(
+        'TUN 模式需要 Mihomo YAML 配置。请先在「配置」页导入订阅或新建 YAML。',
       );
-      draft = rollback;
-      saved = rollback;
-      applied = rollback;
-      await _persist(saved: rollback, applied: rollback);
-      if (core.hasProcess) await core.stop();
-      if (wasRunning) {
-        try {
-          await _launch(rollback, version);
-          await refreshRuntimeState(restoreSelections: true);
-        } catch (_) {}
-      }
-      return;
     }
-
-    draft = next;
-    final updatedProfiles = _syncActiveProfileText(next);
-    await _persist(saved: next, applied: next, profiles: updatedProfiles);
-    profiles = updatedProfiles;
-    saved = next;
-    applied = next;
-    await refreshRuntimeState(restoreSelections: true);
-    configurationMessage = 'TUN 虚拟网卡已就绪（${core.tunDevice}）。';
-    _log(LogSource.system, configurationMessage!);
+    final next = Profile(draft.name, _setYamlTunEnable(draft.text, enable));
+    await _applyProfileInternal(
+      next,
+      autoStart: enable,
+      library: _syncActiveProfileText(next),
+      targetId: activeProfileId,
+      requestedTun: enable,
+    );
+    if (applyFailure == null) {
+      configurationMessage = enable
+          ? 'TUN 虚拟网卡已就绪（${core.tunDevice}）。'
+          : '已关闭 TUN 虚拟网卡。';
+      _log(LogSource.system, configurationMessage!);
+    }
   });
 
   Future<void> setRouteMode(String mode) async {
@@ -584,6 +597,7 @@ class AppModel extends ChangeNotifier {
     }
     try {
       await api.patchMode(mode);
+      if (api != _controller) return;
       routeMode = mode;
       _log(LogSource.system, '已切换运行模式为：$mode');
       notifyListeners();
@@ -593,31 +607,51 @@ class AppModel extends ChangeNotifier {
     }
   }
 
-  Future<void> selectProxy(String groupName, String memberName) async {
-    final api = _api;
-    if (api == null || !running) return;
-    try {
-      await api.selectProxy(groupName, memberName);
-      selectedProxies[groupName] = memberName;
-      unawaited(_persist(selectedProxies: selectedProxies));
-      proxyMessage = '已将「$groupName」切换为「$memberName」。';
-      await refreshRuntimeState();
-    } catch (error) {
-      proxyMessage = '切换节点失败：${_message(error)}';
-      notifyListeners();
-    }
+  Future<void> selectProxy(String groupName, String memberName) =>
+      _operation(() async {
+        final api = _api;
+        if (api == null || !running) return;
+        try {
+          await api.selectProxy(groupName, memberName);
+          selectedProxies[groupName] = memberName;
+          await _persist();
+          proxyMessage = '已将「$groupName」切换为「$memberName」。';
+          await refreshRuntimeState();
+        } catch (error) {
+          proxyMessage = '切换节点失败：${_message(error)}';
+          notifyListeners();
+        }
+      });
+
+  void _stopBatch() {
+    _batch?.dispose();
+    _batch = null;
+    testingDelays = false;
   }
 
-  Future<bool> testDelay(String proxyName, {bool notify = true}) async {
-    final api = _api;
-    if (api == null || !running) return false;
+  void cancelDelayTests() {
+    _stopBatch();
+    proxyMessage = '已停止测速，保留已完成的结果。';
+    notifyListeners();
+  }
+
+  Future<bool> testDelay(
+    String proxyName, {
+    bool notify = true,
+    ClashApiClient? batch,
+  }) async {
+    final api = batch ?? _api;
+    if (api == null || (busy && batch == null) || !running) return false;
+    bool current() => batch != null ? batch == _batch : api == _controller;
     try {
       final ms = await api.testDelay(proxyName);
+      if (!current()) return false;
       liveDelays[proxyName] = ms;
       liveDelayErrors.remove(proxyName);
       if (notify) notifyListeners();
       return ms != null && ms >= 0;
     } catch (error) {
+      if (!current()) return false;
       liveDelays[proxyName] = -1;
       liveDelayErrors[proxyName] = _message(error);
       if (notify) notifyListeners();
@@ -627,45 +661,41 @@ class AppModel extends ChangeNotifier {
 
   Future<void> testGroupDelays(String groupName) async {
     final group = proxies[groupName];
-    if (group == null || testingDelays || !running) return;
+    final api = _api;
+    if (group == null || testingDelays || busy || api == null) return;
+    final targets = group.all.where((m) => m != 'REJECT').toSet().toList();
+    if (targets.isEmpty) return;
+    final batch = _batch = ClashApiClient(api.baseUrl, secret: api.secret);
     testingDelays = true;
-    proxyMessage = '正在测速「$groupName」…';
+    proxyMessage = '测速 0 / ${targets.length}';
     notifyListeners();
-    try {
-      final targets = group.all.where((m) => m != 'REJECT').toList();
-      var okCount = 0;
-      var failCount = 0;
-      var cursor = 0;
-      var lastNotify = DateTime.now();
-
-      void maybeNotify() {
-        final now = DateTime.now();
-        if (now.difference(lastNotify).inMilliseconds >= 150) {
-          lastNotify = now;
+    var done = 0, ok = 0, cursor = 0;
+    final sinceUpdate = Stopwatch()..start();
+    Future<void> worker() async {
+      while (batch == _batch && cursor < targets.length) {
+        final target = targets[cursor++];
+        final success = await testDelay(target, notify: false, batch: batch);
+        if (batch != _batch) return;
+        done++;
+        if (success) ok++;
+        if (sinceUpdate.elapsedMilliseconds >= 150) {
+          sinceUpdate.reset();
+          proxyMessage = '测速 $done / ${targets.length} · 已连通 $ok';
           notifyListeners();
         }
       }
+    }
 
-      final workerCount = min(12, targets.length);
-      Future<void> worker() async {
-        while (cursor < targets.length && running) {
-          final target = targets[cursor++];
-          final ok = await testDelay(target, notify: false);
-          if (ok) {
-            okCount++;
-          } else {
-            failCount++;
-          }
-          maybeNotify();
-        }
-      }
-
-      await Future.wait(List.generate(workerCount, (_) => worker()));
-      proxyMessage =
-          '「$groupName」测速完成：成功 $okCount / 失败 $failCount（悬停失败卡片可查看原因）。';
+    try {
+      await Future.wait(
+        List.generate(min(20, targets.length), (_) => worker()),
+      );
     } finally {
-      testingDelays = false;
-      notifyListeners();
+      if (_batch == batch) {
+        _stopBatch();
+        proxyMessage = '「$groupName」测速完成，成功 $ok，失败 ${done - ok}。';
+        notifyListeners();
+      }
     }
   }
 
@@ -674,26 +704,18 @@ class AppModel extends ChangeNotifier {
       (item) => item.id == id,
       orElse: () => throw const FormatException('找不到目标配置。'),
     );
-    final previousDraft = draft;
-    final previousSaved = saved;
-    final previousActiveId = activeProfileId;
     final next = target.toProfile();
-    await _applyProfileInternal(next, autoStart: true);
+    if (activeProfileId == id && running && next == applied && !dirty) return;
+    configurationMessage = '正在切换到「${target.name}」…';
+    notifyListeners();
+    await _applyProfileInternal(
+      next,
+      autoStart: true,
+      library: profiles,
+      targetId: id,
+    );
     if (applyFailure == null) {
-      draft = next;
-      saved = next;
-      activeProfileId = target.id;
-      await _persist(
-        saved: next,
-        applied: next,
-        activeProfileId: target.id,
-        updateActiveId: true,
-      );
       configurationMessage = '已切换并应用配置「${target.name}」。';
-    } else {
-      draft = previousDraft;
-      saved = previousSaved;
-      activeProfileId = previousActiveId;
     }
   });
 
@@ -719,50 +741,35 @@ class AppModel extends ChangeNotifier {
     );
     final nextList = [...profiles];
     nextList[index] = updated;
-    profiles = nextList;
-
     if (activeProfileId == updated.id) {
-      final nextProfile = updated.toProfile();
-      draft = nextProfile;
-      saved = nextProfile;
-      await _persist(saved: nextProfile, profiles: nextList);
-      await _applyProfileInternal(nextProfile, autoStart: running);
+      await _applyProfileInternal(
+        updated.toProfile(),
+        library: nextList,
+        targetId: updated.id,
+      );
+      if (applyFailure != null) return;
     } else {
       await _persist(profiles: nextList);
+      profiles = nextList;
     }
     configurationMessage = '订阅「${updated.name}」刷新成功（共 $added 个节点）。';
   });
 
   Future<void> deleteProfile(String id) => _operation(() async {
     final nextList = profiles.where((item) => item.id != id).toList();
-    profiles = nextList;
     if (activeProfileId == id) {
-      if (nextList.isNotEmpty) {
-        final fallback = nextList.first;
-        activeProfileId = fallback.id;
-        draft = fallback.toProfile();
-        saved = draft;
-        await _persist(
-          saved: draft,
-          profiles: nextList,
-          activeProfileId: fallback.id,
-          updateActiveId: true,
-        );
-        await _applyProfileInternal(draft, autoStart: running);
-      } else {
-        activeProfileId = null;
-        draft = exampleYaml;
-        saved = exampleYaml;
-        await _persist(
-          saved: exampleYaml,
-          profiles: nextList,
-          activeProfileId: null,
-          updateActiveId: true,
-        );
-      }
+      final fallback = nextList.firstOrNull;
+      await _applyProfileInternal(
+        fallback?.toProfile() ?? exampleYaml,
+        library: nextList,
+        targetId: fallback?.id,
+      );
+      if (applyFailure != null) return;
     } else {
       await _persist(profiles: nextList);
+      profiles = nextList;
     }
+    _selections.remove(id);
     configurationMessage = '已删除配置。';
   });
 
@@ -793,22 +800,28 @@ class AppModel extends ChangeNotifier {
     );
     final nextProfiles = [stored, ...profiles];
     final next = stored.toProfile();
-    profiles = nextProfiles;
-    activeProfileId = stored.id;
-    draft = next;
-    await _persist(
-      saved: next,
-      profiles: nextProfiles,
-      activeProfileId: stored.id,
-      updateActiveId: true,
-    );
-    saved = next;
+    if (applyNow) {
+      await _applyProfileInternal(
+        next,
+        autoStart: true,
+        library: nextProfiles,
+        targetId: stored.id,
+      );
+      if (applyFailure != null) return;
+    } else {
+      await _persist(
+        saved: next,
+        profiles: nextProfiles,
+        activeProfileId: stored.id,
+        updateActiveId: true,
+      );
+      profiles = nextProfiles;
+      activeProfileId = stored.id;
+      draft = saved = next;
+    }
     final warnSuffix = warnings.isEmpty ? '' : '\n${warnings.join('\n')}';
     proxyMessage = '成功导入 $added 个节点。$warnSuffix';
     configurationMessage = proxyMessage;
-    if (applyNow) {
-      await _applyProfileInternal(next, autoStart: true);
-    }
   });
 
   Future<void> importSubscriptionUrl(
@@ -857,38 +870,46 @@ class AppModel extends ChangeNotifier {
     }
 
     final next = stored.toProfile();
-    profiles = nextProfiles;
-    activeProfileId = stored.id;
-    draft = next;
-    await _persist(
-      saved: next,
-      profiles: nextProfiles,
-      activeProfileId: stored.id,
-      updateActiveId: true,
-    );
-    saved = next;
+    if (applyNow) {
+      await _applyProfileInternal(
+        next,
+        autoStart: true,
+        library: nextProfiles,
+        targetId: stored.id,
+      );
+      if (applyFailure != null) return;
+    } else {
+      await _persist(
+        saved: next,
+        profiles: nextProfiles,
+        activeProfileId: stored.id,
+        updateActiveId: true,
+      );
+      profiles = nextProfiles;
+      activeProfileId = stored.id;
+      draft = saved = next;
+    }
     final warnSuffix = warnings.isEmpty ? '' : '\n${warnings.join('\n')}';
     configurationMessage = '已从订阅导入「$name」（共 $added 个节点）。$warnSuffix';
     proxyMessage = configurationMessage;
-    if (applyNow) {
-      await _applyProfileInternal(next, autoStart: true);
-    }
   });
 
   Future<void> refreshRuntimeState({bool restoreSelections = false}) async {
     final api = _api;
     if (api == null || !running) return;
     try {
-      final cfg = await api.getConfigs();
+      final (cfg, payload) = await (api.getConfigs(), api.getProxies()).wait;
+      if (_controller != api) return;
+      _compatibleReload = cfg['compatible-reload'] == true;
       if (cfg['mode'] is String) {
         routeMode = cfg['mode'] as String;
       }
-      final payload = await api.getProxies();
       proxies = payload.proxies;
       groupOrder = payload.groupOrder;
       if (restoreSelections && selectedProxies.isNotEmpty) {
         var restoredAny = false;
         for (final entry in selectedProxies.entries) {
+          if (_controller != api) return;
           final group = proxies[entry.key];
           if (group != null &&
               group.isGroup &&
@@ -902,13 +923,18 @@ class AppModel extends ChangeNotifier {
         }
         if (restoredAny) {
           final updated = await api.getProxies();
+          if (_controller != api) return;
           proxies = updated.proxies;
           groupOrder = updated.groupOrder;
         }
       }
-      traffic = await api.getConnections();
-      notifyListeners();
-    } catch (_) {}
+      if (_controller == api) notifyListeners();
+    } catch (error) {
+      if (_controller == api) {
+        proxyMessage = '读取运行状态失败：${_message(error)}';
+        notifyListeners();
+      }
+    }
   }
 
   void _recordTrafficSample(TrafficSnapshot next) {
@@ -930,6 +956,7 @@ class AppModel extends ChangeNotifier {
     }
     _lastDownBytes = next.downloadTotal;
     _lastUpBytes = next.uploadTotal;
+    sampleRevision++;
     _lastTrafficAt = now;
     traffic = next;
   }
@@ -947,22 +974,28 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> _pollRuntime() async {
+    if (_polling || _disposed || _restartingCore) return;
     _sampleMemory();
     final api = _api;
-    if (api == null || !running) {
+    if (api == null) {
       notifyListeners();
       return;
     }
+    _polling = true;
     try {
-      _recordTrafficSample(await api.getConnections());
-      if (proxies.isEmpty) {
-        final payload = await api.getProxies();
-        proxies = payload.proxies;
-        groupOrder = payload.groupOrder;
-      }
-      notifyListeners();
+      final next = await api.getConnections();
+      if (_controller != api) return;
+      _recordTrafficSample(next);
+      if (proxies.isEmpty) await refreshRuntimeState();
+      if (_controller == api) notifyListeners();
     } catch (_) {
-      notifyListeners();
+      if (_controller == api) {
+        _lastTrafficAt = null;
+        downBytesPerSec = upBytesPerSec = 0;
+        notifyListeners();
+      }
+    } finally {
+      _polling = false;
     }
   }
 
@@ -981,10 +1014,25 @@ class AppModel extends ChangeNotifier {
     ).join();
   }
 
-  Future<String> _prepareYamlForLaunch(String text, ParsedConfig parsed) async {
+  Future<String> _prepareYamlForLaunch(
+    String text,
+    ParsedConfig parsed, {
+    bool reload = false,
+  }) async {
     var updated = text.startsWith('\uFEFF') ? text.substring(1) : text;
     final bindHost = parsed.allowLan ? '0.0.0.0' : '127.0.0.1';
-    if (parsed.mixedPort > 0) {
+    final active = reload
+        ? ParsedConfig.fromMap(native.parse(applied.text))
+        : null;
+    if (reload &&
+        parsed.mixedPort > 0 &&
+        parsed.mixedPort == active?.mixedPort &&
+        core.mixed != null) {
+      updated = updated.replaceFirst(
+        RegExp(r'^mixed-port\s*:.*$', multiLine: true),
+        'mixed-port: ${core.mixed!.split(':').last}',
+      );
+    } else if (!reload && parsed.mixedPort > 0) {
       final err = native.portError('$bindHost:${parsed.mixedPort}');
       if (err == 10048 || err == 10013) {
         final free = await _allocateFreePort();
@@ -1006,7 +1054,10 @@ class AppModel extends ChangeNotifier {
           ? (int.tryParse(ctrl.substring(colonIdx + 1)) ?? 9090)
           : 9090;
       var changedCtrl = rawHost != '127.0.0.1' && rawHost != 'localhost';
-      if (port > 0) {
+      if (reload && ctrl == active?.externalController && core.apiUrl != null) {
+        port = Uri.parse(core.apiUrl!).port;
+        changedCtrl = true;
+      } else if (!reload && port > 0) {
         final err = native.portError('127.0.0.1:$port');
         if (err == 10048 || err == 10013) {
           final free = await _allocateFreePort();
@@ -1026,8 +1077,10 @@ class AppModel extends ChangeNotifier {
       }
       // Enforce loopback-only + per-session random secret if config omits one
       if (parsed.secret == null || parsed.secret!.isEmpty) {
-        final generated = _generateApiSecret();
-        _activeSecret = generated;
+        final generated = reload
+            ? (_activeSecret ?? _generateApiSecret())
+            : _generateApiSecret();
+        if (!reload) _activeSecret = generated;
         if (RegExp(r'^secret\s*:.*$', multiLine: true).hasMatch(updated)) {
           updated = updated.replaceFirst(
             RegExp(r'^secret\s*:.*$', multiLine: true),
@@ -1062,44 +1115,112 @@ class AppModel extends ChangeNotifier {
     }
   }
 
+  Future<bool> _reload(Profile candidate, ParsedConfig parsed) async {
+    final api = _api;
+    if (api == null ||
+        !_compatibleReload ||
+        !parsed.isYaml ||
+        !applied.isYaml) {
+      return false;
+    }
+    final snapshot = File(p.join(data.path, 'switch-$pid.yaml'));
+    final text = await _prepareYamlForLaunch(
+      candidate.text,
+      parsed,
+      reload: true,
+    );
+    try {
+      await snapshot.writeAsString(text, flush: true);
+      final switched = await api.reloadCompatible(snapshot.path);
+      if (api != _controller) throw StateError('切换期间内核已退出。');
+      return switched;
+    } finally {
+      try {
+        await snapshot.delete();
+      } on FileSystemException {
+        _log(LogSource.system, '无法删除切换临时文件。');
+      }
+    }
+  }
+
   Future<void> _applyProfileInternal(
     Profile candidate, {
     bool autoStart = false,
+    bool? requestedTun,
+    List<StoredProfile>? library,
+    String? targetId,
   }) async {
     final previous = applied;
-    final wasRunning = running || autoStart;
+    final wasRunning = running;
     final keepSysProxy = wantSystemProxy;
     _restartingCore = true;
+    _stopBatch();
+    proxyMessage = null;
+    bool changed = false;
     try {
-      if (core.hasProcess) await core.stop();
-      liveDelays.clear();
-      liveDelayErrors.clear();
-      await _launch(candidate, version);
-      if (!wasRunning) {
-        await core.stop();
+      final parsed = ParsedConfig.fromMap(native.parse(candidate.text));
+      final hot = requestedTun == null && await _reload(candidate, parsed);
+      changed = true;
+      if (hot) {
+        _resetSession();
+        _log(LogSource.system, '已热切换配置，保留当前连接。');
       } else {
-        await refreshRuntimeState(restoreSelections: true);
+        if (core.hasProcess) await core.stop();
+        await _launch(candidate, version);
+        if (requestedTun == true && !await core.waitForTunReady()) {
+          throw FormatException(
+            core.tunError ?? 'TUN 未就绪，请检查管理员权限和 wintun.dll。',
+          );
+        }
+        if (requestedTun == false && tunEnabled) {
+          throw const FormatException('TUN 仍处于启用状态。');
+        }
+        if (!wasRunning && !autoStart) await core.stop();
       }
-      await _persist(applied: candidate);
+      if (!hot && keepSysProxy && running) _restoreSystemProxy();
+      await _persist(
+        applied: candidate,
+        saved: library == null ? null : candidate,
+        profiles: library,
+        activeProfileId: targetId,
+        updateActiveId: library != null,
+      );
+      if (library != null) {
+        profiles = library;
+        activeProfileId = targetId;
+        draft = saved = candidate;
+      }
       applied = candidate;
       applyFailure = null;
       configurationMessage = '已应用配置。';
-      if (keepSysProxy && running && core.systemProxyAddress != null) {
-        native.setSystemProxy(
-          enable: true,
-          server: core.systemProxyAddress,
-          statePath: _sysProxyBackupPath,
-        );
-        systemProxy = true;
-      }
+      proxyMessage = null;
+      if (running) await refreshRuntimeState(restoreSelections: true);
     } catch (error) {
-      applyFailure = '应用失败。${_message(error)}';
-      await _restore(previous, version, wasRunning);
+      final action = requestedTun == null ? '应用' : '切换 TUN';
+      applyFailure = '$action失败。${_message(error)}';
+      // A lost reply may follow a successful swap. Re-establish the last
+      // committed policy, but leave an explicitly rejected reload untouched.
+      if (changed || error is IOException || error is TimeoutException) {
+        if (!wasRunning && core.hasProcess) await core.stop();
+        await _restore(previous, version, wasRunning);
+      }
       configurationMessage = applyFailure;
       proxyMessage = applyFailure;
     } finally {
       _restartingCore = false;
+      if (!running && systemProxy) _onCoreChanged();
     }
+  }
+
+  void _restoreSystemProxy() {
+    final address = core.systemProxyAddress;
+    if (address == null) throw const FormatException('系统代理需要 HTTP 或 Mixed 入口。');
+    native.setSystemProxy(
+      enable: true,
+      server: address,
+      statePath: _sysProxyBackupPath,
+    );
+    systemProxy = true;
   }
 
   Future<void> apply() => _operation(() async {
@@ -1126,6 +1247,8 @@ class AppModel extends ChangeNotifier {
     try {
       if (core.hasProcess) await core.stop();
       await _launch(previous, previousVersion);
+      if (wantSystemProxy) _restoreSystemProxy();
+      await refreshRuntimeState(restoreSelections: true);
       applyFailure = '$applyFailure\n已恢复上一份可用配置和内核。';
     } catch (error) {
       applyFailure = '$applyFailure\n恢复失败。${_message(error)}';
@@ -1144,7 +1267,7 @@ class AppModel extends ChangeNotifier {
         current,
         p.join(data.path, 'kernels'),
       );
-      if (version != current) return;
+      if (_disposed || version != current) return;
       if (result['available'] == true) {
         update = CoreRelease(
           result['version'] as String,
@@ -1160,7 +1283,7 @@ class AppModel extends ChangeNotifier {
       _log(LogSource.system, '检查更新失败。${_message(error)}');
     } finally {
       checking = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 

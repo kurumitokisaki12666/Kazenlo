@@ -57,11 +57,51 @@ class ProxiesPayload {
   final List<String> groupOrder;
 }
 
+class ControllerError implements Exception {
+  const ControllerError(this.status, this.message);
+  final int status;
+  final String message;
+  @override
+  String toString() => message;
+}
+
 class ClashApiClient {
   ClashApiClient(this.baseUrl, {this.secret});
 
   final String baseUrl;
   final String? secret;
+  final _client = HttpClient()
+    ..idleTimeout = const Duration(seconds: 8)
+    ..connectionTimeout = const Duration(seconds: 3)
+    ..maxConnectionsPerHost = 20
+    ..findProxy = (_) => 'DIRECT';
+
+  HttpClient? _poll;
+  HttpClient get _pollClient => _poll ??= (HttpClient()
+    ..maxConnectionsPerHost = 1
+    ..idleTimeout = const Duration(seconds: 8)
+    ..connectionTimeout = const Duration(seconds: 3)
+    ..findProxy = (_) => 'DIRECT');
+
+  void dispose() {
+    _poll?.close(force: true);
+    _client.close(force: true);
+  }
+
+  Future<bool> reloadCompatible(String path) async {
+    try {
+      await _request(
+        'PUT',
+        '/configs?compatible=1',
+        body: {'path': path},
+        timeout: const Duration(seconds: 35),
+      );
+      return true;
+    } on ControllerError catch (e) {
+      if (e.status == 409) return false;
+      rethrow;
+    }
+  }
 
   Future<Map<String, dynamic>> getConfigs() async {
     final res = await _request('GET', '/configs');
@@ -167,38 +207,39 @@ class ClashApiClient {
     Map<String, dynamic>? body,
     Duration timeout = const Duration(seconds: 4),
   }) async {
-    final client = HttpClient()..connectionTimeout = timeout;
-    client.findProxy = (_) => 'DIRECT';
-    try {
-      final uri = Uri.parse('$baseUrl$path');
-      final req = await client.openUrl(method, uri).timeout(timeout);
-      if (secret != null && secret!.isNotEmpty) {
-        req.headers.set('Authorization', 'Bearer $secret');
-      }
-      if (body != null) {
-        final payload = utf8.encode(jsonEncode(body));
-        req.headers.contentType = ContentType.json;
-        req.contentLength = payload.length;
-        req.add(payload);
-      }
-      final resp = await req.close().timeout(timeout);
-      final raw = await resp.transform(utf8.decoder).join().timeout(timeout);
-      if (resp.statusCode >= 400) {
-        String detail = raw.trim();
-        try {
-          final parsed = jsonDecode(raw);
-          if (parsed is Map && parsed['message'] is String) {
-            detail = (parsed['message'] as String).trim();
-          }
-        } catch (_) {}
-        throw FormatException(
-          detail.isNotEmpty ? detail : 'Clash API HTTP ${resp.statusCode}',
-        );
-      }
-      if (raw.trim().isEmpty) return null;
-      return jsonDecode(raw);
-    } finally {
-      client.close(force: true);
+    final uri = Uri.parse('$baseUrl$path');
+    final polling = method == 'GET' && path == '/connections';
+    final client = polling ? _pollClient : _client;
+    final req = await client.openUrl(method, uri).timeout(timeout);
+    req.followRedirects = false;
+    if (polling) {
+      req.headers.set('X-Kazenlo-Poll', '1');
     }
+    if (secret != null && secret!.isNotEmpty) {
+      req.headers.set('Authorization', 'Bearer $secret');
+    }
+    if (body != null) {
+      final payload = utf8.encode(jsonEncode(body));
+      req.headers.contentType = ContentType.json;
+      req.contentLength = payload.length;
+      req.add(payload);
+    }
+    final resp = await req.close().timeout(timeout);
+    final raw = await resp.transform(utf8.decoder).join().timeout(timeout);
+    if (resp.statusCode >= 300) {
+      String detail = raw.trim();
+      try {
+        final parsed = jsonDecode(raw);
+        if (parsed is Map && parsed['message'] is String) {
+          detail = (parsed['message'] as String).trim();
+        }
+      } catch (_) {}
+      throw ControllerError(
+        resp.statusCode,
+        detail.isNotEmpty ? detail : 'Clash API HTTP ${resp.statusCode}',
+      );
+    }
+    if (raw.trim().isEmpty) return null;
+    return jsonDecode(raw);
   }
 }

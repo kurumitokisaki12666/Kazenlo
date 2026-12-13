@@ -254,7 +254,7 @@ class _ConfigPageState extends State<ConfigPage> {
         notice != null && (notice.contains('失败') || notice.contains('无法'));
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 104),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -404,7 +404,10 @@ class _ConfigPageState extends State<ConfigPage> {
             children: [
               Semantics(
                 header: true,
-                child: Text('当前配置编辑 · ${model.draft.name}', style: theme.titleMedium),
+                child: Text(
+                  '当前配置编辑 · ${model.draft.name}',
+                  style: theme.titleMedium,
+                ),
               ),
               Wrap(
                 spacing: 8,
@@ -456,7 +459,12 @@ class _ConfigPageState extends State<ConfigPage> {
                   ),
                 ),
                 if (summary != null) ...[
-                  Text('Mixed：${summary.mixedPort}', style: theme.bodySmall),
+                  Text(
+                    summary.mixedPort == 0
+                        ? 'Mixed 端口见概览'
+                        : 'Mixed：${summary.mixedPort}',
+                    style: theme.bodySmall,
+                  ),
                   Text('节点：${summary.proxyCount}', style: theme.bodySmall),
                   Text('策略组：${summary.groupCount}', style: theme.bodySmall),
                   Text('规则：${summary.ruleCount}', style: theme.bodySmall),
@@ -587,10 +595,7 @@ class _ConfigPageState extends State<ConfigPage> {
                               header: true,
                               child: Text('分流规则', style: theme.titleMedium),
                             ),
-                            Text(
-                              '从上到下匹配，第一条命中的规则生效。',
-                              style: theme.bodySmall,
-                            ),
+                            Text('从上到下匹配，第一条命中的规则生效。', style: theme.bodySmall),
                           ],
                         ),
                         OutlinedButton.icon(
@@ -737,7 +742,9 @@ class _ProfileCard extends StatelessWidget {
             Row(
               children: [
                 Icon(
-                  isRemote ? Icons.cloud_done_outlined : Icons.description_outlined,
+                  isRemote
+                      ? Icons.cloud_done_outlined
+                      : Icons.description_outlined,
                   size: 18,
                   color: active ? colors.accent : colors.muted,
                 ),

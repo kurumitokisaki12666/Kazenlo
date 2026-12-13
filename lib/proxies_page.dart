@@ -58,7 +58,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
     final errorBanner = model.applyFailure;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 104),
+      padding: const EdgeInsets.only(bottom: 8),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -113,14 +113,23 @@ class _ProxiesPageState extends State<ProxiesPage> {
                   if (activeGroup != null)
                     FilledButton.icon(
                       onPressed: model.testingDelays
+                          ? model.cancelDelayTests
+                          : model.busy
                           ? null
                           : () => model.testGroupDelays(activeGroup!.name),
-                      icon: const Icon(Icons.bolt_rounded, size: 17),
-                      label: Text(model.testingDelays ? '测速中…' : '测速'),
+                      icon: Icon(
+                        model.testingDelays
+                            ? Icons.stop_rounded
+                            : Icons.bolt_rounded,
+                        size: 17,
+                      ),
+                      label: Text(model.testingDelays ? '停止测速' : '测速'),
                     ),
                   IconButton(
                     tooltip: '刷新节点状态',
-                    onPressed: model.running ? model.refreshRuntimeState : null,
+                    onPressed: model.running && !model.busy
+                        ? model.refreshRuntimeState
+                        : null,
                     icon: const Icon(Icons.refresh_rounded, size: 20),
                   ),
                 ],
@@ -289,9 +298,7 @@ class _GroupPill extends StatelessWidget {
         decoration: BoxDecoration(
           color: selected ? colors.accent : colors.panel,
           borderRadius: BorderRadius.circular(99),
-          border: Border.all(
-            color: selected ? colors.accent : colors.line,
-          ),
+          border: Border.all(color: selected ? colors.accent : colors.line),
         ),
         child: Text(
           label,
@@ -337,7 +344,9 @@ class _NodeCard extends StatelessWidget {
       return '握手失败';
     }
     if (lower.contains('dns') || lower.contains('resolve')) return 'DNS失败';
-    if (lower.contains('refused') || lower.contains('unreachable')) return '连接拒绝';
+    if (lower.contains('refused') || lower.contains('unreachable')) {
+      return '连接拒绝';
+    }
     if (lower.contains('status') || lower.contains('non-http')) return '状态异常';
     if (lower.contains('unsupported')) return '未支持';
     return '失败';

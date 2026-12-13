@@ -100,10 +100,20 @@ class CoreProcess {
     changed();
     _CoreRun? run;
     try {
-      final process = await Process.start(executable.path, [
-        snapshot.path,
-      ], workingDirectory: executable.parent.path);
-      run = _CoreRun(process, expectApi: config.externalController != null);
+      final stopFile = File(
+        '${snapshot.path}.${DateTime.now().microsecondsSinceEpoch}.stop',
+      );
+      final process = await Process.start(
+        executable.path,
+        [snapshot.path],
+        workingDirectory: executable.parent.path,
+        environment: {'AVENROUTE_STOP_FILE': stopFile.path},
+      );
+      run = _CoreRun(
+        process,
+        stopFile,
+        expectApi: config.externalController != null,
+      );
       _current = run;
       log(LogSource.system, '已启动内核进程 PID ${process.pid}');
       unawaited(_read(process.stdout, LogSource.stdout, run));
@@ -181,7 +191,9 @@ class CoreProcess {
           const tunMarker = 'TUN disabled:';
           final markerIndex = line.indexOf(tunMarker);
           if (markerIndex >= 0) {
-            run.tunError = line.substring(markerIndex + tunMarker.length).trim();
+            run.tunError = line
+                .substring(markerIndex + tunMarker.length)
+                .trim();
             if (_current == run) {
               tunError = run.tunError;
               tunDevice = null;
@@ -248,6 +260,23 @@ class CoreProcess {
   }
 
   Future<void> _terminate(_CoreRun run) async {
+    if (!run.exited.isCompleted && run.ready.isCompleted) {
+      try {
+        await run.stopFile.writeAsString('stop');
+        await run.exited.future.timeout(const Duration(seconds: 2));
+        return;
+      } on TimeoutException {
+        log(LogSource.system, '内核未响应停止请求，正在强制退出。');
+      } on FileSystemException catch (error) {
+        log(LogSource.system, '无法发送停止请求：$error');
+      } finally {
+        try {
+          await run.stopFile.delete();
+        } on FileSystemException {
+          /* already gone */
+        }
+      }
+    }
     run.process.kill();
     await run.exited.future.timeout(const Duration(seconds: 5));
   }
@@ -291,9 +320,10 @@ class CoreProcess {
 }
 
 class _CoreRun {
-  _CoreRun(this.process, {this.expectApi = false});
+  _CoreRun(this.process, this.stopFile, {this.expectApi = false});
 
   final Process process;
+  final File stopFile;
   final bool expectApi;
   final ready = Completer<void>();
   final tunSettled = Completer<void>();
