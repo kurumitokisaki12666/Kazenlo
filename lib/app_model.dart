@@ -114,8 +114,8 @@ class AppModel extends ChangeNotifier {
       : ClashApiClient(core.apiUrl!, secret: _activeSecret);
 
   File _executable(String version) => version == baseline
-      ? File(p.join(bin, 'avenroute.exe'))
-      : File(p.join(data.path, 'kernels', version, 'avenroute.exe'));
+      ? File(p.join(bin, 'AvenRoute.exe'))
+      : File(p.join(data.path, 'kernels', version, 'AvenRoute.exe'));
 
   static Future<AppModel> load({
     String? bundledDirectory,
@@ -454,7 +454,8 @@ class AppModel extends ChangeNotifier {
         ..add('tun:')
         ..add('  enable: $enable')
         ..add('  device: AvenRoute')
-        ..add('  auto-route: true');
+        ..add('  mtu: 1500')
+        ..add('  auto-route: false');
     }
     return '${out.join('\n')}\n';
   }
@@ -505,6 +506,8 @@ class AppModel extends ChangeNotifier {
       );
       draft = rollback;
       saved = rollback;
+      applied = rollback;
+      await _persist(saved: rollback, applied: rollback);
       if (core.hasProcess) await core.stop();
       if (wasRunning) {
         try {

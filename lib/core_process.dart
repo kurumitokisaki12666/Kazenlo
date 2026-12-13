@@ -113,7 +113,7 @@ class CoreProcess {
         run.exited.future.then<void>(
           (_) => throw const FormatException('内核启动后退出。'),
         ),
-      ]).timeout(const Duration(seconds: 8));
+      ]).timeout(const Duration(seconds: 35));
       // Give AvenRoute a brief moment to emit all listener lines (MIXED/SOCKS5/HTTP/API/TUN)
       await Future<void>.delayed(const Duration(milliseconds: 90));
       if (_current != run || !native.alive(process.pid)) {
@@ -137,12 +137,17 @@ class CoreProcess {
       }
       final occupied =
           run?.stderr.any((line) => line.contains('10048')) ?? false;
+      final fatalStderr =
+          run?.stderr
+              .where((line) => !line.trimLeft().startsWith('[warn]'))
+              .toList(growable: false) ??
+          const <String>[];
       error = occupied
           ? _portError(config)
-          : run?.stderr.isNotEmpty == true
-          ? run!.stderr.join('\n')
+          : fatalStderr.isNotEmpty
+          ? fatalStderr.join('\n')
           : failure is TimeoutException
-          ? '等待内核确认监听地址超时。'
+          ? '等待内核启动超时（35 秒，可能是远程规则集下载缓慢或被阻断）。'
           : failure is FormatException
           ? failure.message
           : '无法启动内核。$failure';

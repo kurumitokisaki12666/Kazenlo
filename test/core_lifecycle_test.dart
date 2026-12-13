@@ -73,8 +73,8 @@ void main() {
       final updateSlot = Directory(p.join(temporary.path, 'kernels', '0.0.9'));
       await updateSlot.create(recursive: true);
       final wrongVersion = await File(
-        p.join(bundle!, 'avenroute.exe'),
-      ).copy(p.join(updateSlot.path, 'avenroute.exe'));
+        p.join(bundle!, 'AvenRoute.exe'),
+      ).copy(p.join(updateSlot.path, 'AvenRoute.exe'));
       model.update = CoreRelease('0.0.9', wrongVersion.path);
       await model.installUpdate();
       expect(model.version, AppModel.baseline);

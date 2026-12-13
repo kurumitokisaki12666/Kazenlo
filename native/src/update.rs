@@ -159,7 +159,7 @@ fn stage_verified(
     if !is_x64_pe(&bytes) {
         return Err("发布包中的内核不是 Windows x64 可执行文件。".into());
     }
-    let path = slot.join("avenroute.exe");
+    let path = slot.join("AvenRoute.exe");
     let temporary = slot.join(format!("download-{}.tmp", std::process::id()));
     {
         let mut file = fs::File::create(&temporary)?;
