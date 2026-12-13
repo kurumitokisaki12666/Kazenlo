@@ -32,7 +32,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const baseline = '0.2.3';
+  static const baseline = '0.2.4';
   static const logLimit = 1500;
   final NativeCore native;
   final Directory data;

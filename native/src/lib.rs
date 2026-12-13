@@ -84,8 +84,10 @@ fn parse(text: &str) -> Result<Value, String> {
 }
 
 fn parse_yaml(text: &str) -> Result<Value, String> {
-    let doc: serde_yaml::Value =
+    let mut doc: serde_yaml::Value =
         serde_yaml::from_str(text).map_err(|error| format!("YAML 解析失败：{error}"))?;
+    doc.apply_merge()
+        .map_err(|error| format!("YAML 锚点合并失败：{error}"))?;
     let map = doc
         .as_mapping()
         .ok_or_else(|| "Mihomo YAML 顶层必须是键值对映射。".to_owned())?;
