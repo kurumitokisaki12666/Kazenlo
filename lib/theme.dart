@@ -1,69 +1,138 @@
 import 'package:material_ui/material_ui.dart';
 
 class Desk {
-  const Desk(
-    this.canvas,
-    this.rail,
-    this.panel,
-    this.ink,
-    this.muted,
-    this.line,
-    this.accent,
-    this.selection,
-    this.good,
-    this.warn,
-    this.bad,
-  );
+  const Desk({
+    required this.canvasTop,
+    required this.canvas,
+    required this.panel,
+    required this.panelSolid,
+    required this.panelSubtle,
+    required this.panelHover,
+    required this.dockBg,
+    required this.dockPill,
+    required this.popoverBg,
+    required this.line,
+    required this.lineStrong,
+    required this.ink,
+    required this.inkSecondary,
+    required this.muted,
+    required this.subtle,
+    required this.accent,
+    required this.selection,
+    required this.upload,
+    required this.good,
+    required this.tealLine,
+    required this.warn,
+    required this.bad,
+    required this.brand,
+    required this.dotIdleDown,
+    required this.dotIdleUp,
+    required this.switchOff,
+    required this.isDark,
+  });
 
-  final Color canvas,
-      rail,
+  final Color canvasTop,
+      canvas,
       panel,
-      ink,
-      muted,
+      panelSolid,
+      panelSubtle,
+      panelHover,
+      dockBg,
+      dockPill,
+      popoverBg,
       line,
+      lineStrong,
+      ink,
+      inkSecondary,
+      muted,
+      subtle,
       accent,
       selection,
+      upload,
       good,
+      tealLine,
       warn,
-      bad;
+      bad,
+      brand,
+      dotIdleDown,
+      dotIdleUp,
+      switchOff;
+  final bool isDark;
 
-  static const radius = 22.0;
-  static const radiusSm = 14.0;
+  static const radius = 20.0;
+  static const radiusSm = 12.0;
   static const gap = 12.0;
-  static const group = 24.0;
+  static const group = 16.0;
+  static const maxWidth = 1040.0;
+
+  static const tabular = [FontFeature.tabularFigures()];
+
   static const mono = TextStyle(
     fontFamily: 'Cascadia Mono',
     fontFamilyFallback: ['Consolas', 'Microsoft YaHei UI'],
-    fontSize: 13.5,
+    fontSize: 13,
     height: 1.45,
-  );
-
-  static const dark = Desk(
-    Color(0xff0b0e14),
-    Color(0xff101520),
-    Color(0xff171d28),
-    Color(0xffeef2f8),
-    Color(0xff94a3b8),
-    Color(0x1fffffff),
-    Color(0xff82b3ff),
-    Color(0x293d82ff),
-    Color(0xff2dd4bf),
-    Color(0xfff59e0b),
-    Color(0xfff43f5e),
+    fontFeatures: tabular,
   );
 
   static const light = Desk(
-    Color(0xfff1f4fa),
-    Color(0xffe9eef7),
-    Color(0xffffffff),
-    Color(0xff111827),
-    Color(0xff526077),
-    Color(0x1f0f172a),
-    Color(0xff1358cc),
-    Color(0x171358cc),
-    Color(0xff08745d),
-    Color(0xff994900),
-    Color(0xffe11d48),
+    canvasTop: Color(0xffeaedf7),
+    canvas: Color(0xfff2f4fa),
+    panel: Color(0xe6ffffff), // rgba(255,255,255,0.90)
+    panelSolid: Color(0xffffffff),
+    panelSubtle: Color(0xfff3f5fa),
+    panelHover: Color(0xffeaeef7),
+    dockBg: Color(0xb8ffffff), // rgba(255,255,255,0.72)
+    dockPill: Color(0xf0ffffff), // rgba(255,255,255,0.94)
+    popoverBg: Color(0xf2ffffff),
+    line: Color(0x120f172a), // rgba(15,23,42,0.07)
+    lineStrong: Color(0x210f172a), // rgba(15,23,42,0.13)
+    ink: Color(0xff0f172a),
+    inkSecondary: Color(0xff374151),
+    muted: Color(0xff6b7280),
+    subtle: Color(0xff9ca3af),
+    accent: Color(0xff007aff),
+    selection: Color(0x17007aff), // rgba(0,122,255,0.09)
+    upload: Color(0xfff97316),
+    good: Color(0xff10b981),
+    tealLine: Color(0xff14b8a6),
+    warn: Color(0xffd97706),
+    bad: Color(0xffdc2626),
+    brand: Color(0xff5b5ce6),
+    dotIdleDown: Color(0x40007aff),
+    dotIdleUp: Color(0x40f97316),
+    switchOff: Color(0xffd5dae3),
+    isDark: false,
+  );
+
+  static const dark = Desk(
+    canvasTop: Color(0xff0d111a),
+    canvas: Color(0xff0b0e14),
+    panel: Color(0xe6141924), // rgba(20,25,36,0.90)
+    panelSolid: Color(0xff141924),
+    panelSubtle: Color(0xff1a2130),
+    panelHover: Color(0xff212a3d),
+    dockBg: Color(0xc7161c29), // rgba(22,28,41,0.78)
+    dockPill: Color(0x1cffffff), // rgba(255,255,255,0.11)
+    popoverBg: Color(0xf5171d2a),
+    line: Color(0x13ffffff), // rgba(255,255,255,0.075)
+    lineStrong: Color(0x24ffffff), // rgba(255,255,255,0.14)
+    ink: Color(0xffeef2f8),
+    inkSecondary: Color(0xffcbd5e1),
+    muted: Color(0xff8b97ab),
+    subtle: Color(0xff64748b),
+    accent: Color(0xff3b9eff),
+    selection: Color(0x243b9eff), // rgba(59,158,255,0.14)
+    upload: Color(0xfffb923c),
+    good: Color(0xff34d399),
+    tealLine: Color(0xff2dd4bf),
+    warn: Color(0xfff59e0b),
+    bad: Color(0xfff87171),
+    brand: Color(0xff7c6bff),
+    dotIdleDown: Color(0x423b9eff),
+    dotIdleUp: Color(0x42fb923c),
+    switchOff: Color(0xff334155),
+    isDark: true,
   );
 
   static final ThemeData lightTheme = theme(Brightness.light);
@@ -74,120 +143,224 @@ class Desk {
 
   static ThemeData theme(Brightness brightness) {
     final colors = brightness == Brightness.dark ? dark : light;
-    final scheme =
-        ColorScheme.fromSeed(
-          seedColor: const Color(0xff82b3ff),
-          brightness: brightness,
-        ).copyWith(
-          primary: colors.accent,
-          onPrimary: brightness == Brightness.dark
-              ? const Color(0xff0b1628)
-              : Colors.white,
-          surface: colors.panel,
-          onSurface: colors.ink,
-          onSurfaceVariant: colors.muted,
-          outline: colors.line,
-          error: colors.bad,
-        );
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(radiusSm),
+    final scheme = ColorScheme(
+      brightness: brightness,
+      primary: colors.accent,
+      onPrimary: Colors.white,
+      primaryContainer: colors.selection,
+      onPrimaryContainer: colors.accent,
+      secondary: colors.tealLine,
+      onSecondary: Colors.white,
+      secondaryContainer: colors.panelSubtle,
+      onSecondaryContainer: colors.ink,
+      tertiary: colors.upload,
+      onTertiary: Colors.white,
+      error: colors.bad,
+      onError: Colors.white,
+      surface: colors.panelSolid,
+      onSurface: colors.ink,
+      surfaceContainerLowest: colors.canvas,
+      surfaceContainerLow: colors.panelSubtle,
+      surfaceContainer: colors.panelSolid,
+      surfaceContainerHigh: colors.panelHover,
+      surfaceContainerHighest: colors.panelSubtle,
+      onSurfaceVariant: colors.muted,
+      outline: colors.lineStrong,
+      outlineVariant: colors.line,
+      shadow: Colors.black,
+      scrim: Colors.black,
+      inverseSurface: colors.ink,
+      onInverseSurface: colors.panelSolid,
+      inversePrimary: colors.accent,
     );
+
+    final pillShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(999),
+    );
+    final fieldShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(10),
+    );
+
     WidgetStateProperty<Color?> overlay(Color color) =>
         WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.pressed)) {
-            return color.withValues(alpha: .22);
+            return color.withValues(alpha: 0.14);
           }
           if (states.contains(WidgetState.focused)) {
-            return color.withValues(alpha: .20);
+            return color.withValues(alpha: 0.12);
           }
           if (states.contains(WidgetState.hovered)) {
-            return color.withValues(alpha: .10);
+            return color.withValues(alpha: 0.07);
           }
           return null;
         });
-    final button = ButtonStyle(
-      minimumSize: const WidgetStatePropertyAll(Size(40, 38)),
+
+    final baseButton = ButtonStyle(
+      minimumSize: const WidgetStatePropertyAll(Size(36, 34)),
       padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        EdgeInsets.symmetric(horizontal: 14, vertical: 7),
       ),
-      shape: WidgetStatePropertyAll(shape),
-      overlayColor: overlay(colors.accent),
+      shape: WidgetStatePropertyAll(pillShape),
+      elevation: const WidgetStatePropertyAll(0),
+      overlayColor: overlay(colors.ink),
       textStyle: const WidgetStatePropertyAll(
-        TextStyle(fontWeight: FontWeight.w600),
+        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
       ),
     );
+
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: colors.canvas,
+      canvasColor: colors.panelSolid,
+      cardColor: colors.panelSolid,
       fontFamily: 'Segoe UI',
       fontFamilyFallback: const ['Microsoft YaHei UI', 'Microsoft YaHei'],
-      focusColor: colors.accent.withValues(alpha: .25),
-      hoverColor: colors.accent.withValues(alpha: .10),
+      focusColor: colors.accent.withValues(alpha: 0.18),
+      hoverColor: colors.panelHover,
+      splashFactory: NoSplash.splashFactory,
       filledButtonTheme: FilledButtonThemeData(
-        style: button.copyWith(
+        style: baseButton.copyWith(
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.disabled)
-                ? colors.line
+                ? colors.panelSubtle
                 : colors.accent,
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.disabled)
-                ? colors.muted
-                : scheme.onPrimary,
+                ? colors.subtle
+                : Colors.white,
           ),
-          overlayColor: overlay(scheme.onPrimary),
+          overlayColor: overlay(Colors.white),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: button.copyWith(
+        style: baseButton.copyWith(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.hovered)
+                ? colors.panelHover
+                : colors.panelSolid,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? colors.subtle
+                : colors.ink,
+          ),
           side: WidgetStateProperty.resolveWith(
             (states) => BorderSide(
               color: states.contains(WidgetState.focused)
                   ? colors.accent
+                  : states.contains(WidgetState.hovered)
+                  ? colors.lineStrong
                   : colors.line,
-              width: states.contains(WidgetState.focused) ? 2 : 1,
             ),
           ),
         ),
       ),
-      textButtonTheme: TextButtonThemeData(style: button),
+      textButtonTheme: TextButtonThemeData(
+        style: baseButton.copyWith(
+          shape: WidgetStatePropertyAll(fieldShape),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? colors.subtle
+                : colors.inkSecondary,
+          ),
+          overlayColor: overlay(colors.ink),
+        ),
+      ),
       iconButtonTheme: IconButtonThemeData(
         style: ButtonStyle(
-          minimumSize: const WidgetStatePropertyAll(Size(36, 36)),
-          shape: WidgetStatePropertyAll(shape),
-          overlayColor: overlay(colors.accent),
+          minimumSize: const WidgetStatePropertyAll(Size(34, 34)),
+          padding: const WidgetStatePropertyAll(EdgeInsets.all(6)),
+          shape: WidgetStatePropertyAll(pillShape),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? colors.subtle
+                : colors.inkSecondary,
+          ),
+          overlayColor: overlay(colors.ink),
+        ),
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          minimumSize: const WidgetStatePropertyAll(Size(0, 32)),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          ),
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? colors.panelSolid
+                : colors.panelSubtle,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? colors.ink
+                : colors.muted,
+          ),
+          side: WidgetStatePropertyAll(BorderSide(color: colors.line)),
+          shape: WidgetStatePropertyAll(fieldShape),
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+          ),
         ),
       ),
       switchTheme: SwitchThemeData(
-        thumbColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? Colors.white : colors.muted,
-        ),
+        thumbColor: const WidgetStatePropertyAll(Colors.white),
         trackColor: WidgetStateProperty.resolveWith(
-          (s) => s.contains(WidgetState.selected)
-              ? colors.accent
-              : colors.line.withValues(alpha: 0.35),
+          (states) => states.contains(WidgetState.selected)
+              ? colors.good
+              : colors.switchOff,
         ),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        trackOutlineWidth: const WidgetStatePropertyAll(0),
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: colors.canvas.withValues(alpha: 0.65),
+        fillColor: colors.panelSubtle,
         isDense: true,
+        labelStyle: TextStyle(color: colors.muted, fontSize: 12.5),
+        hintStyle: TextStyle(color: colors.subtle, fontSize: 12.5),
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 13,
-          vertical: 12,
+          horizontal: 12,
+          vertical: 10,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(radiusSm),
+          borderRadius: BorderRadius.circular(10),
           borderSide: BorderSide(color: colors.line),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(radiusSm),
-          borderSide: BorderSide(color: colors.accent, width: 1.8),
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: colors.accent, width: 1.4),
         ),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(radiusSm),
+          borderRadius: BorderRadius.circular(10),
+          borderSide: BorderSide(color: colors.line),
         ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: colors.panelSolid,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(radius),
+          side: BorderSide(color: colors.lineStrong),
+        ),
+      ),
+      popupMenuTheme: PopupMenuThemeData(
+        color: colors.popoverBg,
+        surfaceTintColor: Colors.transparent,
+        elevation: 8,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(15),
+          side: BorderSide(color: colors.lineStrong),
+        ),
+      ),
+      tooltipTheme: TooltipThemeData(
+        decoration: BoxDecoration(
+          color: colors.ink,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        textStyle: TextStyle(color: colors.panelSolid, fontSize: 11.5),
       ),
       dividerTheme: DividerThemeData(
         color: colors.line,
@@ -197,18 +370,32 @@ class Desk {
       textTheme: TextTheme(
         headlineMedium: TextStyle(
           color: colors.ink,
-          fontSize: 26,
+          fontSize: 22,
           fontWeight: FontWeight.w700,
-          letterSpacing: -0.3,
+          letterSpacing: -0.4,
         ),
         titleMedium: TextStyle(
-          color: colors.ink,
-          fontSize: 16,
+          color: colors.inkSecondary,
+          fontSize: 14,
           fontWeight: FontWeight.w600,
         ),
-        bodyMedium: TextStyle(color: colors.ink, fontSize: 13.5, height: 1.45),
-        labelLarge: TextStyle(fontSize: 13.5, color: colors.ink),
-        bodySmall: TextStyle(color: colors.muted, fontSize: 12.5, height: 1.42),
+        bodyMedium: TextStyle(
+          color: colors.ink,
+          fontSize: 13,
+          height: 1.45,
+          fontFeatures: tabular,
+        ),
+        labelLarge: TextStyle(
+          fontSize: 13,
+          fontWeight: FontWeight.w500,
+          color: colors.ink,
+        ),
+        bodySmall: TextStyle(
+          color: colors.muted,
+          fontSize: 12,
+          height: 1.42,
+          fontFeatures: tabular,
+        ),
       ),
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {TargetPlatform.windows: _InstantTransitions()},
@@ -229,15 +416,15 @@ class _InstantTransitions extends PageTransitionsBuilder {
   ) => child;
 }
 
-/// Zero-saveLayer Liquid-Glass container with 22px rounded corners.
-/// Avoids per-card BackdropFilter offscreen textures (~350 MB RAM saved on desktop)
-/// while preserving the frosted glass sheen via a subtle specular gradient + border.
+/// Restrained native Liquid-Glass surface card: 20px radius, 1px hairline border,
+/// soft shadow without per-card BackdropFilter texture overhead.
 class Panel extends StatelessWidget {
   const Panel({
     required this.child,
     this.borderRadius,
     this.borderColor,
     this.fillColor,
+    this.subtle = false,
     super.key,
   });
 
@@ -245,20 +432,84 @@ class Panel extends StatelessWidget {
   final double? borderRadius;
   final Color? borderColor;
   final Color? fillColor;
+  final bool subtle;
 
   @override
   Widget build(BuildContext context) {
     final colors = Desk.of(context);
-    final r = borderRadius ?? Desk.radius;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(r),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: fillColor ?? colors.panel,
-          borderRadius: BorderRadius.circular(r),
-          border: Border.all(color: borderColor ?? colors.line),
-        ),
+    final r = borderRadius ?? (subtle ? 13.0 : Desk.radius);
+    final bg = fillColor ?? (subtle ? colors.panelSubtle : colors.panel);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(r),
+        border: Border.all(color: borderColor ?? colors.line),
+        boxShadow: subtle
+            ? null
+            : colors.isDark
+            ? const [
+                BoxShadow(
+                  color: Color(0x40000000),
+                  blurRadius: 12,
+                  offset: Offset(0, 2),
+                ),
+              ]
+            : const [
+                BoxShadow(
+                  color: Color(0x080f172a),
+                  blurRadius: 2,
+                  offset: Offset(0, 1),
+                ),
+                BoxShadow(
+                  color: Color(0x090f172a),
+                  blurRadius: 20,
+                  offset: Offset(0, 6),
+                ),
+              ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(r),
         child: child,
+      ),
+    );
+  }
+}
+
+/// Compact native chip badge (e.g. IPv4 / Wintun / TCP / exit code).
+class BadgeChip extends StatelessWidget {
+  const BadgeChip(
+    this.label, {
+    this.color,
+    this.background,
+    this.borderColor,
+    this.mono = true,
+    super.key,
+  });
+
+  final String label;
+  final Color? color;
+  final Color? background;
+  final Color? borderColor;
+  final bool mono;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Desk.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 2),
+      decoration: BoxDecoration(
+        color: background ?? colors.panelSubtle,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: borderColor ?? colors.line),
+      ),
+      child: Text(
+        label,
+        style: (mono ? Desk.mono : const TextStyle()).copyWith(
+          fontSize: 10.5,
+          height: 1.2,
+          fontWeight: FontWeight.w600,
+          color: color ?? colors.muted,
+        ),
       ),
     );
   }

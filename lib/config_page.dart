@@ -27,7 +27,6 @@ class _ConfigPageState extends State<ConfigPage> {
   ParsedConfig? _yamlSummary;
   var _source = true;
   var _editorGeneration = 0;
-  var _showEditor = false;
   String? _fileMessage;
 
   AppModel get model => widget.model;
@@ -161,7 +160,6 @@ class _ConfigPageState extends State<ConfigPage> {
       _syncParsed(profile.text);
       _editorGeneration++;
       _fileMessage = null;
-      _showEditor = true;
     });
   }
 
@@ -240,7 +238,7 @@ class _ConfigPageState extends State<ConfigPage> {
 
   static String _formatUpdated(String? iso) {
     if (iso == null || iso.length < 16) return '刚刚';
-    return iso.substring(0, 16).replaceFirst('T', ' ');
+    return iso.substring(5, 16).replaceFirst('T', ' ');
   }
 
   @override
@@ -250,52 +248,63 @@ class _ConfigPageState extends State<ConfigPage> {
     final config = _table;
     final summary = _yamlSummary;
     final notice = _fileMessage ?? model.configurationMessage;
-    final error =
+    final isErr =
         notice != null && (notice.contains('失败') || notice.contains('无法'));
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 92),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const PageTitle('配置'),
-          const SizedBox(height: 18),
-          // Clash Verge Rev style top subscription URL import bar
+          // Top compact subscription / import bar
           Panel(
             child: Padding(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(16),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: _subUrlCtrl,
-                          enabled: !model.busy,
-                          style: Desk.mono,
-                          onSubmitted: (_) => _importSubscriptionFromBar(),
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            labelText: '订阅链接 URL',
-                            hintText:
-                                '粘贴 Clash / Mihomo YAML 或 Base64 订阅链接，点击右侧导入',
-                            prefixIcon: Icon(
-                              Icons.cloud_download_outlined,
-                              size: 18,
-                            ),
+                  LayoutBuilder(
+                    builder: (context, box) {
+                      final urlField = TextField(
+                        controller: _subUrlCtrl,
+                        enabled: !model.busy,
+                        style: Desk.mono.copyWith(fontSize: 12.5),
+                        onSubmitted: (_) => _importSubscriptionFromBar(),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText:
+                              '粘贴订阅链接 URL（Clash / Mihomo YAML 或 Base64）…',
+                          prefixIcon: Icon(
+                            Icons.cloud_download_outlined,
+                            size: 17,
+                            color: colors.subtle,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                      FilledButton.icon(
+                      );
+                      final importBtn = FilledButton(
                         onPressed: model.busy
                             ? null
                             : _importSubscriptionFromBar,
-                        icon: const Icon(Icons.download_rounded, size: 17),
-                        label: const Text('导入'),
-                      ),
-                    ],
+                        child: const Text('导入订阅'),
+                      );
+                      if (box.maxWidth >= 420) {
+                        return Row(
+                          children: [
+                            Expanded(child: urlField),
+                            const SizedBox(width: 10),
+                            importBtn,
+                          ],
+                        );
+                      }
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          urlField,
+                          const SizedBox(height: 8),
+                          importBtn,
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 10),
                   Wrap(
@@ -304,13 +313,13 @@ class _ConfigPageState extends State<ConfigPage> {
                     children: [
                       OutlinedButton.icon(
                         onPressed: model.busy ? null : _showLinksDialog,
-                        icon: const Icon(Icons.add_link_rounded, size: 17),
+                        icon: const Icon(Icons.add_link_rounded, size: 15),
                         label: const Text('粘贴节点链接'),
                       ),
                       OutlinedButton.icon(
                         onPressed: model.busy ? null : _importLocalFile,
-                        icon: const Icon(Icons.file_open_outlined, size: 17),
-                        label: const Text('导入本地 YAML / TOML'),
+                        icon: const Icon(Icons.file_open_outlined, size: 15),
+                        label: const Text('导入本地文件'),
                       ),
                       OutlinedButton(
                         onPressed: model.busy ? null : _exampleYaml,
@@ -322,25 +331,68 @@ class _ConfigPageState extends State<ConfigPage> {
                       ),
                     ],
                   ),
+                  if (notice != null) ...[
+                    const SizedBox(height: 10),
+                    Semantics(
+                      liveRegion: true,
+                      child: SelectableText(
+                        notice,
+                        style: theme.bodySmall?.copyWith(
+                          color: isErr ? colors.bad : colors.good,
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
-          if (notice != null) ...[
-            const SizedBox(height: 10),
-            Semantics(
-              liveRegion: true,
-              child: SelectableText(
-                notice,
-                style: theme.bodySmall?.copyWith(
-                  color: error ? colors.bad : colors.ink,
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 20),
-          // Saved profiles / subscriptions list
-          Row(
+
+          const SizedBox(height: 16),
+
+          // Left 5 : Right 7 Bento split on wide screens
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final profilesColumn = _buildProfilesColumn(colors, theme);
+              final editorCard = _buildEditorCard(
+                colors,
+                theme,
+                config,
+                summary,
+              );
+
+              if (constraints.maxWidth >= 740) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(flex: 5, child: profilesColumn),
+                    const SizedBox(width: 16),
+                    Expanded(flex: 7, child: editorCard),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  profilesColumn,
+                  const SizedBox(height: 14),
+                  editorCard,
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProfilesColumn(Desk colors, TextTheme theme) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, right: 4, bottom: 10),
+          child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Semantics(
@@ -351,145 +403,151 @@ class _ConfigPageState extends State<ConfigPage> {
                 ),
               ),
               if (model.running && model.proxyGroups.isNotEmpty)
-                TextButton.icon(
-                  onPressed: () => widget.visit(Destination.proxies),
-                  icon: const Icon(Icons.hub_outlined, size: 16),
-                  label: const Text('前往代理页选节点'),
-                ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          if (model.profiles.isEmpty)
-            Panel(
-              child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: Text(
-                  '还没有保存的订阅或配置文件。请在上方输入框粘贴机场订阅链接，或点击「导入本地 YAML / TOML」。',
-                  style: theme.bodySmall,
-                ),
-              ),
-            )
-          else
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                for (final item in model.profiles)
-                  _ProfileCard(
-                    profile: item,
-                    active: item.id == model.activeProfileId,
-                    busy: model.busy,
-                    updatedLabel: _formatUpdated(item.updatedAt),
-                    onSelect: () => model.switchProfile(item.id),
-                    onRefresh: item.sourceUrl == null
-                        ? null
-                        : () => model.refreshProfile(item.id),
-                    onEdit: () {
-                      setState(() => _showEditor = true);
-                      if (item.id != model.activeProfileId) {
-                        model.switchProfile(item.id);
-                      }
-                    },
-                    onDelete: () => model.deleteProfile(item.id),
-                  ),
-              ],
-            ),
-          const SizedBox(height: 22),
-          // Current active config summary + expandable raw editor
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  '当前配置编辑 · ${model.draft.name}',
-                  style: theme.titleMedium,
-                ),
-              ),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () => setState(() => _showEditor = !_showEditor),
-                    icon: Icon(
-                      _showEditor ? Icons.expand_less : Icons.code_rounded,
-                      size: 17,
+                InkWell(
+                  onTap: () => widget.visit(Destination.proxies),
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
                     ),
-                    label: Text(_showEditor ? '收起编辑器' : '编辑源码'),
+                    child: Text(
+                      '前往代理 ›',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: colors.accent,
+                      ),
+                    ),
                   ),
-                  OutlinedButton(
-                    onPressed: model.busy ? null : _export,
-                    child: const Text('导出'),
-                  ),
-                  OutlinedButton(
-                    onPressed: model.busy || !model.dirty ? null : model.save,
-                    child: const Text('保存'),
-                  ),
-                  FilledButton(
-                    onPressed: model.busy || !model.unapplied
-                        ? null
-                        : model.apply,
-                    child: const Text('校验并应用'),
-                  ),
-                ],
-              ),
+                ),
             ],
           ),
-          const SizedBox(height: 8),
-          Semantics(
-            liveRegion: true,
-            child: Wrap(
-              spacing: 16,
-              runSpacing: 4,
-              children: [
-                Text(
-                  model.dirty ? '草稿未保存' : '已保存',
-                  style: theme.bodySmall?.copyWith(
-                    color: model.dirty ? colors.warn : colors.muted,
-                  ),
-                ),
-                Text(
-                  model.unapplied ? '未应用 · 当前运行 ${model.applied.name}' : '已应用',
-                  style: theme.bodySmall?.copyWith(
-                    color: model.unapplied ? colors.warn : colors.muted,
-                  ),
-                ),
-                if (summary != null) ...[
-                  Text(
-                    summary.mixedPort == 0
-                        ? 'Mixed 端口见概览'
-                        : 'Mixed：${summary.mixedPort}',
-                    style: theme.bodySmall,
-                  ),
-                  Text('节点：${summary.proxyCount}', style: theme.bodySmall),
-                  Text('策略组：${summary.groupCount}', style: theme.bodySmall),
-                  Text('规则：${summary.ruleCount}', style: theme.bodySmall),
-                ],
-              ],
-            ),
-          ),
-          if (_showEditor) ...[
-            const SizedBox(height: 14),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('TOML 规则表格')),
-                  ButtonSegment(value: true, label: Text('YAML / TOML 原文')),
-                ],
-                selected: {_source},
-                showSelectedIcon: false,
-                onSelectionChanged: model.busy
-                    ? null
-                    : (values) => _selectSource(values.single),
+        ),
+        if (model.profiles.isEmpty)
+          Panel(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Text(
+                '还没有保存的订阅或配置文件。可在上方粘贴机场订阅链接，或导入本地 YAML / TOML 文件。',
+                style: theme.bodySmall,
               ),
             ),
-            const SizedBox(height: 12),
-            if (_source) ...[
+          )
+        else
+          for (var i = 0; i < model.profiles.length; i++) ...[
+            _ProfileCard(
+              profile: model.profiles[i],
+              active: model.profiles[i].id == model.activeProfileId,
+              busy: model.busy,
+              updatedLabel: _formatUpdated(model.profiles[i].updatedAt),
+              onSelect: () => model.switchProfile(model.profiles[i].id),
+              onRefresh: model.profiles[i].sourceUrl == null
+                  ? null
+                  : () => model.refreshProfile(model.profiles[i].id),
+              onDelete: () => model.deleteProfile(model.profiles[i].id),
+            ),
+            if (i + 1 < model.profiles.length) const SizedBox(height: 10),
+          ],
+      ],
+    );
+  }
+
+  Widget _buildEditorCard(
+    Desk colors,
+    TextTheme theme,
+    RuleTable? config,
+    ParsedConfig? summary,
+  ) {
+    final metaParts = <String>[
+      if (summary != null) ...[
+        summary.mixedPort == 0 ? 'Mixed 动态' : 'Mixed ${summary.mixedPort}',
+        '节点 ${summary.proxyCount}',
+        '策略组 ${summary.groupCount}',
+        '规则 ${summary.ruleCount}',
+      ],
+      model.dirty ? '草稿未保存' : '已保存',
+      model.unapplied ? '未应用' : '已生效',
+    ];
+
+    return Panel(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      model.draft.name,
+                      style: Desk.mono.copyWith(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: colors.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        metaParts.join(' · '),
+                        style: theme.bodySmall?.copyWith(
+                          color: model.dirty || model.unapplied
+                              ? colors.warn
+                              : colors.muted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton(
+                      onPressed: model.busy ? null : _export,
+                      child: const Text('导出'),
+                    ),
+                    OutlinedButton(
+                      onPressed: model.busy || !model.dirty ? null : model.save,
+                      child: const Text('保存'),
+                    ),
+                    FilledButton(
+                      onPressed: model.busy || !model.unapplied
+                          ? null
+                          : model.apply,
+                      child: const Text('保存并应用'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            const Divider(height: 24),
+            if (!model.draft.isYaml || config != null) ...[
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('TOML 表格')),
+                    ButtonSegment(value: true, label: Text('原文编辑')),
+                  ],
+                  selected: {_source},
+                  showSelectedIcon: false,
+                  onSelectionChanged: model.busy
+                      ? null
+                      : (values) => _selectSource(values.single),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            if (_source || config == null)
               TextField(
                 controller: _raw,
                 readOnly: model.busy,
@@ -509,14 +567,14 @@ class _ConfigPageState extends State<ConfigPage> {
                 autocorrect: false,
                 enableSuggestions: false,
                 decoration: const InputDecoration(
-                  labelText: '配置原文（支持 Mihomo YAML 与 Legacy TOML）',
+                  hintText: '支持 Mihomo YAML 与 Legacy TOML 原文编辑',
                   alignLabelWithHint: true,
                 ),
-                style: Desk.mono,
+                style: Desk.mono.copyWith(fontSize: 12),
                 minLines: 14,
                 maxLines: 22,
-              ),
-            ] else if (config != null) ...[
+              )
+            else
               KeyedSubtree(
                 key: ValueKey(_editorGeneration),
                 child: Column(
@@ -524,14 +582,14 @@ class _ConfigPageState extends State<ConfigPage> {
                   children: [
                     LayoutBuilder(
                       builder: (context, constraints) {
-                        final width = constraints.maxWidth >= 650
-                            ? (constraints.maxWidth - 24) / 3
-                            : constraints.maxWidth >= 420
-                            ? (constraints.maxWidth - 12) / 2
+                        final width = constraints.maxWidth >= 560
+                            ? (constraints.maxWidth - 20) / 3
+                            : constraints.maxWidth >= 360
+                            ? (constraints.maxWidth - 10) / 2
                             : constraints.maxWidth;
                         return Wrap(
-                          spacing: 12,
-                          runSpacing: 13,
+                          spacing: 10,
+                          runSpacing: 10,
                           children: [
                             SizedBox(
                               width: width,
@@ -540,7 +598,7 @@ class _ConfigPageState extends State<ConfigPage> {
                                 readOnly: model.busy,
                                 style: Desk.mono,
                                 decoration: const InputDecoration(
-                                  labelText: 'SOCKS5 监听地址',
+                                  labelText: 'SOCKS5 监听',
                                 ),
                                 onChanged: (value) {
                                   config.socks = value;
@@ -555,7 +613,7 @@ class _ConfigPageState extends State<ConfigPage> {
                                 readOnly: model.busy,
                                 style: Desk.mono,
                                 decoration: const InputDecoration(
-                                  labelText: 'HTTP CONNECT 监听地址',
+                                  labelText: 'HTTP CONNECT',
                                 ),
                                 onChanged: (value) {
                                   config.http = value;
@@ -581,23 +639,11 @@ class _ConfigPageState extends State<ConfigPage> {
                         );
                       },
                     ),
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 14,
-                      runSpacing: 8,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      alignment: WrapAlignment.spaceBetween,
+                    const SizedBox(height: 14),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Semantics(
-                              header: true,
-                              child: Text('分流规则', style: theme.titleMedium),
-                            ),
-                            Text('从上到下匹配，第一条命中的规则生效。', style: theme.bodySmall),
-                          ],
-                        ),
+                        Text('分流规则', style: theme.titleMedium),
                         OutlinedButton.icon(
                           onPressed: model.busy
                               ? null
@@ -611,19 +657,18 @@ class _ConfigPageState extends State<ConfigPage> {
                                   );
                                   _editTable();
                                 },
-                          icon: const Icon(Icons.add, size: 16),
+                          icon: const Icon(Icons.add_rounded, size: 15),
                           label: const Text('添加规则'),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 9),
+                    const SizedBox(height: 10),
                     _ruleTable(config),
                   ],
                 ),
               ),
-            ],
           ],
-        ],
+        ),
       ),
     );
   }
@@ -632,36 +677,37 @@ class _ConfigPageState extends State<ConfigPage> {
     final theme = Theme.of(context).textTheme;
     return LayoutBuilder(
       builder: (context, constraints) {
-        final compact = constraints.maxWidth < 550;
+        final compact = constraints.maxWidth < 500;
         return Panel(
+          subtle: true,
           child: Column(
             children: [
               if (!compact) ...[
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                  padding: const EdgeInsets.fromLTRB(12, 9, 12, 9),
                   child: Row(
                     children: [
                       SizedBox(
-                        width: 127,
+                        width: 118,
                         child: Text('匹配方式', style: theme.bodySmall),
                       ),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       Expanded(child: Text('匹配值', style: theme.bodySmall)),
-                      const SizedBox(width: 10),
+                      const SizedBox(width: 8),
                       SizedBox(
-                        width: 112,
+                        width: 100,
                         child: Text('动作', style: theme.bodySmall),
                       ),
-                      const SizedBox(width: 119),
+                      const SizedBox(width: 108),
                     ],
                   ),
                 ),
                 const Divider(),
               ],
               if (config.rules.isEmpty)
-                const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text('没有分流规则，将使用默认动作。'),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text('没有分流规则，将使用默认动作。', style: theme.bodySmall),
                 ),
               for (final (index, rule) in config.rules.indexed)
                 _RuleRow(
@@ -703,7 +749,6 @@ class _ProfileCard extends StatelessWidget {
     required this.updatedLabel,
     required this.onSelect,
     required this.onRefresh,
-    required this.onEdit,
     required this.onDelete,
   });
 
@@ -713,7 +758,6 @@ class _ProfileCard extends StatelessWidget {
   final String updatedLabel;
   final VoidCallback onSelect;
   final VoidCallback? onRefresh;
-  final VoidCallback onEdit;
   final VoidCallback onDelete;
 
   @override
@@ -722,95 +766,79 @@ class _ProfileCard extends StatelessWidget {
     final theme = Theme.of(context).textTheme;
     final isRemote = profile.sourceUrl != null;
 
-    return InkWell(
-      onTap: busy ? null : onSelect,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        width: 280,
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: active ? colors.selection : colors.panel,
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: active ? colors.accent : colors.line,
-            width: active ? 1.5 : 1,
-          ),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+    return Panel(
+      borderColor: active ? colors.accent : colors.line,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: busy ? null : onSelect,
+          hoverColor: colors.panelHover.withValues(alpha: 0.45),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Icon(
-                  isRemote
-                      ? Icons.cloud_done_outlined
-                      : Icons.description_outlined,
-                  size: 18,
-                  color: active ? colors.accent : colors.muted,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    profile.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: colors.ink,
+                Row(
+                  children: [
+                    Icon(
+                      isRemote
+                          ? Icons.cloud_done_outlined
+                          : Icons.description_outlined,
+                      size: 16,
+                      color: active ? colors.accent : colors.muted,
                     ),
-                  ),
-                ),
-                if (active)
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 7,
-                      vertical: 2,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.accent.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Text(
-                      '使用中',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: colors.accent,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        profile.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Desk.mono.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: colors.ink,
+                        ),
                       ),
                     ),
-                  ),
+                    if (active)
+                      BadgeChip(
+                        '使用中',
+                        color: colors.accent,
+                        background: colors.selection,
+                        borderColor: Colors.transparent,
+                        mono: false,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        isRemote
+                            ? '远程订阅 · $updatedLabel'
+                            : '本地配置 · $updatedLabel',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.bodySmall,
+                      ),
+                    ),
+                    if (onRefresh != null)
+                      IconButton(
+                        tooltip: '刷新订阅',
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        onPressed: busy ? null : onRefresh,
+                      ),
+                    IconButton(
+                      tooltip: '删除配置',
+                      icon: const Icon(Icons.delete_outline_rounded, size: 16),
+                      onPressed: busy ? null : onDelete,
+                    ),
+                  ],
+                ),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              isRemote ? '远程订阅 · 更新于 $updatedLabel' : '本地配置 · $updatedLabel',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.bodySmall,
-            ),
-            const SizedBox(height: 10),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (onRefresh != null)
-                  IconButton(
-                    tooltip: '刷新订阅',
-                    icon: const Icon(Icons.refresh_rounded, size: 18),
-                    onPressed: busy ? null : onRefresh,
-                  ),
-                IconButton(
-                  tooltip: '编辑源码',
-                  icon: const Icon(Icons.edit_outlined, size: 17),
-                  onPressed: busy ? null : onEdit,
-                ),
-                IconButton(
-                  tooltip: '删除配置',
-                  icon: const Icon(Icons.delete_outline, size: 17),
-                  onPressed: busy ? null : onDelete,
-                ),
-              ],
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -921,17 +949,17 @@ class _RuleRow extends StatelessWidget {
       children: [
         IconButton(
           tooltip: '上移第 $number 条',
-          icon: const Icon(Icons.arrow_upward, size: 17),
+          icon: const Icon(Icons.arrow_upward_rounded, size: 16),
           onPressed: busy ? null : up,
         ),
         IconButton(
           tooltip: '下移第 $number 条',
-          icon: const Icon(Icons.arrow_downward, size: 17),
+          icon: const Icon(Icons.arrow_downward_rounded, size: 16),
           onPressed: busy ? null : down,
         ),
         IconButton(
           tooltip: '删除第 $number 条',
-          icon: const Icon(Icons.delete_outline, size: 17),
+          icon: const Icon(Icons.delete_outline_rounded, size: 16),
           onPressed: busy ? null : delete,
         ),
       ],
@@ -957,12 +985,12 @@ class _RuleRow extends StatelessWidget {
                 )
               : Row(
                   children: [
-                    SizedBox(width: 127, child: match),
-                    const SizedBox(width: 10),
+                    SizedBox(width: 118, child: match),
+                    const SizedBox(width: 8),
                     Expanded(child: value),
-                    const SizedBox(width: 10),
-                    SizedBox(width: 112, child: action),
-                    const SizedBox(width: 5),
+                    const SizedBox(width: 8),
+                    SizedBox(width: 100, child: action),
+                    const SizedBox(width: 4),
                     controls,
                   ],
                 ),

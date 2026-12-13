@@ -20,149 +20,171 @@ class ConnectionsPage extends StatelessWidget {
     final list = model.traffic.connections;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            spacing: 12,
-            runSpacing: 10,
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
+      padding: const EdgeInsets.only(bottom: 92),
+      child: Panel(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              PageTitle('连接（${list.length}）'),
-              FilledButton.icon(
-                onPressed: !model.running || list.isEmpty
-                    ? null
-                    : model.closeAllConnections,
-                style: FilledButton.styleFrom(
-                  backgroundColor: colors.bad.withValues(alpha: 0.16),
-                  foregroundColor: colors.bad,
-                ),
-                icon: const Icon(Icons.link_off_rounded, size: 17),
-                label: const Text('断开全部连接'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          if (!model.running)
-            Panel(
-              child: Padding(
-                padding: const EdgeInsets.all(22),
-                child: Text('内核尚未启动，启动后将在此实时显示活跃转发连接。', style: theme.bodySmall),
-              ),
-            )
-          else if (list.isEmpty)
-            Panel(
-              child: Padding(
-                padding: const EdgeInsets.all(22),
-                child: Text('当前没有活跃的代理转发连接。', style: theme.bodySmall),
-              ),
-            )
-          else
-            Panel(
-              child: Column(
+              Wrap(
+                spacing: 12,
+                runSpacing: 10,
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  for (var i = 0; i < list.length; i++) ...[
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 18,
-                        vertical: 12,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text('活跃连接', style: theme.titleMedium),
+                      const SizedBox(width: 8),
+                      BadgeChip('${list.length}'),
+                    ],
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: !model.running || list.isEmpty
+                        ? null
+                        : model.closeAllConnections,
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: colors.bad,
+                      side: BorderSide(
+                        color: !model.running || list.isEmpty
+                            ? colors.line
+                            : colors.bad.withValues(alpha: 0.30),
                       ),
-                      child: LayoutBuilder(
-                        builder: (context, constraints) {
-                          final conn = list[i];
-                          final badge = Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colors.selection,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              conn.network,
-                              style: Desk.mono.copyWith(
-                                fontSize: 11.5,
-                                color: colors.accent,
-                                fontWeight: FontWeight.w600,
+                    ),
+                    icon: const Icon(Icons.link_off_rounded, size: 15),
+                    label: const Text('断开全部'),
+                  ),
+                ],
+              ),
+              const Divider(height: 24),
+              if (!model.running)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Center(
+                    child: Text(
+                      '内核未运行，启动后在此实时显示活跃连接。',
+                      style: theme.bodySmall,
+                    ),
+                  ),
+                )
+              else if (list.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Center(
+                    child: Text('当前没有活跃的代理转发连接。', style: theme.bodySmall),
+                  ),
+                )
+              else
+                Column(
+                  children: [
+                    for (var i = 0; i < list.length; i++) ...[
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: LayoutBuilder(
+                          builder: (context, constraints) {
+                            final conn = list[i];
+                            final badge = BadgeChip(
+                              conn.network.toUpperCase(),
+                              color: colors.accent,
+                              background: colors.selection,
+                              borderColor: Colors.transparent,
+                            );
+                            final trafficText = Text.rich(
+                              TextSpan(
+                                children: [
+                                  TextSpan(
+                                    text: '↓ ${_fmtBytes(conn.download)}',
+                                    style: TextStyle(color: colors.accent),
+                                  ),
+                                  TextSpan(
+                                    text: '  ·  ',
+                                    style: TextStyle(color: colors.subtle),
+                                  ),
+                                  TextSpan(
+                                    text: '↑ ${_fmtBytes(conn.upload)}',
+                                    style: TextStyle(color: colors.upload),
+                                  ),
+                                ],
                               ),
-                            ),
-                          );
-                          final trafficText = Text(
-                            '↑ ${_fmtBytes(conn.upload)}  ↓ ${_fmtBytes(conn.download)}',
-                            style: Desk.mono.copyWith(
-                              fontSize: 12,
-                              color: colors.muted,
-                            ),
-                          );
-                          if (constraints.maxWidth < 480) {
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    badge,
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        conn.host,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Desk.mono,
+                              style: Desk.mono.copyWith(fontSize: 12),
+                            );
+                            if (constraints.maxWidth < 500) {
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      badge,
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          conn.host,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: Desk.mono.copyWith(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: colors.ink,
+                                          ),
+                                        ),
                                       ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    conn.chain,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.bodySmall,
+                                  ),
+                                  const SizedBox(height: 4),
+                                  trafficText,
+                                ],
+                              );
+                            }
+                            return Row(
+                              children: [
+                                badge,
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  flex: 3,
+                                  child: Text(
+                                    conn.host,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Desk.mono.copyWith(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w500,
+                                      color: colors.ink,
                                     ),
-                                  ],
+                                  ),
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  conn.chain,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.bodySmall,
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  flex: 2,
+                                  child: Text(
+                                    conn.chain,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.bodySmall,
+                                  ),
                                 ),
-                                const SizedBox(height: 4),
+                                const SizedBox(width: 12),
                                 trafficText,
                               ],
                             );
-                          }
-                          return Row(
-                            children: [
-                              badge,
-                              const SizedBox(width: 12),
-                              Expanded(
-                                flex: 3,
-                                child: Text(
-                                  conn.host,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Desk.mono,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                flex: 2,
-                                child: Text(
-                                  conn.chain,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: theme.bodySmall,
-                                ),
-                              ),
-                              const SizedBox(width: 12),
-                              trafficText,
-                            ],
-                          );
-                        },
+                          },
+                        ),
                       ),
-                    ),
-                    if (i + 1 < list.length) const Divider(),
+                      if (i + 1 < list.length) const Divider(),
+                    ],
                   ],
-                ],
-              ),
-            ),
-        ],
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

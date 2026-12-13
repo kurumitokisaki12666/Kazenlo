@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -25,8 +26,8 @@ Future<void> main() async {
     runApp(
       MaterialApp(
         debugShowCheckedModeBanner: false,
-        theme: Desk.theme(Brightness.light),
-        darkTheme: Desk.theme(Brightness.dark),
+        theme: Desk.lightTheme,
+        darkTheme: Desk.darkTheme,
         themeMode: ThemeMode.dark,
         home: Scaffold(
           body: Center(
@@ -61,11 +62,11 @@ class Kazenlo extends StatelessWidget {
 }
 
 enum Destination {
-  overview('概览', Icons.space_dashboard_outlined),
-  proxies('代理', Icons.hub_outlined),
+  overview('概览', Icons.grid_view_rounded),
+  proxies('代理', Icons.public_rounded),
   config('配置', Icons.layers_outlined),
-  connections('连接', Icons.north_east_rounded),
-  logs('日志', Icons.subject_rounded);
+  connections('连接', Icons.show_chart_rounded),
+  logs('日志', Icons.terminal_rounded);
 
   const Destination(this.label, this.icon);
   final String label;
@@ -93,13 +94,23 @@ class _ShellState extends State<Shell> {
 
   Widget _buildShell(BuildContext context) {
     final colors = Desk.of(context);
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark = colors.isDark;
     final core = widget.model.core;
+    final hasError =
+        core.phase == CorePhase.failed || widget.model.applyFailure != null;
+
     final statusColor = switch (core.phase) {
       CorePhase.running => colors.good,
       CorePhase.starting || CorePhase.stopping => colors.warn,
       CorePhase.failed => colors.bad,
-      CorePhase.stopped => colors.muted,
+      CorePhase.stopped => colors.subtle,
+    };
+    final statusLabel = switch (core.phase) {
+      CorePhase.running => '运行中',
+      CorePhase.starting => '启动中',
+      CorePhase.stopping => '停止中',
+      CorePhase.failed => '异常',
+      CorePhase.stopped => '已停止',
     };
 
     return Scaffold(
@@ -110,10 +121,10 @@ class _ShellState extends State<Shell> {
               constraints.maxWidth < 460 ||
               MediaQuery.textScalerOf(context).scale(14) > 19;
           final inset = wide
-              ? 32.0
+              ? 24.0
               : compact
-              ? 14.0
-              : 20.0;
+              ? 12.0
+              : 18.0;
 
           final content = switch (destination) {
             Destination.overview => Overview(widget.model, visit),
@@ -124,156 +135,133 @@ class _ShellState extends State<Shell> {
           };
 
           return DecoratedBox(
-            decoration: BoxDecoration(color: colors.canvas),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [colors.canvasTop, colors.canvas, colors.canvas],
+                stops: const [0.0, 0.28, 1.0],
+              ),
+            ),
             child: FocusTraversalGroup(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+              child: Stack(
                 children: [
-                  // Header
-                  Container(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: inset,
-                      vertical: 11,
-                    ),
-                    decoration: BoxDecoration(
-                      border: Border(bottom: BorderSide(color: colors.line)),
-                    ),
-                    child: Row(
-                      children: [
-                        Image.asset(
-                          'assets/app_icon.png',
-                          width: 26,
-                          height: 26,
-                          filterQuality: FilterQuality.high,
-                        ),
-                        const SizedBox(width: 9),
-                        if (constraints.maxWidth > 340)
-                          Text(
-                            'Kazenlo',
-                            style: TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w700,
-                              color: colors.ink,
-                              letterSpacing: -0.3,
-                            ),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Minimal native top bar (centered maxWidth 1040)
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: Desk.maxWidth,
                           ),
-                        if (!compact) ...[
-                          const SizedBox(width: 12),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: statusColor.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(99),
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              inset,
+                              compact ? 12 : 18,
+                              inset,
+                              compact ? 8 : 12,
                             ),
                             child: Row(
-                              mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.circle, size: 7, color: statusColor),
-                                const SizedBox(width: 6),
-                                Text(
-                                  core.phase == CorePhase.running
-                                      ? '运行中'
-                                      : core.phase.label,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: statusColor,
+                                Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    color: colors.panelSolid,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: colors.line),
+                                    boxShadow: isDark
+                                        ? null
+                                        : const [
+                                            BoxShadow(
+                                              color: Color(0x0d0f172a),
+                                              blurRadius: 2,
+                                              offset: Offset(0, 1),
+                                            ),
+                                          ],
                                   ),
+                                  alignment: Alignment.center,
+                                  child: Image.asset(
+                                    'assets/app_icon.png',
+                                    width: 20,
+                                    height: 20,
+                                    filterQuality: FilterQuality.high,
+                                  ),
+                                ),
+                                if (constraints.maxWidth > 290) ...[
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    'Kazenlo',
+                                    style: TextStyle(
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w700,
+                                      color: colors.ink,
+                                      letterSpacing: -0.4,
+                                      height: 1.0,
+                                    ),
+                                  ),
+                                ],
+                                const Spacer(),
+                                _HeaderIconBtn(
+                                  tooltip: isDark ? '切换浅色外观' : '切换深色外观',
+                                  icon: isDark
+                                      ? Icons.light_mode_outlined
+                                      : Icons.dark_mode_outlined,
+                                  onPressed: widget.model.busy
+                                      ? null
+                                      : () => unawaited(
+                                          widget.model.setTheme(
+                                            isDark
+                                                ? ThemeMode.light
+                                                : ThemeMode.dark,
+                                          ),
+                                        ),
+                                ),
+                                const SizedBox(width: 8),
+                                _StatusCapsule(
+                                  dotColor: statusColor,
+                                  label: statusLabel,
+                                  busy: widget.model.busy,
+                                  tooltip: core.hasProcess
+                                      ? '点击停止 AvenRoute 内核'
+                                      : '点击启动 AvenRoute 内核',
+                                  onTap: widget.model.busy
+                                      ? null
+                                      : widget.model.toggleCore,
                                 ),
                               ],
                             ),
                           ),
-                        ],
-                        const Spacer(),
-                        IconButton(
-                          tooltip: isDark ? '切换浅色主题' : '切换深色主题',
-                          onPressed: widget.model.busy
-                              ? null
-                              : () => unawaited(
-                                  widget.model.setTheme(
-                                    isDark ? ThemeMode.light : ThemeMode.dark,
-                                  ),
-                                ),
-                          icon: Icon(
-                            isDark
-                                ? Icons.light_mode_outlined
-                                : Icons.dark_mode_outlined,
-                            size: 19,
-                          ),
                         ),
-                        const SizedBox(width: 6),
-                        FilledButton.icon(
-                          onPressed: widget.model.busy
-                              ? null
-                              : widget.model.toggleCore,
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 34),
-                            padding: EdgeInsets.symmetric(
-                              horizontal: compact ? 10 : 14,
-                              vertical: 6,
+                      ),
+                      // Main centered workspace
+                      Expanded(
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              maxWidth: Desk.maxWidth,
                             ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(99),
+                            child: Padding(
+                              padding: EdgeInsets.fromLTRB(inset, 4, inset, 0),
+                              child: content,
                             ),
                           ),
-                          icon: Icon(
-                            core.hasProcess
-                                ? Icons.stop_rounded
-                                : Icons.play_arrow_rounded,
-                            size: 17,
-                          ),
-                          label: Text(
-                            core.hasProcess ? '停止' : '启动',
-                            style: const TextStyle(fontSize: 12.5),
-                          ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                  // Main full-width content area
-                  Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(inset, 18, inset, 0),
-                      child: content,
-                    ),
-                  ),
-                  // Reserve space so the dock never covers scrolling controls.
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                  // Floating Apple Liquid Glass Sliding Bottom Dock
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: 14,
                     child: Center(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: constraints.maxWidth - 24,
-                        ),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 7,
-                            vertical: 6,
-                          ),
-                          decoration: BoxDecoration(
-                            color: colors.panel,
-                            borderRadius: BorderRadius.circular(99),
-                            border: Border.all(color: colors.line),
-                          ),
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                for (final page in Destination.values)
-                                  _DockItem(
-                                    label: page.label,
-                                    icon: page.icon,
-                                    selected: destination == page,
-                                    onTap: () => visit(page),
-                                  ),
-                              ],
-                            ),
-                          ),
-                        ),
+                      child: _LiquidGlassDock(
+                        current: destination,
+                        hasLogError: hasError,
+                        maxWidth: constraints.maxWidth - 24,
+                        onSelect: visit,
                       ),
                     ),
                   ),
@@ -287,65 +275,325 @@ class _ShellState extends State<Shell> {
   }
 }
 
-class _DockItem extends StatelessWidget {
-  const _DockItem({
-    required this.label,
+class _HeaderIconBtn extends StatelessWidget {
+  const _HeaderIconBtn({
+    required this.tooltip,
     required this.icon,
-    required this.selected,
-    required this.onTap,
+    required this.onPressed,
   });
 
-  final String label;
+  final String tooltip;
   final IconData icon;
-  final bool selected;
-  final VoidCallback onTap;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
     final colors = Desk.of(context);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: colors.panelSolid,
+        shape: CircleBorder(side: BorderSide(color: colors.line)),
+        child: InkWell(
+          onTap: onPressed,
+          customBorder: const CircleBorder(),
+          hoverColor: colors.panelHover,
+          child: SizedBox(
+            width: 34,
+            height: 34,
+            child: Icon(
+              icon,
+              size: 17,
+              color: onPressed == null ? colors.subtle : colors.inkSecondary,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusCapsule extends StatelessWidget {
+  const _StatusCapsule({
+    required this.dotColor,
+    required this.label,
+    required this.busy,
+    required this.tooltip,
+    required this.onTap,
+  });
+
+  final Color dotColor;
+  final String label;
+  final bool busy;
+  final String tooltip;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Desk.of(context);
+    return Tooltip(
+      message: tooltip,
       child: Semantics(
-        selected: selected,
-        label: label,
         button: true,
-        child: Tooltip(
-          message: label,
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(99),
-            child: Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: selected ? 15 : 12,
-                vertical: 9,
-              ),
-              decoration: BoxDecoration(
-                color: selected ? colors.accent : Colors.transparent,
-                borderRadius: BorderRadius.circular(99),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    icon,
-                    size: 19,
-                    color: selected
-                        ? Theme.of(context).colorScheme.onPrimary
-                        : colors.muted,
-                  ),
-                  if (selected) ...[
+        label: '$label，$tooltip',
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.panelSolid,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: colors.line),
+            boxShadow: colors.isDark
+                ? null
+                : const [
+                    BoxShadow(
+                      color: Color(0x0d0f172a),
+                      blurRadius: 3,
+                      offset: Offset(0, 1),
+                    ),
+                  ],
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(999),
+              hoverColor: colors.panelHover,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(11, 6, 14, 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: dotColor,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
                     const SizedBox(width: 7),
                     Text(
                       label,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w600,
-                        color: Theme.of(context).colorScheme.onPrimary,
+                        color: busy ? colors.muted : colors.ink,
                       ),
                     ),
                   ],
-                ],
+                ),
               ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiquidGlassDock extends StatelessWidget {
+  const _LiquidGlassDock({
+    required this.current,
+    required this.hasLogError,
+    required this.maxWidth,
+    required this.onSelect,
+  });
+
+  final Destination current;
+  final bool hasLogError;
+  final double maxWidth;
+  final void Function(Destination) onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Desk.of(context);
+    final items = Destination.values;
+    final textScale = MediaQuery.textScalerOf(context).scale(10.5) / 10.5;
+    final desiredWidth = (items.length * (64.0 * textScale.clamp(1.0, 1.35))) + 10;
+    final dockWidth = desiredWidth.clamp(0.0, maxWidth);
+    final innerWidth = (dockWidth - 10).clamp(0.0, double.infinity);
+    final slotWidth = innerWidth / items.length;
+    final dockHeight = (46.0 + (textScale - 1.0) * 14.0).clamp(46.0, 62.0);
+    final alignX = items.length > 1
+        ? -1.0 + 2.0 * current.index / (items.length - 1)
+        : 0.0;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        boxShadow: colors.isDark
+            ? const [
+                BoxShadow(
+                  color: Color(0x80000000),
+                  blurRadius: 32,
+                  offset: Offset(0, 12),
+                ),
+              ]
+            : const [
+                BoxShadow(
+                  color: Color(0x1a0f172a),
+                  blurRadius: 28,
+                  offset: Offset(0, 10),
+                ),
+                BoxShadow(
+                  color: Color(0x0d0f172a),
+                  blurRadius: 3,
+                  offset: Offset(0, 1),
+                ),
+              ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(999),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+          child: Container(
+            width: dockWidth,
+            height: dockHeight + 10,
+            padding: const EdgeInsets.all(5),
+            decoration: BoxDecoration(
+              color: colors.dockBg,
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: colors.lineStrong),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: colors.isDark
+                    ? [
+                        Color.lerp(colors.dockBg, Colors.white, 0.06)!,
+                        colors.dockBg,
+                      ]
+                    : [
+                        Color.lerp(colors.dockBg, Colors.white, 0.35)!,
+                        colors.dockBg,
+                      ],
+              ),
+            ),
+            child: Stack(
+              children: [
+                // Smooth sliding liquid-glass selection capsule
+                AnimatedAlign(
+                  duration: const Duration(milliseconds: 240),
+                  curve: Curves.easeOutCubic,
+                  alignment: Alignment(alignX, 0),
+                  child: Container(
+                    width: slotWidth,
+                    height: dockHeight,
+                    decoration: BoxDecoration(
+                      color: colors.dockPill,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: colors.isDark
+                            ? const Color(0x1fffffff)
+                            : Colors.white,
+                      ),
+                      boxShadow: colors.isDark
+                          ? const [
+                              BoxShadow(
+                                color: Color(0x40000000),
+                                blurRadius: 8,
+                                offset: Offset(0, 2),
+                              ),
+                            ]
+                          : const [
+                              BoxShadow(
+                                color: Color(0x140f172a),
+                                blurRadius: 8,
+                                offset: Offset(0, 2),
+                              ),
+                            ],
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    for (final page in items)
+                      Expanded(
+                        child: _DockTab(
+                          label: page.label,
+                          icon: page.icon,
+                          selected: page == current,
+                          showErrorDot: page == Destination.logs && hasLogError,
+                          onTap: () => onSelect(page),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DockTab extends StatelessWidget {
+  const _DockTab({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.showErrorDot,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final bool showErrorDot;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Desk.of(context);
+    final fg = selected ? colors.accent : colors.muted;
+    return Tooltip(
+      message: label,
+      child: Semantics(
+        selected: selected,
+        label: label,
+        button: true,
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(999),
+            hoverColor: Colors.transparent,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(icon, size: 18, color: fg),
+                    const SizedBox(height: 2),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.fade,
+                      softWrap: false,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        height: 1.1,
+                        color: fg,
+                      ),
+                    ),
+                  ],
+                ),
+                if (showErrorDot)
+                  Positioned(
+                    top: 5,
+                    right: 12,
+                    child: Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: colors.bad,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ),
