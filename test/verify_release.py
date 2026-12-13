@@ -56,6 +56,9 @@ with tempfile.TemporaryDirectory(prefix="kazenlo-update-") as folder:
         hashlib.sha256(Path(candidate["path"]).read_bytes()).digest()
         == hashlib.sha256(reference.read_bytes()).digest()
     ), "Downloaded binary SHA-256 did not match reference binary"
+    assert hashlib.sha256(Path(candidate["path"]).with_name("wintun.dll").read_bytes()).digest() == (
+        hashlib.sha256(reference.with_name("wintun.dll").read_bytes()).digest()
+    ), "Downloaded Wintun SHA-256 did not match reference driver"
     print(
         f"PASS: GitHub release check (v{expected_version}), actual download, SHA-256, Windows x64 extraction"
     )

@@ -112,6 +112,9 @@ install(FILES
   "${CMAKE_CURRENT_SOURCE_DIR}/../native/target/x86_64-pc-windows-msvc/release/kazenlo_native.dll"
   "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/AvenRoute.exe"
   "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/wintun.dll"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/WINTUN-LICENSE.txt"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/WINDOWS-TUN.md"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../LICENSE"
   "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/avenroute.example.yaml"
   "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/avenroute.example.toml"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)

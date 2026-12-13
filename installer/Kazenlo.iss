@@ -1,6 +1,6 @@
 ; Kazenlo Windows x64 Installer Script (Inno Setup 6)
 #define MyAppName "Kazenlo"
-#define MyAppVersion "0.2.8"
+#define MyAppVersion "0.2.9"
 #define MyAppPublisher "kurumiZafkiel12"
 #define MyAppURL "https://github.com/kurumiZafkiel12/Kazenlo"
 #define MyAppExeName "Kazenlo.exe"
@@ -13,7 +13,7 @@ AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
 AppSupportURL={#MyAppURL}
 AppUpdatesURL={#MyAppURL}/releases
-DefaultDirName={localappdata}\Programs\{#MyAppName}
+DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
@@ -43,7 +43,15 @@ english.UninstallApp=Uninstall %1
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "..\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+#define Bin "..\build\windows\x64\runner\Release"
+Source: "{#Bin}\Kazenlo.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Bin}\AvenRoute.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Bin}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Bin}\avenroute.example.*"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Bin}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Bin}\WINTUN-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Bin}\WINDOWS-TUN.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Bin}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

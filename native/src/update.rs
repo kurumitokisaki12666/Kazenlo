@@ -95,7 +95,9 @@ fn fetch(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
             .find(|asset| candidates.iter().any(|c| c == &asset.name))
             .ok_or("发布页缺少匹配的 Windows x64 便携包。")?;
         let expected_url = format!("{DOWNLOAD}{tag}/{}", asset.name);
-        if !asset.browser_download_url.eq_ignore_ascii_case(&expected_url)
+        if !asset
+            .browser_download_url
+            .eq_ignore_ascii_case(&expected_url)
             || asset.size == 0
             || asset.size > MAX_BYTES
         {
@@ -153,30 +155,42 @@ fn stage_verified(
     fs::create_dir_all(&slot)?;
     let temporary_zip = slot.join(format!("download-{}.zip", std::process::id()));
     fs::write(&temporary_zip, archive)?;
-    let extracted = extract(&temporary_zip);
+    let extracted = extract(&temporary_zip, &["AvenRoute.exe", "avenroute.exe"]);
+    let driver = extract(&temporary_zip, &["wintun.dll"]);
     let _ = fs::remove_file(temporary_zip);
     let bytes = extracted?;
+    let driver = driver?;
+    if !is_x64_pe(&driver) {
+        return Err("内核更新包缺少有效的 Windows x64 Wintun 驱动。".into());
+    }
     if !is_x64_pe(&bytes) {
         return Err("发布包中的内核不是 Windows x64 可执行文件。".into());
     }
     let path = slot.join("AvenRoute.exe");
-    let temporary = slot.join(format!("download-{}.tmp", std::process::id()));
-    {
-        let mut file = fs::File::create(&temporary)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-    }
-    if let Err(error) = fs::rename(&temporary, &path) {
-        let _ = fs::remove_file(&temporary);
-        return Err(error.into());
-    }
+    // The EXE becomes available only after its matching TUN dependency.
+    replace_file(&slot.join("wintun.dll"), &driver)?;
+    replace_file(&path, &bytes)?;
     Ok(json!({"version": latest, "available": true, "path": path}))
 }
 
-fn extract(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
+    {
+        let mut file = fs::File::create(&temporary)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn extract(path: &Path, entries: &[&str]) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let system = std::env::var_os("SystemRoot").ok_or("缺少 Windows 系统目录。")?;
     let tar = PathBuf::from(system).join("System32").join("tar.exe");
-    for entry in ["AvenRoute.exe", "avenroute.exe"] {
+    for entry in entries {
         let mut child = Command::new(&tar)
             .arg("-xOf")
             .arg(path)
@@ -253,6 +267,9 @@ mod tests {
             .unwrap();
             let path = staged["path"].as_str().unwrap();
             assert!(is_x64_pe(&fs::read(path).unwrap()));
+            assert!(is_x64_pe(
+                &fs::read(directory.join("0.2.6/wintun.dll")).unwrap()
+            ));
         }
         fs::remove_dir_all(directory).unwrap();
     }
