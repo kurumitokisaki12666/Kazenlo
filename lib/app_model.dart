@@ -32,7 +32,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const baseline = '0.2.9';
+  static const baseline = '0.3.0';
   static const logLimit = 1500;
   final NativeCore native;
   final Directory data;
@@ -198,11 +198,14 @@ class AppModel extends ChangeNotifier {
             (k, v) => MapEntry(k.toString(), v.toString()),
           );
         }
-        if (await model._executable(version).exists()) {
+        if (_compareSemver(version, baseline) >= 0 &&
+            await model._executable(version).exists()) {
           model.version = version;
         } else {
           model.version = baseline;
-          model.applyFailure = '已切换至随附内核 v$baseline（旧版本 $version 未找到）。';
+          if (_compareSemver(version, baseline) > 0) {
+            model.applyFailure = '已切换至随附内核 v$baseline（旧版本 $version 未找到）。';
+          }
         }
       } catch (error) {
         final backup =
@@ -370,6 +373,18 @@ class AppModel extends ChangeNotifier {
       busy = false;
       notifyListeners();
     }
+  }
+
+  static int _compareSemver(String a, String b) {
+    final pa = a.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+    final pb = b.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+    final len = max(pa.length, pb.length);
+    for (var i = 0; i < len; i++) {
+      final da = i < pa.length ? pa[i] : 0;
+      final db = i < pb.length ? pb[i] : 0;
+      if (da != db) return da.compareTo(db);
+    }
+    return 0;
   }
 
   static String _message(Object error) =>
