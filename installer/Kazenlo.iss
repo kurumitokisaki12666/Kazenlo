@@ -1,6 +1,6 @@
 ; Kazenlo Windows x64 Installer Script (Inno Setup 6)
 #define MyAppName "Kazenlo"
-#define MyAppVersion "0.2.5"
+#define MyAppVersion "0.2.6"
 #define MyAppPublisher "kurumiZafkiel12"
 #define MyAppURL "https://github.com/kurumiZafkiel12/Kazenlo"
 #define MyAppExeName "Kazenlo.exe"
@@ -16,7 +16,7 @@ AppUpdatesURL={#MyAppURL}/releases
 DefaultDirName={localappdata}\Programs\{#MyAppName}
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputBaseFilename=Kazenlo-{#MyAppVersion}-windows-x64-setup
