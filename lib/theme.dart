@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:material_ui/material_ui.dart';
 
 class Desk {
@@ -26,42 +28,45 @@ class Desk {
       good,
       warn,
       bad;
-  static const radius = 6.0;
+
+  /// User-locked design spec: 22px corner radius, liquid glass surface, #7c5cff accent.
+  static const radius = 22.0;
+  static const radiusSm = 14.0;
   static const gap = 12.0;
-  static const group = 28.0;
+  static const group = 24.0;
   static const mono = TextStyle(
     fontFamily: 'Cascadia Mono',
     fontFamilyFallback: ['Consolas', 'Microsoft YaHei UI'],
-    fontSize: 14,
+    fontSize: 13.5,
     height: 1.45,
   );
 
   static const dark = Desk(
-    Color(0xff171a20),
-    Color(0xff1c2028),
-    Color(0xff1d222b),
-    Color(0xffedf0f6),
-    Color(0xffacb5c6),
-    Color(0xff333b49),
-    Color(0xff86a7ff),
-    Color(0xff293957),
-    Color(0xff71d5a8),
-    Color(0xffefc176),
-    Color(0xffff9a9f),
+    Color(0xff0b0e14),
+    Color(0xff101520),
+    Color(0xb8161c28),
+    Color(0xffeef2f8),
+    Color(0xff94a3b8),
+    Color(0x1fffffff),
+    Color(0xff7c5cff),
+    Color(0x2e7c5cff),
+    Color(0xff2dd4bf),
+    Color(0xfff59e0b),
+    Color(0xfff43f5e),
   );
 
   static const light = Desk(
-    Color(0xfff3f5f9),
-    Color(0xffe9edf4),
-    Color(0xfffbfcfe),
-    Color(0xff1b2434),
+    Color(0xfff3f5fa),
+    Color(0xffe9eef7),
+    Color(0xd4ffffff),
+    Color(0xff111827),
     Color(0xff526077),
-    Color(0xffcbd3e0),
-    Color(0xff224fbb),
-    Color(0xffdce6fc),
-    Color(0xff176743),
-    Color(0xff795000),
-    Color(0xffa32f39),
+    Color(0x1f0f172a),
+    Color(0xff6d4aff),
+    Color(0x1f6d4aff),
+    Color(0xff0d9488),
+    Color(0xffd97706),
+    Color(0xffe11d48),
   );
 
   static Desk of(BuildContext context) =>
@@ -71,7 +76,7 @@ class Desk {
     final colors = brightness == Brightness.dark ? dark : light;
     final scheme =
         ColorScheme.fromSeed(
-          seedColor: const Color(0xff305ed1),
+          seedColor: const Color(0xff7c5cff),
           brightness: brightness,
         ).copyWith(
           primary: colors.accent,
@@ -82,7 +87,7 @@ class Desk {
           error: colors.bad,
         );
     final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(radius),
+      borderRadius: BorderRadius.circular(radiusSm),
     );
     WidgetStateProperty<Color?> overlay(Color color) =>
         WidgetStateProperty.resolveWith((states) {
@@ -98,7 +103,7 @@ class Desk {
           return null;
         });
     final button = ButtonStyle(
-      minimumSize: const WidgetStatePropertyAll(Size(42, 40)),
+      minimumSize: const WidgetStatePropertyAll(Size(40, 38)),
       padding: const WidgetStatePropertyAll(
         EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       ),
@@ -121,7 +126,7 @@ class Desk {
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.disabled)
                 ? colors.line
-                : const Color(0xff2856ca),
+                : colors.accent,
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.disabled)
@@ -146,28 +151,40 @@ class Desk {
       textButtonTheme: TextButtonThemeData(style: button),
       iconButtonTheme: IconButtonThemeData(
         style: ButtonStyle(
-          minimumSize: const WidgetStatePropertyAll(Size(38, 38)),
+          minimumSize: const WidgetStatePropertyAll(Size(36, 36)),
           shape: WidgetStatePropertyAll(shape),
           overlayColor: overlay(colors.accent),
         ),
       ),
+      switchTheme: SwitchThemeData(
+        thumbColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? Colors.white : colors.muted,
+        ),
+        trackColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected)
+              ? colors.accent
+              : colors.line.withValues(alpha: 0.35),
+        ),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: colors.panel,
+        fillColor: colors.canvas.withValues(alpha: 0.65),
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 11,
+          horizontal: 13,
           vertical: 12,
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(radius),
+          borderRadius: BorderRadius.circular(radiusSm),
           borderSide: BorderSide(color: colors.line),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(radius),
-          borderSide: BorderSide(color: colors.accent, width: 2),
+          borderRadius: BorderRadius.circular(radiusSm),
+          borderSide: BorderSide(color: colors.accent, width: 1.8),
         ),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(radius)),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(radiusSm),
+        ),
       ),
       dividerTheme: DividerThemeData(
         color: colors.line,
@@ -177,17 +194,18 @@ class Desk {
       textTheme: TextTheme(
         headlineMedium: TextStyle(
           color: colors.ink,
-          fontSize: 30,
-          fontWeight: FontWeight.w600,
+          fontSize: 26,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.3,
         ),
         titleMedium: TextStyle(
           color: colors.ink,
-          fontSize: 17,
+          fontSize: 16,
           fontWeight: FontWeight.w600,
         ),
-        bodyMedium: TextStyle(color: colors.ink, fontSize: 14, height: 1.42),
-        labelLarge: TextStyle(fontSize: 14, color: colors.ink),
-        bodySmall: TextStyle(color: colors.muted, fontSize: 13, height: 1.42),
+        bodyMedium: TextStyle(color: colors.ink, fontSize: 13.5, height: 1.45),
+        labelLarge: TextStyle(fontSize: 13.5, color: colors.ink),
+        bodySmall: TextStyle(color: colors.muted, fontSize: 12.5, height: 1.42),
       ),
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: {TargetPlatform.windows: _InstantTransitions()},
@@ -208,20 +226,38 @@ class _InstantTransitions extends PageTransitionsBuilder {
   ) => child;
 }
 
+/// Frosted Liquid-Glass container with 22px rounded corners.
 class Panel extends StatelessWidget {
-  const Panel({required this.child, super.key});
+  const Panel({
+    required this.child,
+    this.borderRadius,
+    this.borderColor,
+    this.fillColor,
+    super.key,
+  });
+
   final Widget child;
+  final double? borderRadius;
+  final Color? borderColor;
+  final Color? fillColor;
 
   @override
   Widget build(BuildContext context) {
     final colors = Desk.of(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border.all(color: colors.line),
-        color: colors.panel,
-        borderRadius: BorderRadius.circular(Desk.radius),
+    final r = borderRadius ?? Desk.radius;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(r),
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: fillColor ?? colors.panel,
+            borderRadius: BorderRadius.circular(r),
+            border: Border.all(color: borderColor ?? colors.line),
+          ),
+          child: child,
+        ),
       ),
-      child: child,
     );
   }
 }

@@ -19,16 +19,36 @@ class ProxyNodeInfo {
   bool get isGroup => all.isNotEmpty;
 }
 
+class ConnectionInfo {
+  const ConnectionInfo({
+    required this.id,
+    required this.host,
+    required this.network,
+    required this.chain,
+    required this.upload,
+    required this.download,
+  });
+
+  final String id;
+  final String host;
+  final String network;
+  final String chain;
+  final int upload;
+  final int download;
+}
+
 class TrafficSnapshot {
   const TrafficSnapshot({
     required this.uploadTotal,
     required this.downloadTotal,
     required this.activeConnections,
+    this.connections = const [],
   });
 
   final int uploadTotal;
   final int downloadTotal;
   final int activeConnections;
+  final List<ConnectionInfo> connections;
 }
 
 class ProxiesPayload {
@@ -108,11 +128,37 @@ class ClashApiClient {
     final up = (res?['uploadTotal'] as int?) ?? 0;
     final down = (res?['downloadTotal'] as int?) ?? 0;
     final list = (res?['connections'] as List<dynamic>?) ?? const [];
+    final items = <ConnectionInfo>[];
+    for (final raw in list) {
+      if (raw is! Map) continue;
+      final meta = raw['metadata'] is Map ? raw['metadata'] as Map : const {};
+      final host = (meta['host'] ?? meta['destinationIP'] ?? 'unknown')
+          .toString();
+      final port = meta['destinationPort']?.toString() ?? '';
+      final chains = raw['chains'] is List
+          ? (raw['chains'] as List).map((e) => e.toString()).join(' → ')
+          : '';
+      items.add(
+        ConnectionInfo(
+          id: (raw['id'] ?? '').toString(),
+          host: port.isNotEmpty ? '$host:$port' : host,
+          network: (meta['network'] ?? 'tcp').toString().toUpperCase(),
+          chain: chains.isNotEmpty ? chains : 'DIRECT',
+          upload: (raw['upload'] as int?) ?? 0,
+          download: (raw['download'] as int?) ?? 0,
+        ),
+      );
+    }
     return TrafficSnapshot(
       uploadTotal: up,
       downloadTotal: down,
       activeConnections: list.length,
+      connections: items,
     );
+  }
+
+  Future<void> closeAllConnections() async {
+    await _request('DELETE', '/connections');
   }
 
   Future<dynamic> _request(

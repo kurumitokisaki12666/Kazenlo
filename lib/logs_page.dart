@@ -102,7 +102,7 @@ class _LogsPageState extends State<LogsPage> {
     final entries = _filtered(_rendered);
     if (widget.active && _frozen == null) _jumpToLatest();
     return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
+      padding: const EdgeInsets.only(bottom: 88),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

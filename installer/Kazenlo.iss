@@ -1,6 +1,6 @@
 ; Kazenlo Windows x64 Installer Script (Inno Setup 6)
 #define MyAppName "Kazenlo"
-#define MyAppVersion "0.1.6"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "kurumiZafkiel12"
 #define MyAppURL "https://github.com/kurumiZafkiel12/Kazenlo"
 #define MyAppExeName "Kazenlo.exe"

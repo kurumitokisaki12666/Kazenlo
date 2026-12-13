@@ -254,7 +254,7 @@ class _ConfigPageState extends State<ConfigPage> {
         notice != null && (notice.contains('失败') || notice.contains('无法'));
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: Desk.group),
+      padding: const EdgeInsets.only(bottom: 104),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

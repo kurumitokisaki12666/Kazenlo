@@ -111,6 +111,7 @@ install(FILES "${AOT_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
 install(FILES
   "${CMAKE_CURRENT_SOURCE_DIR}/../native/target/x86_64-pc-windows-msvc/release/kazenlo_native.dll"
   "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/avenroute.exe"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/wintun.dll"
   "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/avenroute.example.yaml"
   "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/avenroute.example.toml"
   DESTINATION "${INSTALL_BUNDLE_LIB_DIR}" COMPONENT Runtime)

@@ -30,7 +30,7 @@ void main() {
         });
       });
 
-      // 1280x800 @ 1.0x (wide rail)
+      // 1280x800 @ 1.0x (desktop)
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
@@ -39,20 +39,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      // Visit Config and Proxies pages at 1280x800
-      await tester.tap(find.text('配置'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
+      for (final label in ['配置', '代理', '连接', '日志', '概览']) {
+        await tester.tap(find.byTooltip(label));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
 
-      await tester.tap(find.text('代理'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-
-      await tester.tap(find.text('概览'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-
-      // 520x680 @ 2.0x (narrow viewport)
+      // 520x680 @ 2.0x (narrow mobile-like viewport)
       tester.view.physicalSize = const Size(520, 680);
       tester.view.devicePixelRatio = 2.0;
       await tester.pumpWidget(Kazenlo(model));

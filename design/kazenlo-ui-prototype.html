@@ -1,0 +1,1813 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Kazenlo · 现代桌面代理客户端 UI 原型 (AvenRoute v0.2.3)</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --rail: #0f131b;
+    --panel: #141923;
+    --panel-hover: #1a2130;
+    --panel-elev: #19202e;
+    --line: rgba(255, 255, 255, 0.075);
+    --line-strong: rgba(255, 255, 255, 0.14);
+    --ink: #eef2f8;
+    --ink-2: #a5b0c2;
+    --muted: #6c788e;
+    --accent: #7c5cff;
+    --accent-2: #a37eff;
+    --accent-soft: rgba(124, 92, 255, 0.16);
+    --accent-border: rgba(124, 92, 255, 0.48);
+    --good: #2dd4bf;
+    --good-soft: rgba(45, 212, 191, 0.14);
+    --warn: #f59e0b;
+    --warn-soft: rgba(245, 158, 11, 0.14);
+    --bad: #f43f5e;
+    --bad-soft: rgba(244, 63, 94, 0.14);
+    --blue: #3b82f6;
+    --radius: 14px;
+    --radius-sm: 10px;
+    --shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+    --font: "Segoe UI Variable", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+    --mono: "JetBrains Mono", "Cascadia Code", "Fira Code", Consolas, monospace;
+  }
+
+  [data-theme="light"] {
+    --bg: #f3f5fa;
+    --rail: #eaeef6;
+    --panel: #ffffff;
+    --panel-hover: #f7f8fc;
+    --panel-elev: #ffffff;
+    --line: rgba(15, 23, 42, 0.08);
+    --line-strong: rgba(15, 23, 42, 0.15);
+    --ink: #111827;
+    --ink-2: #4b5563;
+    --muted: #6b7280;
+    --accent: #6d4aff;
+    --accent-2: #8b6eff;
+    --accent-soft: rgba(109, 74, 255, 0.1);
+    --accent-border: rgba(109, 74, 255, 0.45);
+    --good: #0d9488;
+    --good-soft: rgba(13, 148, 136, 0.12);
+    --warn: #d97706;
+    --warn-soft: rgba(217, 119, 6, 0.12);
+    --bad: #e11d48;
+    --bad-soft: rgba(225, 29, 72, 0.1);
+    --shadow: 0 18px 45px rgba(15, 23, 42, 0.12);
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--font);
+    background:
+      radial-gradient(900px 500px at 15% -10%, rgba(124, 92, 255, 0.16), transparent 60%),
+      radial-gradient(700px 420px at 90% 10%, rgba(45, 212, 191, 0.09), transparent 55%),
+      var(--bg);
+    color: var(--ink);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 16px 20px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Prototype Layout Switcher Bar (Outside App Window) */
+  .proto-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+    background: var(--panel);
+    border: 1px solid var(--line-strong);
+    padding: 7px 12px;
+    border-radius: 16px;
+    font-size: 12.5px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    width: min(1240px, 100%);
+  }
+  .proto-bar .sep {
+    width: 1px;
+    height: 18px;
+    background: var(--line-strong);
+    margin: 0 2px;
+  }
+  .proto-label { color: var(--muted); font-weight: 600; font-size: 12px; }
+  .proto-btn {
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--ink-2);
+    padding: 5px 11px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: var(--font);
+    transition: 0.15s;
+  }
+  .proto-btn:hover { color: var(--ink); background: var(--panel-hover); }
+  .proto-btn.active {
+    background: var(--accent);
+    color: #fff;
+  }
+  .swatch-group { display: inline-flex; align-items: center; gap: 6px; }
+  .swatch {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    border: 2px solid transparent;
+    cursor: pointer;
+    transition: transform 0.15s;
+  }
+  .swatch:hover { transform: scale(1.15); }
+  .swatch.active { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+  .proto-select {
+    background: var(--bg);
+    color: var(--ink);
+    border: 1px solid var(--line-strong);
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 12px;
+    font-family: var(--font);
+    outline: none;
+    cursor: pointer;
+  }
+  .btn-confirm {
+    margin-left: auto;
+    background: linear-gradient(135deg, #10b981, #059669);
+    color: #fff;
+    border: none;
+    padding: 6px 14px;
+    border-radius: 99px;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: var(--font);
+    box-shadow: 0 4px 14px rgba(16, 185, 129, 0.35);
+    transition: 0.15s;
+  }
+  .btn-confirm:hover { filter: brightness(1.08); transform: translateY(-1px); }
+
+  /* Slim Left Icon Rail Mode */
+  .window.layout-slim {
+    grid-template-columns: 72px 1fr;
+  }
+  .window.layout-slim .brand { justify-content: center; padding: 6px 0 18px; }
+  .window.layout-slim .brand-text,
+  .window.layout-slim .nav-btn span,
+  .window.layout-slim .nav-badge,
+  .window.layout-slim .mini-traffic,
+  .window.layout-slim .rail-actions span { display: none; }
+  .window.layout-slim .nav-btn { justify-content: center; padding: 11px 0; }
+
+  /* Surface Modes */
+  .window.surface-glass .card,
+  .window.surface-glass .stat-card,
+  .window.surface-glass .node-card,
+  .window.surface-glass .profile-card,
+  .window.surface-glass .table-wrap {
+    background: color-mix(in srgb, var(--panel) 66%, transparent);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+  .window.surface-outline .card,
+  .window.surface-outline .stat-card,
+  .window.surface-outline .node-card,
+  .window.surface-outline .profile-card,
+  .window.surface-outline .table-wrap {
+    background: transparent;
+    border-color: var(--line-strong);
+  }
+
+  /* Export Modal */
+  .modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.62);
+    backdrop-filter: blur(6px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 120;
+    padding: 20px;
+  }
+  .modal-backdrop.open { display: flex; }
+  .modal {
+    width: min(620px, 100%);
+    background: var(--panel-elev);
+    border: 1px solid var(--line-strong);
+    border-radius: 16px;
+    padding: 22px;
+    box-shadow: var(--shadow);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .modal h3 { font-size: 16px; font-weight: 700; }
+  .modal textarea {
+    width: 100%;
+    min-height: 220px;
+    background: var(--bg);
+    color: var(--ink);
+    border: 1px solid var(--line-strong);
+    border-radius: 10px;
+    padding: 12px;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.55;
+    resize: vertical;
+    outline: none;
+  }
+
+  /* Desktop App Window Frame */
+  .window {
+    width: min(1240px, 100%);
+    height: min(790px, calc(100vh - 84px));
+    background: var(--bg);
+    border: 1px solid var(--line-strong);
+    border-radius: 18px;
+    box-shadow: var(--shadow);
+    display: grid;
+    grid-template-columns: 224px 1fr;
+    overflow: hidden;
+    position: relative;
+    transition: width 0.25s ease, border-radius 0.25s ease;
+  }
+
+  /* Layout Mode: Top Floating Pill Navbar */
+  .window.layout-top {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto 1fr;
+  }
+  .window.layout-top .rail {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 22px;
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+    gap: 14px;
+  }
+  .window.layout-top .brand { padding: 0; }
+  .window.layout-top .brand-text span { display: none; }
+  .window.layout-top .nav {
+    flex-direction: row;
+    flex: 0 1 auto;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 99px;
+    padding: 4px;
+    gap: 2px;
+    overflow-x: auto;
+  }
+  .window.layout-top .nav-btn {
+    padding: 6px 13px;
+    border-radius: 99px;
+    font-size: 13px;
+    gap: 7px;
+  }
+  .window.layout-top .nav-badge { display: none; }
+  .window.layout-top .rail-footer {
+    border-top: none;
+    padding-top: 0;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+  }
+  .window.layout-top .mini-traffic {
+    padding: 5px 10px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .window.layout-top .mini-traffic .lbl { display: none; }
+  .window.layout-top .rail-actions span { display: none; }
+  .window.layout-top .topbar { height: 48px; }
+
+  /* Layout Mode: Floating Bottom Dock */
+  .window.layout-dock {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr;
+  }
+  .window.layout-dock .rail {
+    position: absolute;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 20;
+    flex-direction: row;
+    align-items: center;
+    padding: 6px 8px;
+    border-radius: 99px;
+    border: 1px solid var(--line-strong);
+    background: color-mix(in srgb, var(--panel-elev) 86%, transparent);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+    gap: 4px;
+  }
+  .window.layout-dock .brand,
+  .window.layout-dock .mini-traffic,
+  .window.layout-dock .nav-badge,
+  .window.layout-dock .rail-actions span { display: none; }
+  .window.layout-dock .nav {
+    flex-direction: row;
+    flex: none;
+    gap: 4px;
+    overflow: visible;
+  }
+  .window.layout-dock .nav-btn {
+    padding: 9px 13px;
+    border-radius: 99px;
+    gap: 6px;
+  }
+  .window.layout-dock .nav-btn:not(.active) span { display: none; }
+  .window.layout-dock .rail-footer {
+    border-top: none;
+    border-left: 1px solid var(--line);
+    padding: 0 0 0 8px;
+    margin-left: 4px;
+  }
+  .window.layout-dock .icon-pill {
+    border-radius: 99px;
+    padding: 9px;
+    border: none;
+    background: transparent;
+  }
+  .window.layout-dock .content { padding-bottom: 88px; }
+
+  /* Layout Mode: Android Mobile Preview */
+  .window.layout-mobile {
+    width: 400px;
+    height: min(790px, calc(100vh - 84px));
+    border-radius: 32px;
+    border-width: 3px;
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr auto;
+  }
+  .window.layout-mobile .rail {
+    order: 2;
+    flex-direction: row;
+    padding: 6px 8px 10px;
+    border-right: none;
+    border-top: 1px solid var(--line);
+    justify-content: space-around;
+  }
+  .window.layout-mobile .brand,
+  .window.layout-mobile .rail-footer,
+  .window.layout-mobile .nav-badge,
+  .window.layout-mobile .nav-btn[data-page="rules"],
+  .window.layout-mobile .nav-btn[data-page="connections"] { display: none; }
+  .window.layout-mobile .nav {
+    flex-direction: row;
+    justify-content: space-around;
+    width: 100%;
+    gap: 2px;
+  }
+  .window.layout-mobile .nav-btn {
+    flex-direction: column;
+    gap: 3px;
+    padding: 6px 10px;
+    font-size: 11px;
+    align-items: center;
+  }
+  .window.layout-mobile .topbar { padding: 0 16px; height: 52px; }
+  .window.layout-mobile .status-dot { display: none; }
+  .window.layout-mobile .mode-seg button { padding: 4px 8px; font-size: 11.5px; }
+  .window.layout-mobile .content { padding: 14px 16px 20px; }
+  .window.layout-mobile .grid-2,
+  .window.layout-mobile .grid-4 { grid-template-columns: 1fr; }
+  .window.layout-mobile .sub-bar { flex-direction: column; }
+
+  /* Sidebar Rail */
+  .rail {
+    background: var(--rail);
+    border-right: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    padding: 18px 14px 14px;
+    user-select: none;
+  }
+
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 6px 8px 22px;
+  }
+
+  .brand-logo {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, rgba(124, 92, 255, 0.22), rgba(163, 126, 255, 0.08));
+    border: 1px solid var(--accent-border);
+    display: grid;
+    place-items: center;
+    flex-shrink: 0;
+  }
+
+  .brand-text h1 {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+    line-height: 1.1;
+  }
+
+  .brand-text span {
+    font-size: 11px;
+    color: var(--muted);
+    font-family: var(--mono);
+  }
+
+  .nav {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+    overflow-y: auto;
+  }
+
+  .nav-btn {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 10px 12px;
+    border: 1px solid transparent;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 13.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    text-align: left;
+    font-family: var(--font);
+  }
+
+  .nav-btn:hover {
+    background: var(--panel-hover);
+    color: var(--ink);
+  }
+
+  .nav-btn.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .nav-btn.active svg { color: var(--accent-2); }
+
+  .nav-badge {
+    margin-left: auto;
+    font-size: 11px;
+    font-family: var(--mono);
+    padding: 1px 6px;
+    border-radius: 99px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    color: var(--muted);
+  }
+
+  /* Sidebar Mini Status Footer */
+  .rail-footer {
+    border-top: 1px solid var(--line);
+    padding-top: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .mini-traffic {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-sm);
+    padding: 10px 11px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 11.5px;
+  }
+
+  .mini-traffic .lbl { color: var(--muted); font-size: 10.5px; font-family: var(--font); }
+  .mini-traffic .up { color: var(--accent-2); font-weight: 600; }
+  .mini-traffic .dn { color: var(--good); font-weight: 600; }
+
+  .rail-actions {
+    display: flex;
+    gap: 6px;
+  }
+
+  .icon-pill {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--ink-2);
+    font-size: 12px;
+    cursor: pointer;
+    font-family: var(--font);
+    transition: 0.15s;
+  }
+
+  .icon-pill:hover { border-color: var(--line-strong); color: var(--ink); }
+
+  /* Main Workspace */
+  .main {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .topbar {
+    height: 54px;
+    padding: 0 26px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-shrink: 0;
+  }
+
+  .topbar-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .page-title {
+    font-size: 17px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
+  }
+
+  .status-dot {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 99px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--good-soft);
+    color: var(--good);
+  }
+
+  .status-dot.stopped {
+    background: var(--bad-soft);
+    color: var(--bad);
+  }
+
+  .status-dot::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  .mode-seg {
+    display: inline-flex;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 2px;
+  }
+
+  .mode-seg button {
+    border: none;
+    background: transparent;
+    color: var(--ink-2);
+    padding: 5px 12px;
+    border-radius: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: var(--font);
+    transition: 0.15s;
+  }
+
+  .mode-seg button.active {
+    background: var(--accent);
+    color: #fff;
+  }
+
+  .content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 22px 26px 28px;
+  }
+
+  .page { display: none; animation: fadeIn 0.16s ease; }
+  .page.active { display: block; }
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+
+  /* Cards & Layout Utilities */
+  .grid-2 { display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; }
+  .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 18px;
+  }
+
+  .card-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink-2);
+    margin-bottom: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  /* Buttons & Inputs */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 14px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-strong);
+    background: var(--panel-elev);
+    color: var(--ink);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    font-family: var(--font);
+    transition: 0.15s;
+    white-space: nowrap;
+  }
+
+  .btn:hover { background: var(--panel-hover); }
+  .btn-primary {
+    background: linear-gradient(135deg, var(--accent), #6344f5);
+    border-color: transparent;
+    color: #fff;
+  }
+  .btn-primary:hover { filter: brightness(1.08); }
+  .btn-danger {
+    background: var(--bad-soft);
+    border-color: rgba(244, 63, 94, 0.3);
+    color: var(--bad);
+  }
+  .btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+
+  .input {
+    width: 100%;
+    padding: 9px 13px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--line-strong);
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 13px;
+    font-family: var(--font);
+    outline: none;
+    transition: 0.15s;
+  }
+  .input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .mono { font-family: var(--mono); }
+
+  /* Toggle Switch */
+  .switch {
+    position: relative;
+    width: 42px;
+    height: 24px;
+    border-radius: 99px;
+    background: var(--line-strong);
+    border: none;
+    cursor: pointer;
+    transition: 0.2s;
+    flex-shrink: 0;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #fff;
+    transition: 0.2s;
+  }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { left: 21px; }
+
+  /* Dashboard Specific */
+  .hero-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  .hero-meta h2 { font-size: 20px; font-weight: 700; margin-bottom: 4px; }
+  .hero-meta p { font-size: 12.5px; color: var(--muted); }
+
+  .toggle-tile {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 13px 14px;
+    border-radius: var(--radius-sm);
+    background: var(--bg);
+    border: 1px solid var(--line);
+  }
+  .toggle-tile .t-name { font-size: 13.5px; font-weight: 600; }
+  .toggle-tile .t-sub { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+
+  .stat-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+  }
+  .stat-card .s-lbl { font-size: 12px; color: var(--muted); }
+  .stat-card .s-val { font-size: 20px; font-weight: 700; font-family: var(--mono); margin-top: 6px; }
+
+  .chart-wrap {
+    height: 150px;
+    margin-top: 6px;
+    position: relative;
+  }
+
+  .endpoint-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .endpoint-row:last-child { border-bottom: none; padding-bottom: 0; }
+
+  /* Proxies Page */
+  .group-pills {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding-bottom: 8px;
+    margin-bottom: 14px;
+  }
+  .pill {
+    padding: 7px 14px;
+    border-radius: 99px;
+    border: 1px solid var(--line);
+    background: var(--panel);
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+    font-family: var(--font);
+    transition: 0.15s;
+  }
+  .pill:hover { border-color: var(--line-strong); color: var(--ink); }
+  .pill.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #fff;
+  }
+
+  .node-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+    gap: 12px;
+  }
+
+  .node-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 13px 14px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    position: relative;
+  }
+  .node-card:hover { background: var(--panel-hover); border-color: var(--line-strong); transform: translateY(-1px); }
+  .node-card.selected {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+  .node-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .node-name {
+    font-size: 13.5px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .node-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .node-proto {
+    color: var(--muted);
+    font-size: 11.5px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+  }
+  .delay { font-family: var(--mono); font-weight: 600; font-size: 12px; }
+  .delay.good { color: var(--good); }
+  .delay.warn { color: var(--warn); }
+  .delay.bad { color: var(--bad); }
+
+  /* Profiles Page */
+  .sub-bar {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .profile-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+    gap: 14px;
+    margin-top: 14px;
+  }
+  .profile-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 16px;
+    cursor: pointer;
+    transition: 0.15s;
+  }
+  .profile-card:hover { border-color: var(--line-strong); }
+  .profile-card.active {
+    border-color: var(--accent);
+    background: linear-gradient(180deg, var(--accent-soft), var(--panel));
+  }
+  .progress {
+    height: 6px;
+    border-radius: 99px;
+    background: var(--bg);
+    overflow: hidden;
+    margin: 10px 0 6px;
+  }
+  .progress > div {
+    height: 100%;
+    border-radius: 99px;
+    background: linear-gradient(90deg, var(--accent), var(--good));
+  }
+
+  /* Tables (Rules / Connections / Logs) */
+  .table-wrap {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    overflow: hidden;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th {
+    text-align: left;
+    padding: 11px 14px;
+    color: var(--muted);
+    font-weight: 600;
+    border-bottom: 1px solid var(--line);
+    background: rgba(255, 255, 255, 0.015);
+  }
+  td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    color: var(--ink);
+  }
+  tr:last-child td { border-bottom: none; }
+  .tag {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 11.5px;
+    font-weight: 600;
+    font-family: var(--mono);
+    background: var(--accent-soft);
+    color: var(--accent-2);
+  }
+  .tag.direct { background: var(--good-soft); color: var(--good); }
+  .tag.reject { background: var(--bad-soft); color: var(--bad); }
+
+  .log-box {
+    background: #080b10;
+    color: #d6deeb;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    padding: 14px 16px;
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.7;
+    max-height: 520px;
+    overflow-y: auto;
+  }
+  .log-warn { color: #fbbf24; }
+  .log-err { color: #fb7185; }
+  .log-ok { color: #34d399; }
+
+  /* Toast */
+  .toast {
+    position: fixed;
+    bottom: 28px;
+    right: 28px;
+    background: var(--panel-elev);
+    border: 1px solid var(--accent-border);
+    color: var(--ink);
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: var(--shadow);
+    opacity: 0;
+    transform: translateY(10px);
+    pointer-events: none;
+    transition: 0.2s;
+    z-index: 99;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  @media (max-width: 900px) {
+    .window { grid-template-columns: 68px 1fr; }
+    .brand-text, .nav-btn span, .nav-badge, .mini-traffic, .rail-actions span { display: none; }
+    .grid-2, .grid-4 { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<div class="proto-bar" id="customizerBar">
+  <span class="proto-label">导航</span>
+  <div id="layoutSwitcher" style="display:inline-flex; gap:3px; flex-wrap:wrap;">
+    <button class="proto-btn active" data-layout="top">顶部胶囊</button>
+    <button class="proto-btn" data-layout="dock">底部 Dock</button>
+    <button class="proto-btn" data-layout="left">左侧栏</button>
+    <button class="proto-btn" data-layout="slim">极细图标栏</button>
+    <button class="proto-btn" data-layout="mobile">安卓视图</button>
+  </div>
+  <div class="sep"></div>
+  <span class="proto-label">主题色</span>
+  <div class="swatch-group" id="swatchGroup">
+    <button class="swatch active" data-color="#7c5cff" data-name="夜航紫翼" style="background:#7c5cff" title="夜航紫翼"></button>
+    <button class="swatch" data-color="#3b82f6" data-name="钴蓝科技" style="background:#3b82f6" title="钴蓝科技"></button>
+    <button class="swatch" data-color="#10b981" data-name="翠绿清风" style="background:#10b981" title="翠绿清风"></button>
+    <button class="swatch" data-color="#ec4899" data-name="樱绯玫瑰" style="background:#ec4899" title="樱绯玫瑰"></button>
+    <button class="swatch" data-color="#f59e0b" data-name="琥珀流金" style="background:#f59e0b" title="琥珀流金"></button>
+    <input type="color" id="customColor" value="#7c5cff" title="自定义任意主题色" style="width:22px;height:22px;border:none;background:transparent;cursor:pointer;" />
+  </div>
+  <div class="sep"></div>
+  <select class="proto-select" id="surfaceSelect" title="卡片材质">
+    <option value="solid">实色卡片</option>
+    <option value="glass">磨砂液态玻璃</option>
+    <option value="outline">极简线框</option>
+  </select>
+  <select class="proto-select" id="radiusSelect" title="圆角风格">
+    <option value="8">微圆角 (8px)</option>
+    <option value="14" selected>标准圆角 (14px)</option>
+    <option value="22">柔润大圆角 (22px)</option>
+  </select>
+  <select class="proto-select" id="densitySelect" title="节点卡片密度">
+    <option value="185">紧凑多列</option>
+    <option value="225" selected>均衡标准</option>
+    <option value="275">舒展大卡</option>
+  </select>
+  <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:var(--ink-2);font-size:12px;">
+    <input type="checkbox" id="toggleChart" checked /> 波形图
+  </label>
+  <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;color:var(--ink-2);font-size:12px;">
+    <input type="checkbox" id="toggleProto" checked /> 协议标签
+  </label>
+  <button class="btn-confirm" id="confirmStyleBtn">✓ 满意 · 导出我的样式</button>
+</div>
+
+<div class="window layout-top" id="appWindow">
+  <!-- Sidebar -->
+  <aside class="rail">
+    <div class="brand">
+      <div class="brand-logo" title="Kazenlo 夜航雨燕">
+        <svg width="22" height="22" viewBox="0 0 64 64" fill="none">
+          <defs>
+            <linearGradient id="wing" x1="6" y1="10" x2="58" y2="56" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#c4b5fd"/>
+              <stop offset="0.55" stop-color="#7c5cff"/>
+              <stop offset="1" stop-color="#4c1d95"/>
+            </linearGradient>
+          </defs>
+          <path d="M8 18C18 16 28 22 33 27C41 20 50 11 58 7C55 21 48 33 34 40C27 44 23 50 20 57C18 46 21 37 22 33C15 29 10 24 8 18Z" fill="url(#wing)"/>
+          <path d="M35 44C40 41 44 37 47 34C45 43 41 51 34 57C32 52 33 47 35 44Z" fill="#a78bfa" opacity="0.9"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>Kazenlo</h1>
+        <span>AvenRoute v0.2.3</span>
+      </div>
+    </div>
+
+    <nav class="nav" id="nav">
+      <button class="nav-btn active" data-page="dashboard">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+        <span>概览</span>
+      </button>
+      <button class="nav-btn" data-page="proxies">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="5" r="3"/><circle cx="5" cy="19" r="3"/><circle cx="19" cy="19" r="3"/><path d="M10.5 7.5 6.5 16.5M13.5 7.5l4 9"/></svg>
+        <span>代理</span>
+        <span class="nav-badge">11</span>
+      </button>
+      <button class="nav-btn" data-page="profiles">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+        <span>配置</span>
+        <span class="nav-badge" id="profileCountBadge">3</span>
+      </button>
+      <button class="nav-btn" data-page="rules">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h10M4 18h14"/><circle cx="19" cy="12" r="2"/></svg>
+        <span>规则</span>
+        <span class="nav-badge">371</span>
+      </button>
+      <button class="nav-btn" data-page="connections">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17 17 7M7 7h10v10"/></svg>
+        <span>连接</span>
+        <span class="nav-badge" id="connBadge">18</span>
+      </button>
+      <button class="nav-btn" data-page="logs">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 10h16M4 14h10M4 18h8"/></svg>
+        <span>日志</span>
+      </button>
+      <button class="nav-btn" data-page="settings">
+        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+        <span>设置</span>
+      </button>
+    </nav>
+
+    <div class="rail-footer">
+      <div class="mini-traffic">
+        <div>
+          <div class="lbl">↑ 上传</div>
+          <div class="up" id="miniUp">428 KB/s</div>
+        </div>
+        <div>
+          <div class="lbl">↓ 下载</div>
+          <div class="dn" id="miniDn">3.4 MB/s</div>
+        </div>
+      </div>
+      <div class="rail-actions">
+        <button class="icon-pill" id="themeBtn" title="切换深色/浅色主题">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="5"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+          <span>浅色 / 深色</span>
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Panel -->
+  <section class="main">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="page-title" id="topTitle">概览</div>
+        <span class="status-dot" id="coreStatusPill">运行中 · AvenRoute v0.2.3</span>
+      </div>
+      <div style="display:flex; align-items:center; gap:10px;">
+        <div class="mode-seg" id="modeSeg">
+          <button class="active" data-mode="rule">规则</button>
+          <button data-mode="global">全局</button>
+          <button data-mode="direct">直连</button>
+        </div>
+        <button class="btn btn-primary btn-sm" id="corePowerBtn">停止内核</button>
+      </div>
+    </header>
+
+    <div class="content">
+      <!-- 1. DASHBOARD -->
+      <div class="page active" id="page-dashboard">
+        <div class="grid-4" style="margin-bottom:16px;">
+          <div class="stat-card">
+            <div class="s-lbl">当前出口节点</div>
+            <div class="s-val" style="font-size:15px; font-family:var(--font); margin-top:9px;" id="dashActiveNode">🇯🇵 东京直连·ACCK</div>
+          </div>
+          <div class="stat-card">
+            <div class="s-lbl">累计下载 / 上传</div>
+            <div class="s-val" style="font-size:17px;">1.84 GB <span style="font-size:12px; color:var(--muted);">/ 216 MB</span></div>
+          </div>
+          <div class="stat-card">
+            <div class="s-lbl">活跃连接 / 规则数</div>
+            <div class="s-val" style="font-size:17px;"><span id="dashConn">18</span> <span style="font-size:12px; color:var(--muted);">/ 371 条</span></div>
+          </div>
+          <div class="stat-card">
+            <div class="s-lbl">AvenRoute 内存占用</div>
+            <div class="s-val" style="font-size:17px; color:var(--good);">12.7 MB</div>
+          </div>
+        </div>
+
+        <div class="grid-2" style="margin-bottom:16px;">
+          <div class="card">
+            <div class="card-title">
+              <span>实时流量速率</span>
+              <span class="mono" style="font-size:12px; color:var(--good);" id="chartSpeedLabel">↓ 3.4 MB/s · ↑ 428 KB/s</span>
+            </div>
+            <div class="chart-wrap">
+              <svg id="trafficSvg" width="100%" height="100%" viewBox="0 0 600 150" preserveAspectRatio="none">
+                <defs>
+                  <linearGradient id="dnFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.32"/>
+                    <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0"/>
+                  </linearGradient>
+                  <linearGradient id="upFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#7c5cff" stop-opacity="0.28"/>
+                    <stop offset="100%" stop-color="#7c5cff" stop-opacity="0"/>
+                  </linearGradient>
+                </defs>
+                <path id="dnArea" fill="url(#dnFill)"/>
+                <path id="dnLine" fill="none" stroke="#2dd4bf" stroke-width="2.2"/>
+                <path id="upArea" fill="url(#upFill)"/>
+                <path id="upLine" fill="none" stroke="#a37eff" stroke-width="2"/>
+              </svg>
+            </div>
+          </div>
+
+          <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+            <div class="card-title" style="margin-bottom:2px;">流量接管控制</div>
+            <div class="toggle-tile">
+              <div>
+                <div class="t-name">Windows 系统代理</div>
+                <div class="t-sub">接管前自动备份原注册表，崩溃重启自动恢复</div>
+              </div>
+              <button class="switch on" id="sysProxySw" aria-label="Windows 系统代理"></button>
+            </div>
+            <div class="toggle-tile" title="实验功能：需同目录存在 wintun.dll 并以管理员权限运行">
+              <div>
+                <div class="t-name">TUN 虚拟网卡 <span class="tag" style="font-size:10px; margin-left:4px;">实验</span></div>
+                <div class="t-sub">仅网卡实际就绪后才亮起，未就绪自动回滚</div>
+              </div>
+              <button class="switch" id="tunSw" aria-label="TUN 虚拟网卡"></button>
+            </div>
+            <div style="margin-top:auto; display:flex; gap:8px; padding-top:4px;">
+              <button class="btn btn-sm" style="flex:1; justify-content:center;" onclick="switchPage('profiles')">切换订阅配置</button>
+              <button class="btn btn-sm" style="flex:1; justify-content:center;" onclick="switchPage('proxies')">选择代理节点</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-title">
+            <span>本地监听入口（仅回环安全绑定）</span>
+            <span class="tag direct">Control API 已启用 32 位随机密钥</span>
+          </div>
+          <div class="endpoint-row">
+            <span><strong>Mixed (HTTP + SOCKS5)</strong></span>
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span class="mono">127.0.0.1:7890</span>
+              <button class="btn btn-sm" onclick="copyText('127.0.0.1:7890')">复制</button>
+            </div>
+          </div>
+          <div class="endpoint-row">
+            <span><strong>Clash Control API</strong></span>
+            <div style="display:flex; align-items:center; gap:10px;">
+              <span class="mono">http://127.0.0.1:9090</span>
+              <button class="btn btn-sm" onclick="copyText('http://127.0.0.1:9090')">复制</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. PROXIES -->
+      <div class="page" id="page-proxies">
+        <div class="hero-row">
+          <div style="display:flex; align-items:center; gap:10px; flex:1; min-width:220px;">
+            <input class="input" id="nodeSearch" placeholder="搜索节点名称或协议 (如 东京 / Hysteria2 / VLESS)…" style="max-width:340px;" />
+          </div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn" id="sortDelayBtn">按延迟排序</button>
+            <button class="btn btn-primary" id="testGroupBtn">⚡ 全组测速</button>
+          </div>
+        </div>
+
+        <div class="group-pills" id="groupPills"></div>
+        <div style="font-size:12.5px; color:var(--muted); margin-bottom:12px;" id="groupSummary"></div>
+        <div class="node-grid" id="nodeGrid"></div>
+      </div>
+
+      <!-- 3. PROFILES (Clash Verge Rev Style) -->
+      <div class="page" id="page-profiles">
+        <div class="card" style="margin-bottom:16px;">
+          <div class="card-title">导入订阅或配置文件（支持 Mihomo YAML / Base64 / sing-box 子集）</div>
+          <div class="sub-bar">
+            <input class="input mono" id="subUrlInput" placeholder="粘贴订阅链接 https://example.com/subscribe?token=..." />
+            <button class="btn btn-primary" id="importSubBtn">导入并应用</button>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button class="btn btn-sm" onclick="toast('已打开「粘贴节点链接」弹窗（支持 vless/hy2/ss/trojan/vmess）')">粘贴节点链接</button>
+            <button class="btn btn-sm" onclick="toast('已打开本地文件选择器（.yaml / .yml / .json / .toml）')">导入本地文件</button>
+            <button class="btn btn-sm" onclick="toast('已通过 AvenRoute --check 无副作用预检（0 错误）')">执行 --check 预检</button>
+          </div>
+        </div>
+
+        <div class="card-title">
+          <span>已保存订阅与配置</span>
+          <span style="font-size:12px; color:var(--muted);">刷新失败自动保留最近一次有效快照，不会清空路由</span>
+        </div>
+        <div class="profile-grid" id="profileGrid"></div>
+      </div>
+
+      <!-- 4. RULES -->
+      <div class="page" id="page-rules">
+        <div class="hero-row">
+          <input class="input" placeholder="筛选规则（如 geosite:cn / openai / 192.168）…" style="max-width:360px;" id="ruleSearch" />
+          <span style="font-size:12.5px; color:var(--muted);">已加载 371 / 371 条有效规则（支持 MRS / GEOSITE / DOMAIN-REGEX）</span>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>规则类型</th><th>匹配表达式</th><th>策略出口</th></tr></thead>
+            <tbody id="rulesBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 5. CONNECTIONS -->
+      <div class="page" id="page-connections">
+        <div class="hero-row">
+          <div style="font-size:13px; color:var(--ink-2);">当前活跃转发连接（<strong id="connCountText">4</strong> 条示例）</div>
+          <button class="btn btn-danger btn-sm" id="closeAllConnBtn">断开全部连接 (DELETE /connections)</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>目标主机</th><th>协议</th><th>命中策略 / 节点</th><th>上传 / 下载</th></tr></thead>
+            <tbody id="connBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- 6. LOGS -->
+      <div class="page" id="page-logs">
+        <div class="hero-row">
+          <div style="font-size:13px; color:var(--ink-2);">AvenRoute v0.2.3 实时运行日志</div>
+          <div style="display:flex; gap:8px;">
+            <button class="btn btn-sm" onclick="copyLogs()">复制最近 50 行诊断</button>
+            <button class="btn btn-sm" onclick="toast('日志已清空')">清空</button>
+          </div>
+        </div>
+        <div class="log-box" id="logBox">
+          <div><span style="color:#64748b">19:20:01.102</span> [stdout]  AvenRoute 0.2.3 (GPL-3.0)</div>
+          <div class="log-ok"><span style="color:#64748b">19:20:01.118</span> [stdout]  MIXED 127.0.0.1:7890</div>
+          <div class="log-ok"><span style="color:#64748b">19:20:01.119</span> [stdout]  API http://127.0.0.1:9090 (bearer secret active)</div>
+          <div><span style="color:#64748b">19:20:01.145</span> [info]    loaded 371/371 rules (MRS + GEOSITE + GEOIP)</div>
+          <div><span style="color:#64748b">19:20:03.412</span> [delay]   🇯🇵 东京直连·ACCK -> 75 ms (HTTPS 204)</div>
+          <div><span style="color:#64748b">19:20:03.489</span> [delay]   🇭🇰 香港直连·SS -> 45 ms (HTTPS 204)</div>
+          <div class="log-err"><span style="color:#64748b">19:20:07.501</span> [delay]   🇭🇰 香港·HK→NTT家宽 failed: QUIC handshake timeout (4000ms)</div>
+          <div class="log-warn"><span style="color:#64748b">19:20:10.022</span> [warn]    TUN disabled: wintun.dll not found in executable directory</div>
+        </div>
+      </div>
+
+      <!-- 7. SETTINGS -->
+      <div class="page" id="page-settings">
+        <div class="card" style="max-width:700px; display:flex; flex-direction:column; gap:14px;">
+          <div class="card-title" style="margin-bottom:0;">内核与安全设置</div>
+          <div class="toggle-tile">
+            <div>
+              <div class="t-name">当前内置内核：AvenRoute v0.2.3</div>
+              <div class="t-sub">纯 Rust · 114 项单测通过 · 30 分钟长稳验证 · 允许未签名独立内核</div>
+            </div>
+            <button class="btn btn-sm" onclick="toast('AvenRoute v0.2.3 已是最新正式版')">检查更新</button>
+          </div>
+          <div class="toggle-tile">
+            <div>
+              <div class="t-name">Control API 回环保护 + 随机鉴权密钥</div>
+              <div class="t-sub">强制绑定 127.0.0.1，拒绝非回环 CORS 跨域请求</div>
+            </div>
+            <span class="tag direct">已强制开启</span>
+          </div>
+          <div class="toggle-tile">
+            <div>
+              <div class="t-name">Windows 系统代理崩溃自动恢复</div>
+              <div class="t-sub">接管前写入 sysproxy-backup.json，异常强杀重启自动还原</div>
+            </div>
+            <span class="tag direct">已保护</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<!-- Export Design Spec Modal -->
+<div class="modal-backdrop" id="exportModal">
+  <div class="modal">
+    <div style="display:flex;align-items:center;justify-content:space-between;">
+      <h3>✨ 你的 Kazenlo 专属 UI 定稿方案</h3>
+      <button class="btn btn-sm" id="closeModalBtn">关闭</button>
+    </div>
+    <p style="font-size:12.5px;color:var(--muted);">点击下方「一键复制方案」直接发给我就行，我会严格按这份参数落地到 Flutter 全平台（Windows / Linux / Android）！</p>
+    <input class="input" id="userNoteInput" placeholder="可选：补充一句你的额外想法（例如：默认打开进代理页 / 字体再大一点…）" />
+    <textarea id="specOutput" readonly></textarea>
+    <div style="display:flex;justify-content:flex-end;gap:8px;">
+      <button class="btn" id="downloadSpecBtn">下载 JSON</button>
+      <button class="btn btn-primary" id="copySpecBtn">📋 一键复制方案发给 Antigravity</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  // State
+  const groups = [
+    { name: "🚀 节点选择", type: "Selector", now: "🇯🇵 东京直连·ACCK" },
+    { name: "⚡ 自动选择", type: "URLTest", now: "🇭🇰 香港直连·SS" },
+    { name: "🏠 家宽落地", type: "Selector", now: "🇯🇵 东京家宽·云悠→NTT" },
+    { name: "🤖 AI 专线", type: "Selector", now: "🇯🇵 东京家宽·ACCK→NTT" },
+    { name: "🎬 流媒体", type: "Selector", now: "🇭🇰 香港直连·HK→云悠" },
+    { name: "📲 电报消息", type: "Selector", now: "🇯🇵 东京直连·ACCK2" },
+    { name: "Ⓜ️ 微软服务", type: "Selector", now: "DIRECT" }
+  ];
+
+  const nodes = [
+    { name: "⚡ 自动选择", proto: "URLTest", delay: 45, err: "" },
+    { name: "🏠 家宽落地", proto: "Selector", delay: 97, err: "" },
+    { name: "🇯🇵 东京直连·ACCK", proto: "Hysteria2", delay: 75, err: "" },
+    { name: "🇯🇵 东京直连·ACCK2", proto: "Hysteria2", delay: 76, err: "" },
+    { name: "🇯🇵 东京直连·云悠", proto: "Hysteria2", delay: 89, err: "" },
+    { name: "🇯🇵 东京家宽·ACCK→NTT", proto: "Hysteria2", delay: 97, err: "" },
+    { name: "🇯🇵 东京家宽·云悠→NTT", proto: "VLESS", delay: 130, err: "" },
+    { name: "🇭🇰 香港直连·SS", proto: "Shadowsocks", delay: 45, err: "" },
+    { name: "🇭🇰 香港·HK→NTT家宽", proto: "Shadowsocks", delay: -1, err: "握手失败：QUIC/TCP 连接超时 (4000ms)" },
+    { name: "🇭🇰 香港直连·HK→云悠", proto: "Shadowsocks", delay: 96, err: "" },
+    { name: "DIRECT", proto: "Direct", delay: 28, err: "" }
+  ];
+
+  const profiles = [
+    { id: "p1", name: "主机场订阅 · Mihomo YAML", url: "https://sub.example.com/api/v1/client", used: 142.6, total: 500, expire: "2027-03-15", updated: "10 分钟前", nodes: 42 },
+    { id: "p2", name: "备用家宽专线 · 落地中转", url: "https://backup.example.net/clash.yaml", used: 28.4, total: 200, expire: "2027-01-20", updated: "2 小时前", nodes: 18 },
+    { id: "p3", name: "本地自定义分流配置.yaml", url: null, used: null, total: null, expire: "本地文件", updated: "昨天 22:14", nodes: 6 }
+  ];
+
+  const rules = [
+    { type: "GEOSITE", expr: "private", policy: "DIRECT" },
+    { type: "GEOIP", expr: "private,no-resolve", policy: "DIRECT" },
+    { type: "DOMAIN-SUFFIX", expr: "openai.com", policy: "🤖 AI 专线" },
+    { type: "DOMAIN-SUFFIX", expr: "claude.ai", policy: "🤖 AI 专线" },
+    { type: "RULE-SET", expr: "telegram_ip (MRS)", policy: "📲 电报消息" },
+    { type: "GEOSITE", expr: "cn", policy: "DIRECT" },
+    { type: "GEOIP", expr: "CN,no-resolve", policy: "DIRECT" },
+    { type: "MATCH", expr: "*", policy: "🚀 节点选择" }
+  ];
+
+  let connections = [
+    { host: "api.github.com:443", net: "TCP", chain: "🚀 节点选择 → 🇯🇵 东京直连·ACCK", traffic: "142 KB / 3.8 MB" },
+    { host: "generativelanguage.googleapis.com:443", net: "TCP", chain: "🤖 AI 专线 → 🇯🇵 东京家宽·ACCK→NTT", traffic: "88 KB / 1.2 MB" },
+    { host: "www.bilibili.com:443", net: "TCP", chain: "DIRECT (geosite:cn)", traffic: "24 KB / 640 KB" },
+    { host: "dns.google:443", net: "UDP", chain: "🚀 节点选择 → 🇯🇵 东京直连·ACCK", traffic: "4 KB / 9 KB" }
+  ];
+
+  let activeGroup = groups[0].name;
+  let activeProfileId = "p1";
+  let coreRunning = true;
+  let sortAsc = false;
+
+  // Navigation
+  const pageNames = {
+    dashboard: "概览", proxies: "代理", profiles: "配置",
+    rules: "规则", connections: "连接", logs: "日志", settings: "设置"
+  };
+
+  function switchPage(page) {
+    document.querySelectorAll(".nav-btn").forEach(b => b.classList.toggle("active", b.dataset.page === page));
+    document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === "page-" + page));
+    document.getElementById("topTitle").textContent = pageNames[page];
+  }
+
+  document.getElementById("nav").addEventListener("click", e => {
+    const btn = e.target.closest(".nav-btn");
+    if (btn) switchPage(btn.dataset.page);
+  });
+
+  // Customizer State & Live Controls
+  const designState = {
+    layout: "top",
+    layoutLabel: "顶部胶囊导航",
+    theme: "dark",
+    accent: "#7c5cff",
+    accentName: "夜航紫翼",
+    surface: "solid",
+    radius: 14,
+    density: 225,
+    showChart: true,
+    showProtoBadge: true
+  };
+
+  function applyAccent(hex, name) {
+    designState.accent = hex;
+    designState.accentName = name || "自定义色";
+    const root = document.documentElement;
+    root.style.setProperty("--accent", hex);
+    root.style.setProperty("--accent-2", hex);
+    root.style.setProperty("--accent-soft", hex + "26");
+    root.style.setProperty("--accent-border", hex + "7a");
+    document.getElementById("customColor").value = hex;
+  }
+
+  document.getElementById("layoutSwitcher").addEventListener("click", e => {
+    const btn = e.target.closest(".proto-btn");
+    if (!btn) return;
+    document.querySelectorAll("#layoutSwitcher .proto-btn").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    const win = document.getElementById("appWindow");
+    win.classList.remove("layout-top", "layout-dock", "layout-slim", "layout-mobile");
+    if (btn.dataset.layout !== "left") {
+      win.classList.add("layout-" + btn.dataset.layout);
+    }
+    designState.layout = btn.dataset.layout;
+    designState.layoutLabel = btn.textContent;
+    toast("已切换布局：" + btn.textContent);
+  });
+
+  document.getElementById("swatchGroup").addEventListener("click", e => {
+    const sw = e.target.closest(".swatch");
+    if (!sw) return;
+    document.querySelectorAll(".swatch").forEach(s => s.classList.remove("active"));
+    sw.classList.add("active");
+    applyAccent(sw.dataset.color, sw.dataset.name);
+    toast("主题色已切换为：" + sw.dataset.name);
+  });
+
+  document.getElementById("customColor").addEventListener("input", e => {
+    document.querySelectorAll(".swatch").forEach(s => s.classList.remove("active"));
+    applyAccent(e.target.value, "自定义 (" + e.target.value + ")");
+  });
+
+  document.getElementById("surfaceSelect").addEventListener("change", e => {
+    const win = document.getElementById("appWindow");
+    win.classList.remove("surface-glass", "surface-outline");
+    if (e.target.value !== "solid") win.classList.add("surface-" + e.target.value);
+    designState.surface = e.target.value;
+    toast("表面材质已切换：" + e.target.options[e.target.selectedIndex].text);
+  });
+
+  document.getElementById("radiusSelect").addEventListener("change", e => {
+    const r = Number(e.target.value);
+    designState.radius = r;
+    document.documentElement.style.setProperty("--radius", r + "px");
+    document.documentElement.style.setProperty("--radius-sm", Math.max(6, r - 4) + "px");
+  });
+
+  document.getElementById("densitySelect").addEventListener("change", e => {
+    const w = Number(e.target.value);
+    designState.density = w;
+    document.getElementById("nodeGrid").style.gridTemplateColumns = `repeat(auto-fill, minmax(${w}px, 1fr))`;
+  });
+
+  document.getElementById("toggleChart").addEventListener("change", e => {
+    designState.showChart = e.target.checked;
+    document.querySelector(".chart-wrap").parentElement.style.display = e.target.checked ? "" : "none";
+  });
+
+  document.getElementById("toggleProto").addEventListener("change", e => {
+    designState.showProtoBadge = e.target.checked;
+    document.querySelectorAll(".node-proto").forEach(el => {
+      el.style.display = e.target.checked ? "" : "none";
+    });
+  });
+
+  function buildSpecText() {
+    const surfaceMap = { solid: "纯净实色", glass: "磨砂液态玻璃", outline: "极简线框" };
+    const densityMap = { 185: "紧凑多列 (185px)", 225: "均衡标准 (225px)", 275: "舒展大卡 (275px)" };
+    const note = document.getElementById("userNoteInput").value.trim();
+    const payload = {
+      app: "Kazenlo",
+      core: "AvenRoute v0.2.3",
+      targetPlatforms: ["Windows", "Linux", "Android"],
+      layout: designState.layout,
+      theme: document.documentElement.getAttribute("data-theme"),
+      accent: designState.accent,
+      accentName: designState.accentName,
+      surface: designState.surface,
+      borderRadiusPx: designState.radius,
+      nodeCardMinWidthPx: designState.density,
+      showTrafficChart: designState.showChart,
+      showProtocolBadge: designState.showProtoBadge,
+      ...(note ? { userNote: note } : {})
+    };
+    return `【Kazenlo UI 定稿参数】\n` +
+      `- 导航布局：${designState.layoutLabel} (${payload.layout})\n` +
+      `- 默认明暗：${payload.theme === "dark" ? "深色" : "浅色"}\n` +
+      `- 主题强调色：${payload.accentName} (${payload.accent})\n` +
+      `- 表面材质：${surfaceMap[payload.surface]}\n` +
+      `- 圆角风格：${payload.borderRadiusPx}px\n` +
+      `- 节点卡片密度：${densityMap[payload.nodeCardMinWidthPx]}\n` +
+      `- 概览波形图：${payload.showTrafficChart ? "开启" : "关闭"} ｜ 协议标签：${payload.showProtocolBadge ? "显示" : "隐藏"}\n` +
+      (note ? `- 补充备注：${note}\n` : "") +
+      `\n\`\`\`json\n${JSON.stringify(payload, null, 2)}\n\`\`\``;
+  }
+
+  document.getElementById("confirmStyleBtn").addEventListener("click", () => {
+    document.getElementById("specOutput").value = buildSpecText();
+    document.getElementById("exportModal").classList.add("open");
+  });
+  document.getElementById("userNoteInput").addEventListener("input", () => {
+    document.getElementById("specOutput").value = buildSpecText();
+  });
+  document.getElementById("closeModalBtn").addEventListener("click", () => {
+    document.getElementById("exportModal").classList.remove("open");
+  });
+  document.getElementById("exportModal").addEventListener("click", e => {
+    if (e.target.id === "exportModal") e.target.classList.remove("open");
+  });
+  document.getElementById("copySpecBtn").addEventListener("click", () => {
+    const txt = document.getElementById("specOutput").value;
+    navigator.clipboard?.writeText(txt).catch(() => {});
+    toast("已复制你的专属样式方案，直接粘贴发给我即可！");
+  });
+  document.getElementById("downloadSpecBtn").addEventListener("click", () => {
+    const blob = new Blob([buildSpecText()], { type: "text/plain;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "kazenlo-ui-spec.txt";
+    a.click();
+    toast("已下载 kazenlo-ui-spec.txt");
+  });
+
+  // Theme Toggle
+  document.getElementById("themeBtn").addEventListener("click", () => {
+    const html = document.documentElement;
+    const next = html.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    html.setAttribute("data-theme", next);
+    toast(next === "dark" ? "已切换为深色主题" : "已切换为浅色主题");
+  });
+
+  // Mode Switch
+  document.getElementById("modeSeg").addEventListener("click", e => {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    document.querySelectorAll("#modeSeg button").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    toast("运行模式已热切换为：" + btn.textContent);
+  });
+
+  // Core Power
+  document.getElementById("corePowerBtn").addEventListener("click", function () {
+    coreRunning = !coreRunning;
+    const pill = document.getElementById("coreStatusPill");
+    if (coreRunning) {
+      pill.textContent = "运行中 · AvenRoute v0.2.3";
+      pill.classList.remove("stopped");
+      this.textContent = "停止内核";
+      toast("AvenRoute v0.2.3 内核已启动");
+    } else {
+      pill.textContent = "已停止";
+      pill.classList.add("stopped");
+      this.textContent = "启动内核";
+      document.getElementById("sysProxySw").classList.remove("on");
+      document.getElementById("tunSw").classList.remove("on");
+      toast("内核已停止，Windows 系统代理已自动还原");
+    }
+  });
+
+  // Switches
+  document.getElementById("sysProxySw").addEventListener("click", function () {
+    if (!coreRunning) return toast("请先启动 AvenRoute 内核");
+    this.classList.toggle("on");
+    toast(this.classList.contains("on") ? "已开启 Windows 系统代理 (127.0.0.1:7890)" : "已关闭系统代理并恢复原有注册表设置");
+  });
+
+  document.getElementById("tunSw").addEventListener("click", function () {
+    if (!coreRunning) return toast("请先启动 AvenRoute 内核");
+    if (!this.classList.contains("on")) {
+      toast("TUN（实验）检测：若缺 wintun.dll 或非管理员，将自动回滚不误报");
+    }
+    this.classList.toggle("on");
+  });
+
+  // Render Proxies
+  function renderProxies() {
+    const pillsEl = document.getElementById("groupPills");
+    pillsEl.innerHTML = groups.map(g =>
+      `<button class="pill ${g.name === activeGroup ? "active" : ""}" onclick="selectGroup('${g.name}')">${g.name}</button>`
+    ).join("");
+
+    const grp = groups.find(g => g.name === activeGroup);
+    const q = document.getElementById("nodeSearch").value.trim().toLowerCase();
+    let list = nodes.filter(n => !q || n.name.toLowerCase().includes(q) || n.proto.toLowerCase().includes(q));
+    if (sortAsc) {
+      list = [...list].sort((a, b) => (a.delay < 0 ? 99999 : a.delay) - (b.delay < 0 ? 99999 : b.delay));
+    }
+
+    document.getElementById("groupSummary").textContent = `${grp.type} · 当前选中：${grp.now} · 共 ${list.length} 个节点（悬停红色失败卡片可查看内核错误原因）`;
+    document.getElementById("dashActiveNode").textContent = groups[0].now;
+
+    document.getElementById("nodeGrid").innerHTML = list.map(n => {
+      const sel = grp.now === n.name;
+      const cls = n.delay < 0 ? "bad" : n.delay < 110 ? "good" : "warn";
+      const txt = n.delay < 0 ? "握手失败" : `${n.delay} ms`;
+      return `
+        <div class="node-card ${sel ? "selected" : ""}" title="${n.err || n.name}" onclick="selectNode('${n.name}')">
+          <div class="node-top">
+            <div class="node-name">${n.name}</div>
+            ${sel ? '<svg width="17" height="17" viewBox="0 0 24 24" fill="#7c5cff"><path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm-1.2 14.3-3.6-3.6 1.4-1.4 2.2 2.2 4.8-4.8 1.4 1.4Z"/></svg>' : ""}
+          </div>
+          <div class="node-bottom">
+            <span class="node-proto" style="${designState.showProtoBadge ? "" : "display:none;"}">${n.proto}</span>
+            <span class="delay ${cls}">${txt}</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  window.selectGroup = name => { activeGroup = name; renderProxies(); };
+  window.selectNode = name => {
+    const grp = groups.find(g => g.name === activeGroup);
+    grp.now = name;
+    renderProxies();
+    toast(`已将「${grp.name}」切换为「${name}」`);
+  };
+
+  document.getElementById("nodeSearch").addEventListener("input", renderProxies);
+  document.getElementById("sortDelayBtn").addEventListener("click", function () {
+    sortAsc = !sortAsc;
+    this.textContent = sortAsc ? "已按延迟升序" : "按延迟排序";
+    renderProxies();
+  });
+
+  document.getElementById("testGroupBtn").addEventListener("click", function () {
+    this.textContent = "测速中…";
+    this.disabled = true;
+    setTimeout(() => {
+      nodes.forEach(n => {
+        if (n.delay > 0) n.delay = Math.max(22, n.delay + Math.floor((Math.random() - 0.5) * 26));
+      });
+      this.textContent = "⚡ 全组测速";
+      this.disabled = false;
+      renderProxies();
+      toast(`「${activeGroup}」测速完成：成功 10 / 失败 1`);
+    }, 550);
+  });
+
+  // Render Profiles
+  function renderProfiles() {
+    document.getElementById("profileCountBadge").textContent = profiles.length;
+    document.getElementById("profileGrid").innerHTML = profiles.map(p => {
+      const act = p.id === activeProfileId;
+      const pct = p.total ? Math.min(100, Math.round((p.used / p.total) * 100)) : 0;
+      return `
+        <div class="profile-card ${act ? "active" : ""}" onclick="activateProfile('${p.id}')">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+            <strong style="font-size:14px;">${p.name}</strong>
+            ${act ? '<span class="tag">使用中</span>' : ""}
+          </div>
+          <div style="font-size:12px; color:var(--muted); margin-top:6px;">
+            ${p.url ? "远程订阅" : "本地配置"} · ${p.nodes} 个节点 · 更新于 ${p.updated}
+          </div>
+          ${p.total ? `
+            <div class="progress"><div style="width:${pct}%"></div></div>
+            <div style="display:flex; justify-content:space-between; font-size:11.5px; color:var(--muted);">
+              <span>已用 ${p.used} GB / ${p.total} GB</span>
+              <span>到期 ${p.expire}</span>
+            </div>
+          ` : `<div style="height:26px; display:flex; align-items:flex-end; font-size:11.5px; color:var(--muted);">本地文件 · 无到期限制</div>`}
+          <div style="display:flex; justify-content:flex-end; gap:6px; margin-top:12px;">
+            ${p.url ? `<button class="btn btn-sm" onclick="event.stopPropagation(); toast('已刷新订阅「${p.name}」')">刷新</button>` : ""}
+            <button class="btn btn-sm" onclick="event.stopPropagation(); toast('已打开 YAML 源码编辑器')">编辑</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+  }
+
+  window.activateProfile = id => {
+    activeProfileId = id;
+    renderProfiles();
+    const p = profiles.find(x => x.id === id);
+    toast(`已校验并切换配置：「${p.name}」`);
+  };
+
+  document.getElementById("importSubBtn").addEventListener("click", () => {
+    const input = document.getElementById("subUrlInput");
+    const url = input.value.trim();
+    if (!url) return toast("请先输入订阅链接 URL");
+    const id = "p" + Date.now();
+    profiles.unshift({
+      id, name: "新导入订阅 · " + url.replace(/^https?:\/\//, "").split("/")[0],
+      url, used: 12.0, total: 300, expire: "2027-06-01", updated: "刚刚", nodes: 24
+    });
+    activeProfileId = id;
+    input.value = "";
+    renderProfiles();
+    toast("订阅导入成功并通过 AvenRoute 校验，已自动生效");
+  });
+
+  // Render Rules & Connections
+  function renderRules() {
+    const q = document.getElementById("ruleSearch").value.trim().toLowerCase();
+    const rows = rules.filter(r => !q || r.expr.toLowerCase().includes(q) || r.type.toLowerCase().includes(q) || r.policy.toLowerCase().includes(q));
+    document.getElementById("rulesBody").innerHTML = rows.map(r => `
+      <tr>
+        <td><span class="tag">${r.type}</span></td>
+        <td class="mono">${r.expr}</td>
+        <td><span class="tag ${r.policy === "DIRECT" ? "direct" : ""}">${r.policy}</span></td>
+      </tr>
+    `).join("");
+  }
+  document.getElementById("ruleSearch").addEventListener("input", renderRules);
+
+  function renderConnections() {
+    document.getElementById("connBadge").textContent = connections.length;
+    document.getElementById("dashConn").textContent = connections.length;
+    document.getElementById("connCountText").textContent = connections.length;
+    document.getElementById("connBody").innerHTML = connections.length
+      ? connections.map(c => `
+          <tr>
+            <td class="mono">${c.host}</td>
+            <td><span class="tag">${c.net}</span></td>
+            <td>${c.chain}</td>
+            <td class="mono">${c.traffic}</td>
+          </tr>
+        `).join("")
+      : `<tr><td colspan="4" style="text-align:center; color:var(--muted); padding:24px;">当前无活跃连接</td></tr>`;
+  }
+
+  document.getElementById("closeAllConnBtn").addEventListener("click", () => {
+    connections = [];
+    renderConnections();
+    toast("已调用 DELETE /connections 实时中断全部活跃数据流");
+  });
+
+  // Live Traffic Sparkline
+  const dnPts = Array.from({ length: 30 }, () => 30 + Math.random() * 65);
+  const upPts = Array.from({ length: 30 }, () => 8 + Math.random() * 24);
+  function drawChart() {
+    const toPath = (arr, max) => arr.map((v, i) => {
+      const x = (i / (arr.length - 1)) * 600;
+      const y = 142 - (v / max) * 126;
+      return `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+    const dLine = toPath(dnPts, 120);
+    const uLine = toPath(upPts, 120);
+    document.getElementById("dnLine").setAttribute("d", dLine);
+    document.getElementById("dnArea").setAttribute("d", `${dLine} L600,150 L0,150 Z`);
+    document.getElementById("upLine").setAttribute("d", uLine);
+    document.getElementById("upArea").setAttribute("d", `${uLine} L600,150 L0,150 Z`);
+  }
+
+  setInterval(() => {
+    if (!coreRunning) return;
+    const dn = 18 + Math.random() * 82;
+    const up = 5 + Math.random() * 26;
+    dnPts.shift(); dnPts.push(dn);
+    upPts.shift(); upPts.push(up);
+    drawChart();
+    const dnStr = (dn / 18).toFixed(1) + " MB/s";
+    const upStr = Math.round(up * 22) + " KB/s";
+    document.getElementById("miniDn").textContent = dnStr;
+    document.getElementById("miniUp").textContent = upStr;
+    document.getElementById("chartSpeedLabel").textContent = `↓ ${dnStr} · ↑ ${upStr}`;
+  }, 1400);
+
+  // Toast & Copy
+  let toastTimer;
+  function toast(msg) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove("show"), 2400);
+  }
+  window.copyText = text => {
+    navigator.clipboard?.writeText(text).catch(() => {});
+    toast("已复制：" + text);
+  };
+  window.copyLogs = () => {
+    const txt = document.getElementById("logBox").innerText;
+    navigator.clipboard?.writeText(txt).catch(() => {});
+    toast("已复制最近 50 行诊断日志");
+  };
+
+  renderProxies();
+  renderProfiles();
+  renderRules();
+  renderConnections();
+  drawChart();
+</script>
+</body>
+</html>

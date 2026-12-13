@@ -8,12 +8,12 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-const RELEASE: &str = "https://api.github.com/repos/kurumiZafkiel12/avenroute/releases/latest";
-const DOWNLOAD: &str = "https://github.com/kurumiZafkiel12/avenroute/releases/download/";
-const PUBLIC_LATEST: &str = "https://github.com/kurumiZafkiel12/avenroute/releases/latest";
-const TAG_PAGE: &str = "https://github.com/kurumiZafkiel12/avenroute/releases/tag/";
+const RELEASE: &str = "https://api.github.com/repos/kurumitokisaki12666/AvenRoute/releases/latest";
+const DOWNLOAD: &str = "https://github.com/kurumitokisaki12666/AvenRoute/releases/download/";
+const PUBLIC_LATEST: &str = "https://github.com/kurumitokisaki12666/AvenRoute/releases/latest";
+const TAG_PAGE: &str = "https://github.com/kurumitokisaki12666/AvenRoute/releases/tag/";
 const EXPANDED_ASSETS: &str =
-    "https://github.com/kurumiZafkiel12/avenroute/releases/expanded_assets/";
+    "https://github.com/kurumitokisaki12666/AvenRoute/releases/expanded_assets/";
 const MAX_METADATA: usize = 1_048_576;
 const MAX_BYTES: usize = 32 * 1024 * 1024;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -57,9 +57,11 @@ pub fn stage(input: &str) -> Result<Value, String> {
         .map_err(|error| error.to_string())
 }
 
-fn candidate_filenames(latest: &str) -> [String; 2] {
+fn candidate_filenames(latest: &str) -> [String; 4] {
     [
+        format!("AvenRoute-{latest}-windows-x86_64.zip"),
         format!("avenroute-{latest}-windows-x86_64.zip"),
+        format!("AvenRoute-{latest}-windows-x64.zip"),
         format!("avenroute-{latest}-windows-x64.zip"),
     ]
 }
@@ -93,7 +95,10 @@ fn fetch(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
             .find(|asset| candidates.iter().any(|c| c == &asset.name))
             .ok_or("发布页缺少匹配的 Windows x64 便携包。")?;
         let expected_url = format!("{DOWNLOAD}{tag}/{}", asset.name);
-        if asset.browser_download_url != expected_url || asset.size == 0 || asset.size > MAX_BYTES {
+        if !asset.browser_download_url.eq_ignore_ascii_case(&expected_url)
+            || asset.size == 0
+            || asset.size > MAX_BYTES
+        {
             return Err("发布附件地址或大小无效。".into());
         }
         let expected = asset
@@ -170,33 +175,36 @@ fn stage_verified(
 
 fn extract(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     let system = std::env::var_os("SystemRoot").ok_or("缺少 Windows 系统目录。")?;
-    let mut child = Command::new(PathBuf::from(system).join("System32").join("tar.exe"))
-        .arg("-xOf")
-        .arg(path)
-        .arg("avenroute.exe")
-        .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let mut bytes = Vec::new();
-    let read_result = child
-        .stdout
-        .take()
-        .ok_or("无法读取 ZIP 内容。")?
-        .take((MAX_BYTES + 1) as u64)
-        .read_to_end(&mut bytes);
-    if read_result.is_err() || bytes.len() > MAX_BYTES {
-        let _ = child.kill();
+    let tar = PathBuf::from(system).join("System32").join("tar.exe");
+    for entry in ["AvenRoute.exe", "avenroute.exe"] {
+        let mut child = Command::new(&tar)
+            .arg("-xOf")
+            .arg(path)
+            .arg(entry)
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut bytes = Vec::new();
+        let read_result = child
+            .stdout
+            .take()
+            .ok_or("无法读取 ZIP 内容。")?
+            .take((MAX_BYTES + 1) as u64)
+            .read_to_end(&mut bytes);
+        if read_result.is_err() || bytes.len() > MAX_BYTES {
+            let _ = child.kill();
+        }
+        if child.wait()?.success()
+            && read_result.is_ok()
+            && !bytes.is_empty()
+            && bytes.len() <= MAX_BYTES
+        {
+            return Ok(bytes);
+        }
     }
-    if !child.wait()?.success()
-        || read_result.is_err()
-        || bytes.is_empty()
-        || bytes.len() > MAX_BYTES
-    {
-        return Err("无法从 ZIP 读取内核，或可执行文件超出大小限制。".into());
-    }
-    Ok(bytes)
+    Err("无法从 ZIP 读取内核，或可执行文件超出大小限制。".into())
 }
 
 fn is_x64_pe(bytes: &[u8]) -> bool {
@@ -225,22 +233,22 @@ mod tests {
     #[test]
     fn verifies_and_extracts_official_windows_archive() {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../vendor/avenroute-0.1.1-windows-x86_64.zip");
-        let archive = fs::read(source).expect("Pinned AvenRoute 0.1.1 archive missing.");
+            .join("../vendor/AvenRoute-0.2.3-windows-x86_64.zip");
+        let archive = fs::read(source).expect("Pinned AvenRoute 0.2.3 archive missing.");
         let directory =
             std::env::temp_dir().join(format!("kazenlo-release-test-{}", std::process::id()));
         let size = archive.len();
         assert!(
-            stage_verified(archive.clone(), size, "wrong-digest", &directory, "0.1.1").is_err()
+            stage_verified(archive.clone(), size, "wrong-digest", &directory, "0.2.3").is_err()
         );
         assert!(!directory.exists());
         for _ in 0..2 {
             let staged = stage_verified(
                 archive.clone(),
                 size,
-                "c505fd7c0afa9459307c1fc78e061c593b5e0cec1e106c5944ba94d7b1cd805e",
+                "32101adc5ebb7514997d2f21cbf94ec4daa4f9ab5a8c5998d1c51f4c032a8dc3",
                 &directory,
-                "0.1.1",
+                "0.2.3",
             )
             .unwrap();
             let path = staged["path"].as_str().unwrap();

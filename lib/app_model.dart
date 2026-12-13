@@ -32,7 +32,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const baseline = '0.1.1';
+  static const baseline = '0.2.3';
   static const logLimit = 1500;
   final NativeCore native;
   final Directory data;
@@ -47,7 +47,7 @@ class AppModel extends ChangeNotifier {
   List<StoredProfile> profiles = [];
   String? activeProfileId;
   Map<String, String> selectedProxies = {};
-  ThemeMode theme = ThemeMode.system;
+  ThemeMode theme = ThemeMode.dark;
   var version = baseline;
   var busy = false;
   var checking = false;
@@ -74,6 +74,13 @@ class AppModel extends ChangeNotifier {
     downloadTotal: 0,
     activeConnections: 0,
   );
+  final List<double> downSpeedHistory = List<double>.filled(30, 0, growable: true);
+  final List<double> upSpeedHistory = List<double>.filled(30, 0, growable: true);
+  double downBytesPerSec = 0;
+  double upBytesPerSec = 0;
+  int _lastUpBytes = 0;
+  int _lastDownBytes = 0;
+  DateTime? _lastTrafficAt;
 
   final _history = ListQueue<CoreLog>();
   List<CoreLog> get history => _history.toList(growable: false);
@@ -844,11 +851,46 @@ class AppModel extends ChangeNotifier {
     } catch (_) {}
   }
 
+  void _recordTrafficSample(TrafficSnapshot next) {
+    final now = DateTime.now();
+    if (_lastTrafficAt != null) {
+      final secs = now.difference(_lastTrafficAt!).inMilliseconds / 1000.0;
+      if (secs > 0.1) {
+        final dDown = (next.downloadTotal - _lastDownBytes).clamp(0, 1 << 40);
+        final dUp = (next.uploadTotal - _lastUpBytes).clamp(0, 1 << 40);
+        downBytesPerSec = dDown / secs;
+        upBytesPerSec = dUp / secs;
+        downSpeedHistory
+          ..removeAt(0)
+          ..add(downBytesPerSec);
+        upSpeedHistory
+          ..removeAt(0)
+          ..add(upBytesPerSec);
+      }
+    }
+    _lastDownBytes = next.downloadTotal;
+    _lastUpBytes = next.uploadTotal;
+    _lastTrafficAt = now;
+    traffic = next;
+  }
+
+  Future<void> closeAllConnections() async {
+    final api = _api;
+    if (api == null || !running) return;
+    try {
+      await api.closeAllConnections();
+      _log(LogSource.system, '已断开全部活跃连接（DELETE /connections）。');
+      await _pollRuntime();
+    } catch (error) {
+      _log(LogSource.system, '断开连接失败：${_message(error)}');
+    }
+  }
+
   Future<void> _pollRuntime() async {
     final api = _api;
     if (api == null || !running) return;
     try {
-      traffic = await api.getConnections();
+      _recordTrafficSample(await api.getConnections());
       if (proxies.isEmpty) {
         final payload = await api.getProxies();
         proxies = payload.proxies;
