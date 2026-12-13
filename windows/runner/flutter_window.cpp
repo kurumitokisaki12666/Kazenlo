@@ -3,11 +3,75 @@
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
+#include "resource.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+namespace {
+constexpr UINT kTrayIconId = 1001;
+constexpr UINT kMenuShowId = 4001;
+constexpr UINT kMenuExitId = 4002;
+}  // namespace
 
-FlutterWindow::~FlutterWindow() {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project,
+                             bool start_hidden)
+    : project_(project), start_hidden_(start_hidden) {}
+
+FlutterWindow::~FlutterWindow() {
+  RemoveTrayIcon();
+}
+
+void FlutterWindow::InstallTrayIcon(HWND hwnd) {
+  if (tray_installed_) return;
+  tray_data_ = {};
+  tray_data_.cbSize = sizeof(NOTIFYICONDATAW);
+  tray_data_.hWnd = hwnd;
+  tray_data_.uID = kTrayIconId;
+  tray_data_.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  tray_data_.uCallbackMessage = kTrayIconMessage;
+  tray_data_.hIcon =
+      LoadIcon(GetModuleHandle(nullptr), MAKEINTRESOURCE(IDI_APP_ICON));
+  wcsncpy_s(tray_data_.szTip,
+            L"Kazenlo - AvenRoute \u4ee3\u7406\u5ba2\u6237\u7aef", _TRUNCATE);
+  if (Shell_NotifyIconW(NIM_ADD, &tray_data_)) {
+    tray_installed_ = true;
+  }
+}
+
+void FlutterWindow::RemoveTrayIcon() {
+  if (!tray_installed_) return;
+  Shell_NotifyIconW(NIM_DELETE, &tray_data_);
+  tray_installed_ = false;
+}
+
+void FlutterWindow::RestoreFromTray(HWND hwnd) {
+  ShowWindow(hwnd, SW_SHOW);
+  if (IsIconic(hwnd)) {
+    ShowWindow(hwnd, SW_RESTORE);
+  }
+  SetForegroundWindow(hwnd);
+}
+
+void FlutterWindow::ShowTrayMenu(HWND hwnd) {
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return;
+  AppendMenuW(menu, MF_STRING, kMenuShowId, L"\u663e\u793a\u4e3b\u7a97\u53e3");
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kMenuExitId, L"\u9000\u51fa Kazenlo");
+
+  POINT pt{};
+  GetCursorPos(&pt);
+  SetForegroundWindow(hwnd);
+  UINT cmd = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y,
+                            0, hwnd, nullptr);
+  DestroyMenu(menu);
+
+  if (cmd == kMenuShowId) {
+    RestoreFromTray(hwnd);
+  } else if (cmd == kMenuExitId) {
+    exiting_ = true;
+    RemoveTrayIcon();
+    DestroyWindow(hwnd);
+  }
+}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {
@@ -26,9 +90,12 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
+  InstallTrayIcon(GetHandle());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
+    if (!start_hidden_) {
+      this->Show();
+    }
   });
 
   // Flutter can complete the first frame before the "show window" callback is
@@ -40,6 +107,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  RemoveTrayIcon();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -64,6 +132,30 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   switch (message) {
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
+      break;
+    case kTrayIconMessage:
+      if (lparam == WM_LBUTTONUP || lparam == WM_LBUTTONDBLCLK) {
+        RestoreFromTray(hwnd);
+        return 0;
+      }
+      if (lparam == WM_RBUTTONUP) {
+        ShowTrayMenu(hwnd);
+        return 0;
+      }
+      break;
+    case kWakeupInstanceMessage:
+      RestoreFromTray(hwnd);
+      return 0;
+    case WM_CLOSE:
+      if (!exiting_ && tray_installed_) {
+        ShowWindow(hwnd, SW_HIDE);
+        return 0;
+      }
+      break;
+    case WM_QUERYENDSESSION:
+    case WM_ENDSESSION:
+      exiting_ = true;
+      RemoveTrayIcon();
       break;
   }
 

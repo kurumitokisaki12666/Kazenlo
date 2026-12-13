@@ -57,6 +57,56 @@ class ProxiesPayload {
   final List<String> groupOrder;
 }
 
+class RuleEntry {
+  const RuleEntry({
+    required this.index,
+    required this.type,
+    required this.payload,
+    required this.proxy,
+    this.active = true,
+    this.reason,
+  });
+
+  final int index;
+  final String type;
+  final String payload;
+  final String proxy;
+  final bool active;
+  final String? reason;
+}
+
+class RulesSnapshot {
+  const RulesSnapshot({
+    required this.rules,
+    required this.total,
+    required this.active,
+    required this.inactive,
+  });
+
+  final List<RuleEntry> rules;
+  final int total;
+  final int active;
+  final int inactive;
+}
+
+class RuleDiagnoseResult {
+  const RuleDiagnoseResult({
+    required this.host,
+    required this.port,
+    required this.network,
+    required this.index,
+    required this.target,
+    required this.mode,
+  });
+
+  final String host;
+  final int port;
+  final String network;
+  final int index;
+  final String target;
+  final String mode;
+}
+
 class ControllerError implements Exception {
   const ControllerError(this.status, this.message);
   final int status;
@@ -199,6 +249,54 @@ class ClashApiClient {
 
   Future<void> closeAllConnections() async {
     await _request('DELETE', '/connections');
+  }
+
+  Future<RulesSnapshot> getRules() async {
+    final res = await _request('GET', '/rules') as Map<String, dynamic>?;
+    final raw = (res?['rules'] as List<dynamic>?) ?? const [];
+    final entries = <RuleEntry>[];
+    for (var i = 0; i < raw.length; i++) {
+      final item = raw[i];
+      if (item is! Map) continue;
+      entries.add(
+        RuleEntry(
+          index: (item['index'] as int?) ?? (i + 1),
+          type: (item['type'] ?? '').toString(),
+          payload: (item['payload'] ?? '').toString(),
+          proxy: (item['proxy'] ?? '').toString(),
+          active: item['active'] != false,
+          reason: item['reason']?.toString(),
+        ),
+      );
+    }
+    return RulesSnapshot(
+      rules: entries,
+      total: (res?['total'] as int?) ?? entries.length,
+      active: (res?['active'] as int?) ?? entries.length,
+      inactive: (res?['inactive'] as int?) ?? 0,
+    );
+  }
+
+  Future<RuleDiagnoseResult> diagnoseRule(
+    String host, {
+    int port = 443,
+    String network = 'tcp',
+  }) async {
+    final qHost = Uri.encodeQueryComponent(host.trim());
+    final res =
+        await _request(
+              'GET',
+              '/rules/diagnose?host=$qHost&port=$port&network=$network',
+            )
+            as Map<String, dynamic>?;
+    return RuleDiagnoseResult(
+      host: host.trim(),
+      port: port,
+      network: network,
+      index: (res?['index'] as int?) ?? 0,
+      target: (res?['target'] ?? 'DIRECT').toString(),
+      mode: (res?['mode'] ?? 'rule').toString(),
+    );
   }
 
   Future<dynamic> _request(

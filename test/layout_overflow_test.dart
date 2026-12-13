@@ -39,7 +39,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      for (final label in ['配置', '代理', '连接', '日志', '概览']) {
+      for (final label in ['配置', '代理', '规则', '连接', '日志', '设置', '概览']) {
         await tester.tap(find.byTooltip(label));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

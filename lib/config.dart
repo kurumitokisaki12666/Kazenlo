@@ -42,6 +42,75 @@ class Profile {
   int get hashCode => Object.hash(name, text);
 }
 
+class SubscriptionUserinfo {
+  const SubscriptionUserinfo({
+    this.upload = 0,
+    this.download = 0,
+    this.total = 0,
+    this.expire,
+  });
+
+  factory SubscriptionUserinfo.fromJson(Map<dynamic, dynamic> data) =>
+      SubscriptionUserinfo(
+        upload: (data['upload'] as num?)?.toInt() ?? 0,
+        download: (data['download'] as num?)?.toInt() ?? 0,
+        total: (data['total'] as num?)?.toInt() ?? 0,
+        expire: (data['expire'] as num?)?.toInt(),
+      );
+
+  static SubscriptionUserinfo? parseHeader(String? header) {
+    if (header == null || header.trim().isEmpty) return null;
+    var upload = 0;
+    var download = 0;
+    var total = 0;
+    int? expire;
+    var found = false;
+    for (final part in header.split(';')) {
+      final eq = part.indexOf('=');
+      if (eq <= 0) continue;
+      final k = part.substring(0, eq).trim().toLowerCase();
+      final v = int.tryParse(part.substring(eq + 1).trim());
+      if (v == null) continue;
+      switch (k) {
+        case 'upload':
+          upload = v;
+          found = true;
+        case 'download':
+          download = v;
+          found = true;
+        case 'total':
+          total = v;
+          found = true;
+        case 'expire':
+          expire = v > 0 ? v : null;
+          found = true;
+      }
+    }
+    if (!found) return null;
+    return SubscriptionUserinfo(
+      upload: upload,
+      download: download,
+      total: total,
+      expire: expire,
+    );
+  }
+
+  final int upload;
+  final int download;
+  final int total;
+  final int? expire;
+
+  int get used => upload + download;
+  double get ratio => total > 0 ? (used / total).clamp(0.0, 1.0) : 0.0;
+
+  Map<String, dynamic> toJson() => {
+    'upload': upload,
+    'download': download,
+    'total': total,
+    if (expire != null) 'expire': expire,
+  };
+}
+
 class StoredProfile {
   const StoredProfile({
     required this.id,
@@ -49,6 +118,7 @@ class StoredProfile {
     required this.text,
     this.sourceUrl,
     this.updatedAt,
+    this.userinfo,
   });
 
   factory StoredProfile.fromJson(Map<dynamic, dynamic> data) => StoredProfile(
@@ -57,6 +127,9 @@ class StoredProfile {
     text: data['text'] as String,
     sourceUrl: data['sourceUrl'] as String?,
     updatedAt: data['updatedAt'] as String?,
+    userinfo: data['userinfo'] is Map
+        ? SubscriptionUserinfo.fromJson(data['userinfo'] as Map)
+        : null,
   );
 
   final String id;
@@ -64,6 +137,7 @@ class StoredProfile {
   final String text;
   final String? sourceUrl;
   final String? updatedAt;
+  final SubscriptionUserinfo? userinfo;
 
   Profile toProfile() => Profile(name, text);
 
@@ -72,12 +146,14 @@ class StoredProfile {
     String? text,
     String? sourceUrl,
     String? updatedAt,
+    SubscriptionUserinfo? userinfo,
   }) => StoredProfile(
     id: id,
     name: name ?? this.name,
     text: text ?? this.text,
     sourceUrl: sourceUrl ?? this.sourceUrl,
     updatedAt: updatedAt ?? this.updatedAt,
+    userinfo: userinfo ?? this.userinfo,
   );
 
   Map<String, dynamic> toJson() => {
@@ -86,6 +162,7 @@ class StoredProfile {
     'text': text,
     if (sourceUrl != null) 'sourceUrl': sourceUrl,
     if (updatedAt != null) 'updatedAt': updatedAt,
+    if (userinfo != null) 'userinfo': userinfo!.toJson(),
   };
 }
 

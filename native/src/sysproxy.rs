@@ -22,6 +22,13 @@ struct SysProxyRequest {
     enable: bool,
     server: Option<String>,
     state_path: Option<String>,
+    bypass: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GuardRequest {
+    server: String,
+    bypass: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -269,6 +276,52 @@ pub fn recover(input: &str) -> Result<Value, String> {
     }))
 }
 
+pub fn guard_check(input: &str) -> Result<Value, String> {
+    let req: GuardRequest = serde_json::from_str(input).map_err(|e| e.to_string())?;
+    let mut hkey: HKEY = null_mut();
+    let subkey = wide(INTERNET_SETTINGS);
+    let status = unsafe {
+        RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            0,
+            KEY_QUERY_VALUE | KEY_SET_VALUE,
+            &mut hkey,
+        )
+    };
+    if status != 0 {
+        return Err(format!("代理守卫读取注册表失败（{status}）。"));
+    }
+    let enabled = unsafe { read_reg_dword(hkey, "ProxyEnable") }.unwrap_or(0);
+    let current = unsafe { read_reg_string(hkey, "ProxyServer") };
+    let drifted = enabled != 1 || current.as_deref() != Some(req.server.as_str());
+    let mut repaired = false;
+    if drifted {
+        let bypass = req
+            .bypass
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(PROXY_BYPASS);
+        let err = unsafe {
+            let mut err = write_reg_dword(hkey, "ProxyEnable", 1);
+            if err == 0 {
+                err = write_reg_string(hkey, "ProxyServer", &req.server);
+            }
+            if err == 0 {
+                err = write_reg_string(hkey, "ProxyOverride", bypass);
+            }
+            err
+        };
+        repaired = err == 0;
+    }
+    unsafe { RegCloseKey(hkey) };
+    if repaired {
+        notify_wininet();
+    }
+    Ok(json!({ "drifted": drifted, "repaired": repaired }))
+}
+
 pub fn apply(input: &str) -> Result<Value, String> {
     let req: SysProxyRequest = serde_json::from_str(input).map_err(|e| e.to_string())?;
     let mut hkey: HKEY = null_mut();
@@ -325,13 +378,19 @@ pub fn apply(input: &str) -> Result<Value, String> {
             }
         }
 
+        let bypass = req
+            .bypass
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(PROXY_BYPASS);
         let err = unsafe {
             let mut err = write_reg_dword(hkey, "ProxyEnable", 1);
             if err == 0 {
                 err = write_reg_string(hkey, "ProxyServer", server);
             }
             if err == 0 {
-                err = write_reg_string(hkey, "ProxyOverride", PROXY_BYPASS);
+                err = write_reg_string(hkey, "ProxyOverride", bypass);
             }
             err
         };

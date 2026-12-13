@@ -1,6 +1,10 @@
+mod autostart;
+mod backup;
 mod dialog;
+mod diagnostics;
 mod http;
 mod nodes;
+mod override_engine;
 mod sysproxy;
 mod update;
 
@@ -223,6 +227,36 @@ unsafe extern "C" fn kazenlo_sysproxy(input: *const c_char) -> *mut c_char {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kazenlo_sysproxy_recover(input: *const c_char) -> *mut c_char {
     unsafe { json_call(input, sysproxy::recover) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn kazenlo_sysproxy_guard(input: *const c_char) -> *mut c_char {
+    unsafe { json_call(input, sysproxy::guard_check) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn kazenlo_autostart(input: *const c_char) -> *mut c_char {
+    unsafe { json_call(input, autostart::handle) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn kazenlo_merge_yaml(input: *const c_char) -> *mut c_char {
+    unsafe { json_call(input, override_engine::handle) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn kazenlo_sanitize_diag(input: *const c_char) -> *mut c_char {
+    unsafe { json_call(input, diagnostics::handle) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn kazenlo_backup_export(input: *const c_char) -> *mut c_char {
+    unsafe { json_call(input, backup::export_settings) }
+}
+
+#[unsafe(no_mangle)]
+unsafe extern "C" fn kazenlo_backup_import(input: *const c_char) -> *mut c_char {
+    unsafe { json_call(input, backup::import_settings) }
 }
 
 #[unsafe(no_mangle)]

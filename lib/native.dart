@@ -62,6 +62,7 @@ class NativeCore {
     required bool enable,
     String? server,
     String? statePath,
+    String? bypass,
   }) {
     _call(
       'kazenlo_sysproxy',
@@ -69,6 +70,7 @@ class NativeCore {
         'enable': enable,
         'server': server,
         'state_path': statePath,
+        'bypass': bypass,
       }),
     );
   }
@@ -77,6 +79,71 @@ class NativeCore {
     'kazenlo_sysproxy_recover',
     jsonEncode({'state_path': statePath}),
   );
+
+  Map<String, dynamic> guardSystemProxy(String server, {String? bypass}) =>
+      _call(
+        'kazenlo_sysproxy_guard',
+        jsonEncode({'server': server, 'bypass': bypass}),
+      );
+
+  ({bool enabled, bool silent}) getAutostart() {
+    final map = _call('kazenlo_autostart', jsonEncode({'action': 'get'}));
+    return (
+      enabled: map['enabled'] == true,
+      silent: map['silent'] == true,
+    );
+  }
+
+  ({bool enabled, bool silent}) setAutostart({
+    required bool enabled,
+    bool silent = false,
+  }) {
+    final map = _call(
+      'kazenlo_autostart',
+      jsonEncode({'action': 'set', 'enabled': enabled, 'silent': silent}),
+    );
+    return (
+      enabled: map['enabled'] == true,
+      silent: map['silent'] == true,
+    );
+  }
+
+  String mergeYaml(String baseYaml, String overrideYaml) =>
+      _call(
+            'kazenlo_merge_yaml',
+            jsonEncode({
+              'base_yaml': baseYaml,
+              'override_yaml': overrideYaml,
+            }),
+          )['yaml']
+          as String;
+
+  Map<String, dynamic> sanitizeDiagnostics({
+    required String configText,
+    required List<String> logs,
+    String? outputPath,
+    String? version,
+  }) => _call(
+    'kazenlo_sanitize_diag',
+    jsonEncode({
+      'config_text': configText,
+      'logs': logs,
+      'output_path': outputPath,
+      'version': version,
+    }),
+  );
+
+  Map<String, dynamic> exportBackup(String sourcePath, String targetPath) =>
+      _call(
+        'kazenlo_backup_export',
+        jsonEncode({'source_path': sourcePath, 'target_path': targetPath}),
+      );
+
+  Map<String, dynamic> importBackup(String backupPath, String targetPath) =>
+      _call(
+        'kazenlo_backup_import',
+        jsonEncode({'backup_path': backupPath, 'target_path': targetPath}),
+      );
 
   static Future<Map<String, dynamic>> fetchSubscription(
     String url, {

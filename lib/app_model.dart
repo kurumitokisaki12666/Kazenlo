@@ -37,8 +37,13 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
+  static const appVersion = '0.3.0';
   static const baseline = '0.3.2';
   static const logLimit = 1500;
+  static const defaultBypass =
+      'localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;'
+      '172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;'
+      '172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>';
   final NativeCore native;
   final Directory data;
   final RandomAccessFile _instance;
@@ -63,7 +68,33 @@ class AppModel extends ChangeNotifier {
   var wantSystemProxy = false;
   var _restartingCore = false;
   var routeMode = 'rule';
+  var autostartEnabled = false;
+  var silentStart = false;
+  var privacyMode = false;
+  var allowLan = false;
+  var proxyGuardEnabled = false;
+  var customBypass = '';
+  var globalOverrideYaml = '';
+  RulesSnapshot? rulesSnapshot;
+  String? settingsMessage;
+  int _guardTick = 0;
   var updateMessage = '启动后检查 GitHub 官方发布。';
+
+  String? get effectiveBypass =>
+      customBypass.trim().isEmpty ? null : customBypass.trim();
+
+  String maskSensitive(String value) {
+    if (!privacyMode) return value;
+    var masked = value.replaceAllMapped(
+      RegExp(r'https?://\S+'),
+      (_) => 'https://***',
+    );
+    masked = masked.replaceAllMapped(
+      RegExp(r'\b(\d{1,3}\.\d{1,3})\.\d{1,3}\.\d{1,3}\b'),
+      (m) => '${m.group(1)}.*.*',
+    );
+    return masked;
+  }
   String? configurationMessage;
   String? proxyMessage;
   String? applyFailure;
@@ -150,6 +181,7 @@ class AppModel extends ChangeNotifier {
     _stopBatch();
     proxies = const {};
     groupOrder = const [];
+    rulesSnapshot = null;
     liveDelays.clear();
     liveDelayErrors.clear();
   }
@@ -230,6 +262,15 @@ class AppModel extends ChangeNotifier {
               .toList();
         }
         model.activeProfileId = json['activeProfileId'] as String?;
+        model.privacyMode = json['privacyMode'] == true;
+        model.allowLan = json['allowLan'] == true;
+        model.proxyGuardEnabled = json['proxyGuardEnabled'] == true;
+        if (json['customBypass'] is String) {
+          model.customBypass = json['customBypass'] as String;
+        }
+        if (json['globalOverrideYaml'] is String) {
+          model.globalOverrideYaml = json['globalOverrideYaml'] as String;
+        }
         if (json['profileSelections'] is Map) {
           for (final entry in (json['profileSelections'] as Map).entries) {
             if (entry.value is Map) {
@@ -280,6 +321,11 @@ class AppModel extends ChangeNotifier {
     } catch (error) {
       model._log(LogSource.system, '启动恢复系统代理检查失败：$error');
     }
+    try {
+      final auto = native.getAutostart();
+      model.autostartEnabled = auto.enabled;
+      model.silentStart = auto.silent;
+    } catch (_) {}
     model.themeNotifier.value = model.theme;
     return model;
   }
@@ -393,6 +439,11 @@ class AppModel extends ChangeNotifier {
     List<StoredProfile>? profiles,
     String? activeProfileId,
     bool updateActiveId = false,
+    bool? privacyMode,
+    bool? allowLan,
+    bool? proxyGuardEnabled,
+    String? customBypass,
+    String? globalOverrideYaml,
   }) async {
     final temp = File(p.join(data.path, 'settings-$pid.tmp'));
     await temp.writeAsString(
@@ -405,6 +456,11 @@ class AppModel extends ChangeNotifier {
         'activeProfileId': updateActiveId
             ? activeProfileId
             : this.activeProfileId,
+        'privacyMode': privacyMode ?? this.privacyMode,
+        'allowLan': allowLan ?? this.allowLan,
+        'proxyGuardEnabled': proxyGuardEnabled ?? this.proxyGuardEnabled,
+        'customBypass': customBypass ?? this.customBypass,
+        'globalOverrideYaml': globalOverrideYaml ?? this.globalOverrideYaml,
         'profileSelections': {
           if (_selections.containsKey('')) '': _selections[''],
           for (final item in profiles ?? this.profiles)
@@ -426,6 +482,7 @@ class AppModel extends ChangeNotifier {
       final msg = _message(error);
       configurationMessage = msg;
       proxyMessage = msg;
+      settingsMessage = msg;
       _log(LogSource.system, msg);
     } finally {
       busy = false;
@@ -514,6 +571,7 @@ class AppModel extends ChangeNotifier {
         enable: true,
         server: server,
         statePath: _sysProxyBackupPath,
+        bypass: effectiveBypass,
       );
       systemProxy = true;
       _log(LogSource.system, '已开启 Windows 系统代理：$server');
@@ -731,13 +789,14 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
 
     // Fetch & parse first; on any failure, existing profile stays untouched!
-    final rawText = await SubscriptionFetcher.fetch(url);
-    final res = native.importNodes(rawText, existingYaml: null);
+    final fetched = await SubscriptionFetcher.fetchWithMeta(url);
+    final res = native.importNodes(fetched.text, existingYaml: null);
     final yaml = res['yaml'] as String;
     final added = (res['added'] as int?) ?? 0;
     final updated = existing.copyWith(
       text: yaml,
       updatedAt: DateTime.now().toIso8601String(),
+      userinfo: fetched.userinfo ?? existing.userinfo,
     );
     final nextList = [...profiles];
     nextList[index] = updated;
@@ -833,8 +892,8 @@ class AppModel extends ChangeNotifier {
     configurationMessage = '正在拉取订阅…';
     proxyMessage = configurationMessage;
     notifyListeners();
-    final rawText = await SubscriptionFetcher.fetch(trimmed);
-    final res = native.importNodes(rawText, existingYaml: null);
+    final fetched = await SubscriptionFetcher.fetchWithMeta(trimmed);
+    final res = native.importNodes(fetched.text, existingYaml: null);
     final yaml = res['yaml'] as String;
     final added = (res['added'] as int?) ?? 0;
     final warnings = ((res['warnings'] as List<dynamic>?) ?? const [])
@@ -855,6 +914,7 @@ class AppModel extends ChangeNotifier {
         name: name,
         text: yaml,
         updatedAt: now,
+        userinfo: fetched.userinfo ?? profiles[existingIdx].userinfo,
       );
       nextProfiles = [...profiles];
       nextProfiles[existingIdx] = stored;
@@ -865,6 +925,7 @@ class AppModel extends ChangeNotifier {
         text: yaml,
         sourceUrl: trimmed,
         updatedAt: now,
+        userinfo: fetched.userinfo,
       );
       nextProfiles = [stored, ...profiles];
     }
@@ -987,6 +1048,25 @@ class AppModel extends ChangeNotifier {
       if (_controller != api) return;
       _recordTrafficSample(next);
       if (proxies.isEmpty) await refreshRuntimeState();
+      _guardTick++;
+      if (proxyGuardEnabled &&
+          systemProxy &&
+          running &&
+          core.systemProxyAddress != null &&
+          _guardTick % 10 == 0) {
+        try {
+          final guard = native.guardSystemProxy(
+            core.systemProxyAddress!,
+            bypass: effectiveBypass,
+          );
+          if (guard['repaired'] == true) {
+            _log(
+              LogSource.system,
+              '系统代理守卫检测到外部修改，已自动恢复为 ${core.systemProxyAddress}。',
+            );
+          }
+        } catch (_) {}
+      }
       if (_controller == api) notifyListeners();
     } catch (_) {
       if (_controller == api) {
@@ -1020,7 +1100,25 @@ class AppModel extends ChangeNotifier {
     bool reload = false,
   }) async {
     var updated = text.startsWith('\uFEFF') ? text.substring(1) : text;
-    final bindHost = parsed.allowLan ? '0.0.0.0' : '127.0.0.1';
+    if (globalOverrideYaml.trim().isNotEmpty) {
+      try {
+        updated = native.mergeYaml(updated, globalOverrideYaml);
+      } catch (error) {
+        _log(LogSource.system, '应用全局 YAML 覆写失败（已忽略本次覆写）：${_message(error)}');
+      }
+    }
+    if (allowLan) {
+      if (RegExp(r'^allow-lan\s*:.*$', multiLine: true).hasMatch(updated)) {
+        updated = updated.replaceFirst(
+          RegExp(r'^allow-lan\s*:.*$', multiLine: true),
+          'allow-lan: true',
+        );
+      } else {
+        updated = 'allow-lan: true\n$updated';
+      }
+    }
+    final effectiveAllowLan = parsed.allowLan || allowLan;
+    final bindHost = effectiveAllowLan ? '0.0.0.0' : '127.0.0.1';
     final active = reload
         ? ParsedConfig.fromMap(native.parse(applied.text))
         : null;
@@ -1219,6 +1317,7 @@ class AppModel extends ChangeNotifier {
       enable: true,
       server: address,
       statePath: _sysProxyBackupPath,
+      bypass: effectiveBypass,
     );
     systemProxy = true;
   }
@@ -1311,5 +1410,163 @@ class AppModel extends ChangeNotifier {
       await _restore(applied, previous, wasRunning);
       _log(LogSource.system, updateMessage);
     }
+  });
+
+  Future<void> setPrivacyMode(bool enabled) => _operation(() async {
+    await _persist(privacyMode: enabled);
+    privacyMode = enabled;
+    settingsMessage = enabled ? '已开启隐私脱敏打码模式。' : '已关闭隐私脱敏打码模式。';
+  });
+
+  Future<void> setAutostart({
+    required bool enabled,
+    required bool silent,
+  }) => _operation(() async {
+    final res = native.setAutostart(enabled: enabled, silent: silent);
+    autostartEnabled = res.enabled;
+    silentStart = res.silent;
+    settingsMessage = res.enabled
+        ? (res.silent ? '已开启开机自启（静默最小化到系统托盘）。' : '已开启开机自启。')
+        : '已关闭开机自启。';
+    _log(LogSource.system, settingsMessage!);
+  });
+
+  Future<void> setProxyGuard(bool enabled) => _operation(() async {
+    await _persist(proxyGuardEnabled: enabled);
+    proxyGuardEnabled = enabled;
+    settingsMessage = enabled
+        ? '已开启系统代理守卫（每 20 秒巡检并自动修复外部篡改）。'
+        : '已关闭系统代理守卫。';
+  });
+
+  Future<void> setAllowLan(bool enabled) => _operation(() async {
+    await _persist(allowLan: enabled);
+    allowLan = enabled;
+    if (running && applied.isYaml) {
+      await _applyProfileInternal(applied, autoStart: true);
+      if (applyFailure != null) return;
+    }
+    settingsMessage = enabled
+        ? '已开启局域网接入（代理监听 0.0.0.0；控制 API 仍仅限本机回环）。'
+        : '已关闭局域网接入（恢复仅本机 127.0.0.1 监听）。';
+    _log(LogSource.system, settingsMessage!);
+  });
+
+  Future<void> setCustomBypass(String value) => _operation(() async {
+    final normalized = value.trim();
+    await _persist(customBypass: normalized);
+    customBypass = normalized;
+    if (systemProxy && running && core.systemProxyAddress != null) {
+      native.setSystemProxy(
+        enable: true,
+        server: core.systemProxyAddress,
+        statePath: _sysProxyBackupPath,
+        bypass: effectiveBypass,
+      );
+    }
+    settingsMessage = normalized.isEmpty
+        ? '已恢复 Windows 默认系统代理绕过列表。'
+        : '已更新系统代理绕过列表。';
+    _log(LogSource.system, settingsMessage!);
+  });
+
+  Future<void> setGlobalOverrideYaml(String yaml) => _operation(() async {
+    final trimmed = yaml.trim();
+    if (trimmed.isNotEmpty) {
+      native.mergeYaml('rules: []\n', trimmed);
+    }
+    await _persist(globalOverrideYaml: trimmed);
+    globalOverrideYaml = trimmed;
+    if (running && applied.isYaml) {
+      await _applyProfileInternal(applied, autoStart: true);
+      if (applyFailure != null) return;
+    }
+    settingsMessage = trimmed.isEmpty
+        ? '已清空全局声明式 YAML 覆写。'
+        : '已校验并应用全局声明式 YAML 覆写（订阅刷新后自动保留）。';
+    _log(LogSource.system, settingsMessage!);
+  });
+
+  Future<void> refreshRules() async {
+    final api = _api;
+    if (api == null || !running) return;
+    try {
+      final snap = await api.getRules();
+      if (_controller != api) return;
+      rulesSnapshot = snap;
+      notifyListeners();
+    } catch (error) {
+      _log(LogSource.system, '读取生效规则失败：${_message(error)}');
+    }
+  }
+
+  Future<RuleDiagnoseResult?> diagnoseRule(
+    String host, {
+    int port = 443,
+    String network = 'tcp',
+  }) async {
+    final api = _api;
+    if (api == null || !running) {
+      throw const FormatException('内核未运行，请先启动 AvenRoute 内核。');
+    }
+    if (host.trim().isEmpty) {
+      throw const FormatException('请输入要诊断的域名或 IP 地址。');
+    }
+    return api.diagnoseRule(host.trim(), port: port, network: network);
+  }
+
+  Future<void> exportSanitizedDiagnostics() => _operation(() async {
+    final target = await NativeCore.chooseFile(saveAs: 'kazenlo-diagnostics.txt');
+    if (target == null) return;
+    final lines = _history
+        .map((e) => '[${e.source.label}] ${e.text}')
+        .toList(growable: false);
+    native.sanitizeDiagnostics(
+      configText: applied.text,
+      logs: lines,
+      outputPath: target,
+      version: 'Kazenlo v$appVersion / AvenRoute v$version',
+    );
+    settingsMessage = '已导出脱敏诊断报告：$target（已自动隐藏密钥、密码、UUID 与订阅链接）。';
+    _log(LogSource.system, settingsMessage!);
+  });
+
+  Future<void> exportBackup() => _operation(() async {
+    await _persist();
+    final target = await NativeCore.chooseFile(saveAs: 'kazenlo-backup.json');
+    if (target == null) return;
+    native.exportBackup(_settings.path, target);
+    settingsMessage = '已导出全部配置与设置备份：$target';
+    _log(LogSource.system, settingsMessage!);
+  });
+
+  Future<void> importBackup() => _operation(() async {
+    final source = await NativeCore.chooseFile();
+    if (source == null) return;
+    native.importBackup(source, _settings.path);
+    final raw = jsonDecode(await _settings.readAsString()) as Map<String, dynamic>;
+    if (raw['saved'] is Map) saved = draft = Profile.fromJson(raw['saved'] as Map);
+    if (raw['applied'] is Map) applied = Profile.fromJson(raw['applied'] as Map);
+    if (raw['theme'] is String) {
+      theme = ThemeMode.values.byName(raw['theme'] as String);
+      themeNotifier.value = theme;
+    }
+    if (raw['profiles'] is List) {
+      profiles = (raw['profiles'] as List)
+          .whereType<Map>()
+          .map(StoredProfile.fromJson)
+          .toList();
+    }
+    activeProfileId = raw['activeProfileId'] as String?;
+    privacyMode = raw['privacyMode'] == true;
+    allowLan = raw['allowLan'] == true;
+    proxyGuardEnabled = raw['proxyGuardEnabled'] == true;
+    customBypass = (raw['customBypass'] as String?) ?? '';
+    globalOverrideYaml = (raw['globalOverrideYaml'] as String?) ?? '';
+    if (running) {
+      await _applyProfileInternal(applied, autoStart: true);
+    }
+    settingsMessage = '已成功从备份恢复配置与设置。';
+    _log(LogSource.system, settingsMessage!);
   });
 }

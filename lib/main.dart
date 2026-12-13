@@ -10,6 +10,8 @@ import 'core_process.dart';
 import 'logs_page.dart';
 import 'overview.dart';
 import 'proxies_page.dart';
+import 'rules_page.dart';
+import 'settings_page.dart';
 import 'theme.dart';
 
 Future<void> main() async {
@@ -65,8 +67,10 @@ enum Destination {
   overview('概览', Icons.grid_view_rounded),
   proxies('代理', Icons.public_rounded),
   config('配置', Icons.layers_outlined),
+  rules('规则', Icons.alt_route_rounded),
   connections('连接', Icons.show_chart_rounded),
-  logs('日志', Icons.terminal_rounded);
+  logs('日志', Icons.terminal_rounded),
+  settings('设置', Icons.tune_rounded);
 
   const Destination(this.label, this.icon);
   final String label;
@@ -130,8 +134,10 @@ class _ShellState extends State<Shell> {
             Destination.overview => Overview(widget.model, visit),
             Destination.proxies => ProxiesPage(widget.model, visit),
             Destination.config => ConfigPage(widget.model, visit),
+            Destination.rules => RulesPage(widget.model),
             Destination.connections => ConnectionsPage(widget.model),
             Destination.logs => LogsPage(widget.model, active: true),
+            Destination.settings => SettingsPage(widget.model),
           };
 
           return DecoratedBox(
@@ -203,6 +209,22 @@ class _ShellState extends State<Shell> {
                                   ),
                                 ],
                                 const Spacer(),
+                                _HeaderIconBtn(
+                                  tooltip: widget.model.privacyMode
+                                      ? '关闭隐私打码'
+                                      : '开启隐私打码',
+                                  icon: widget.model.privacyMode
+                                      ? Icons.visibility_off_outlined
+                                      : Icons.visibility_outlined,
+                                  onPressed: widget.model.busy
+                                      ? null
+                                      : () => unawaited(
+                                          widget.model.setPrivacyMode(
+                                            !widget.model.privacyMode,
+                                          ),
+                                        ),
+                                ),
+                                const SizedBox(width: 8),
                                 _HeaderIconBtn(
                                   tooltip: isDark ? '切换浅色外观' : '切换深色外观',
                                   icon: isDark
@@ -408,14 +430,76 @@ class _LiquidGlassDock extends StatelessWidget {
     final colors = Desk.of(context);
     final items = Destination.values;
     final textScale = MediaQuery.textScalerOf(context).scale(10.5) / 10.5;
-    final desiredWidth = (items.length * (64.0 * textScale.clamp(1.0, 1.35))) + 10;
+    final desiredSlot = 62.0 * textScale.clamp(1.0, 1.35);
+    final desiredWidth = items.length * desiredSlot + 10;
+    final minSlot = 48.0 * textScale.clamp(1.0, 1.25);
+    final minContentWidth = items.length * minSlot;
     final dockWidth = desiredWidth.clamp(0.0, maxWidth);
     final innerWidth = (dockWidth - 10).clamp(0.0, double.infinity);
-    final slotWidth = innerWidth / items.length;
+    final scrollable = innerWidth < minContentWidth;
+    final contentWidth = scrollable ? minContentWidth : innerWidth;
+    final slotWidth = contentWidth / items.length;
     final dockHeight = (46.0 + (textScale - 1.0) * 14.0).clamp(46.0, 62.0);
     final alignX = items.length > 1
         ? -1.0 + 2.0 * current.index / (items.length - 1)
         : 0.0;
+
+    final stackContent = SizedBox(
+      width: contentWidth,
+      height: dockHeight,
+      child: Stack(
+        children: [
+          // Smooth sliding liquid-glass selection capsule
+          AnimatedAlign(
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment(alignX, 0),
+            child: Container(
+              width: slotWidth,
+              height: dockHeight,
+              decoration: BoxDecoration(
+                color: colors.dockPill,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(
+                  color: colors.isDark
+                      ? const Color(0x1fffffff)
+                      : Colors.white,
+                ),
+                boxShadow: colors.isDark
+                    ? const [
+                        BoxShadow(
+                          color: Color(0x40000000),
+                          blurRadius: 8,
+                          offset: Offset(0, 2),
+                        ),
+                      ]
+                    : const [
+                        BoxShadow(
+                          color: Color(0x140f172a),
+                          blurRadius: 8,
+                          offset: Offset(0, 2),
+                        ),
+                      ],
+              ),
+            ),
+          ),
+          Row(
+            children: [
+              for (final page in items)
+                Expanded(
+                  child: _DockTab(
+                    label: page.label,
+                    icon: page.icon,
+                    selected: page == current,
+                    showErrorDot: page == Destination.logs && hasLogError,
+                    onTap: () => onSelect(page),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
 
     return DecoratedBox(
       decoration: BoxDecoration(
@@ -467,58 +551,12 @@ class _LiquidGlassDock extends StatelessWidget {
                       ],
               ),
             ),
-            child: Stack(
-              children: [
-                // Smooth sliding liquid-glass selection capsule
-                AnimatedAlign(
-                  duration: const Duration(milliseconds: 240),
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment(alignX, 0),
-                  child: Container(
-                    width: slotWidth,
-                    height: dockHeight,
-                    decoration: BoxDecoration(
-                      color: colors.dockPill,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(
-                        color: colors.isDark
-                            ? const Color(0x1fffffff)
-                            : Colors.white,
-                      ),
-                      boxShadow: colors.isDark
-                          ? const [
-                              BoxShadow(
-                                color: Color(0x40000000),
-                                blurRadius: 8,
-                                offset: Offset(0, 2),
-                              ),
-                            ]
-                          : const [
-                              BoxShadow(
-                                color: Color(0x140f172a),
-                                blurRadius: 8,
-                                offset: Offset(0, 2),
-                              ),
-                            ],
-                    ),
-                  ),
-                ),
-                Row(
-                  children: [
-                    for (final page in items)
-                      Expanded(
-                        child: _DockTab(
-                          label: page.label,
-                          icon: page.icon,
-                          selected: page == current,
-                          showErrorDot: page == Destination.logs && hasLogError,
-                          onTap: () => onSelect(page),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
+            child: scrollable
+                ? SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: stackContent,
+                  )
+                : stackContent,
           ),
         ),
       ),

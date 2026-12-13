@@ -778,9 +778,11 @@ class _OverviewState extends State<Overview> {
                             onTap: () => widget.visit(Destination.config),
                             borderRadius: BorderRadius.circular(6),
                             child: Text(
-                              model.applied.name.replaceFirst(
-                                RegExp(r'\.(ya?ml|toml)$'),
-                                '',
+                              model.maskSensitive(
+                                model.applied.name.replaceFirst(
+                                  RegExp(r'\.(ya?ml|toml)$'),
+                                  '',
+                                ),
                               ),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,

@@ -438,6 +438,7 @@ class _ConfigPageState extends State<ConfigPage> {
           for (var i = 0; i < model.profiles.length; i++) ...[
             _ProfileCard(
               profile: model.profiles[i],
+              displayName: model.maskSensitive(model.profiles[i].name),
               active: model.profiles[i].id == model.activeProfileId,
               busy: model.busy,
               updatedLabel: _formatUpdated(model.profiles[i].updatedAt),
@@ -486,7 +487,7 @@ class _ConfigPageState extends State<ConfigPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      model.draft.name,
+                      model.maskSensitive(model.draft.name),
                       style: Desk.mono.copyWith(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
@@ -744,6 +745,7 @@ class _ConfigPageState extends State<ConfigPage> {
 class _ProfileCard extends StatelessWidget {
   const _ProfileCard({
     required this.profile,
+    required this.displayName,
     required this.active,
     required this.busy,
     required this.updatedLabel,
@@ -753,6 +755,7 @@ class _ProfileCard extends StatelessWidget {
   });
 
   final StoredProfile profile;
+  final String displayName;
   final bool active;
   final bool busy;
   final String updatedLabel;
@@ -760,11 +763,30 @@ class _ProfileCard extends StatelessWidget {
   final VoidCallback? onRefresh;
   final VoidCallback onDelete;
 
+  static String _formatQuota(int bytes) {
+    if (bytes <= 0) return '0 B';
+    const gb = 1024 * 1024 * 1024;
+    const mb = 1024 * 1024;
+    if (bytes >= gb) return '${(bytes / gb).toStringAsFixed(1)} GB';
+    if (bytes >= mb) return '${(bytes / mb).toStringAsFixed(0)} MB';
+    return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  }
+
+  static String _formatExpire(int? unixSeconds) {
+    if (unixSeconds == null || unixSeconds <= 0) return '长期有效';
+    final exp = DateTime.fromMillisecondsSinceEpoch(unixSeconds * 1000);
+    final days = exp.difference(DateTime.now()).inDays;
+    if (days < 0) return '已过期';
+    if (days == 0) return '今日到期';
+    return '剩 $days 天';
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = Desk.of(context);
     final theme = Theme.of(context).textTheme;
     final isRemote = profile.sourceUrl != null;
+    final info = profile.userinfo;
 
     return Panel(
       borderColor: active ? colors.accent : colors.line,
@@ -790,7 +812,7 @@ class _ProfileCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        profile.name,
+                        displayName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: Desk.mono.copyWith(
@@ -836,6 +858,47 @@ class _ProfileCard extends StatelessWidget {
                     ),
                   ],
                 ),
+                if (info != null && info.total > 0) ...[
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(999),
+                    child: SizedBox(
+                      height: 4,
+                      child: LinearProgressIndicator(
+                        value: info.ratio,
+                        backgroundColor: colors.panelSubtle,
+                        valueColor: AlwaysStoppedAnimation<Color>(
+                          info.ratio > 0.9
+                              ? colors.bad
+                              : info.ratio > 0.75
+                              ? colors.warn
+                              : colors.accent,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '${_formatQuota(info.used)} / ${_formatQuota(info.total)}',
+                        style: Desk.mono.copyWith(
+                          fontSize: 11,
+                          color: colors.muted,
+                        ),
+                      ),
+                      Text(
+                        _formatExpire(info.expire),
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: colors.subtle,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
