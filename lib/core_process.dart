@@ -139,7 +139,12 @@ class CoreProcess {
           run?.stderr.any((line) => line.contains('10048')) ?? false;
       final fatalStderr =
           run?.stderr
-              .where((line) => !line.trimLeft().startsWith('[warn]'))
+              .where(
+                (line) =>
+                    !line.trimLeft().startsWith('[warn]') &&
+                    !line.trimLeft().startsWith('[info]') &&
+                    !line.trimLeft().startsWith('[tun]'),
+              )
               .toList(growable: false) ??
           const <String>[];
       error = occupied
