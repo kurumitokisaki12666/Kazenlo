@@ -57,6 +57,8 @@ flutter test test/core_lifecycle_test.dart
 
 Kazenlo 仍在快速迭代，版本号为 0.2.x。每个 Release 的说明都会写清该版本实际验证过什么、还有什么未验证（例如管理员 TUN 实流、真实订阅节点连通性），下载前请先读对应版本的说明并核对 SHA-256。内核本身的问题与协议细节见 [AvenRoute](https://github.com/kurumiZafkiel12/AvenRoute)。
 
+安装向导使用 [Inno Setup 简体中文语言文件](https://github.com/jrsoftware/issrc/blob/main/Files/Languages/ChineseSimplified.isl)，来源 blob `d0d44258f51aa3127fc0d1167a7c8be328a9bdcf`，见 [Inno Setup 许可](installer/Inno-LICENSE.txt)。
+
 ## 许可证
 
 GPL-3.0，见 [LICENSE](LICENSE)。
