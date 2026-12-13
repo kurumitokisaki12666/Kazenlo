@@ -32,7 +32,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const baseline = '0.2.4';
+  static const baseline = '0.2.5';
   static const logLimit = 1500;
   final NativeCore native;
   final Directory data;
@@ -455,7 +455,9 @@ class AppModel extends ChangeNotifier {
         ..add('  enable: $enable')
         ..add('  device: AvenRoute')
         ..add('  mtu: 1500')
-        ..add('  auto-route: false');
+        ..add('  auto-route: true')
+        ..add('  dns-hijack:')
+        ..add('    - any:53');
     }
     return '${out.join('\n')}\n';
   }

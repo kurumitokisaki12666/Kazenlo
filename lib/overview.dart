@@ -161,13 +161,13 @@ class Overview extends StatelessWidget {
                           ),
                           Tooltip(
                             message:
-                                '实验功能：需同目录存在 wintun.dll 并以管理员身份运行，网卡未就绪会自动回滚。',
+                                '全局 TUN 虚拟网卡：自动接管系统 TCP/UDP/DNS 流量并绑定物理出口防回环，退出自动清理路由。',
                             child: Wrap(
                               spacing: 8,
                               runSpacing: 4,
                               crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Text('TUN 网卡（实验）', style: theme.bodyMedium),
+                                Text('TUN 虚拟网卡', style: theme.bodyMedium),
                                 Switch(
                                   value: model.tunEnabled,
                                   onChanged: model.busy
