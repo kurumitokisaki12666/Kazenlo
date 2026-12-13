@@ -32,7 +32,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const baseline = '0.2.8';
+  static const baseline = '0.2.9';
   static const logLimit = 1500;
   final NativeCore native;
   final Directory data;
@@ -48,6 +48,7 @@ class AppModel extends ChangeNotifier {
   String? activeProfileId;
   Map<String, String> selectedProxies = {};
   ThemeMode theme = ThemeMode.dark;
+  final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.dark);
   var version = baseline;
   var busy = false;
   var checking = false;
@@ -232,6 +233,7 @@ class AppModel extends ChangeNotifier {
     } catch (error) {
       model._log(LogSource.system, '启动恢复系统代理检查失败：$error');
     }
+    model.themeNotifier.value = model.theme;
     return model;
   }
 
@@ -286,10 +288,16 @@ class AppModel extends ChangeNotifier {
     unawaited(checkUpdates());
   }
 
+  Future<void> autoStartOnLaunch() async {
+    if (running || busy || applied.text.trim().isEmpty) return;
+    await toggleCore();
+  }
+
   @override
   void dispose() {
     _updateTimer?.cancel();
     _pollTimer?.cancel();
+    themeNotifier.dispose();
     if (systemProxy) {
       try {
         native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
@@ -393,6 +401,7 @@ class AppModel extends ChangeNotifier {
   Future<void> setTheme(ThemeMode mode) => _operation(() async {
     await _persist(theme: mode);
     theme = mode;
+    themeNotifier.value = mode;
   });
 
   Future<void> toggleCore() => _operation(() async {
@@ -584,19 +593,19 @@ class AppModel extends ChangeNotifier {
     }
   }
 
-  Future<bool> testDelay(String proxyName) async {
+  Future<bool> testDelay(String proxyName, {bool notify = true}) async {
     final api = _api;
     if (api == null || !running) return false;
     try {
       final ms = await api.testDelay(proxyName);
       liveDelays[proxyName] = ms;
       liveDelayErrors.remove(proxyName);
-      notifyListeners();
+      if (notify) notifyListeners();
       return ms != null && ms >= 0;
     } catch (error) {
       liveDelays[proxyName] = -1;
       liveDelayErrors[proxyName] = _message(error);
-      notifyListeners();
+      if (notify) notifyListeners();
       return false;
     }
   }
@@ -611,21 +620,32 @@ class AppModel extends ChangeNotifier {
       final targets = group.all.where((m) => m != 'REJECT').toList();
       var okCount = 0;
       var failCount = 0;
-      const batchSize = 6;
-      for (var i = 0; i < targets.length; i += batchSize) {
-        final slice = targets.sublist(
-          i,
-          (i + batchSize).clamp(0, targets.length),
-        );
-        final results = await Future.wait(slice.map(testDelay));
-        for (final ok in results) {
+      var cursor = 0;
+      var lastNotify = DateTime.now();
+
+      void maybeNotify() {
+        final now = DateTime.now();
+        if (now.difference(lastNotify).inMilliseconds >= 150) {
+          lastNotify = now;
+          notifyListeners();
+        }
+      }
+
+      final workerCount = min(12, targets.length);
+      Future<void> worker() async {
+        while (cursor < targets.length && running) {
+          final target = targets[cursor++];
+          final ok = await testDelay(target, notify: false);
           if (ok) {
             okCount++;
           } else {
             failCount++;
           }
+          maybeNotify();
         }
       }
+
+      await Future.wait(List.generate(workerCount, (_) => worker()));
       proxyMessage =
           '「$groupName」测速完成：成功 $okCount / 失败 $failCount（悬停失败卡片可查看原因）。';
     } finally {

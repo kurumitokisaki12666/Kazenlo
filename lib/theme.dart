@@ -67,6 +67,9 @@ class Desk {
     Color(0xffe11d48),
   );
 
+  static final ThemeData lightTheme = theme(Brightness.light);
+  static final ThemeData darkTheme = theme(Brightness.dark);
+
   static Desk of(BuildContext context) =>
       Theme.of(context).brightness == Brightness.dark ? dark : light;
 

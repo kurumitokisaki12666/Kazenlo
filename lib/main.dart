@@ -21,6 +21,7 @@ Future<void> main() async {
     final model = await AppModel.load();
     runApp(Kazenlo(model));
     model.startUpdates();
+    unawaited(model.autoStartOnLaunch());
   } catch (error) {
     runApp(
       MaterialApp(
@@ -46,14 +47,14 @@ class Kazenlo extends StatelessWidget {
   final AppModel model;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: model,
-    builder: (context, _) => MaterialApp(
+  Widget build(BuildContext context) => ValueListenableBuilder<ThemeMode>(
+    valueListenable: model.themeNotifier,
+    builder: (context, themeMode, _) => MaterialApp(
       title: 'Kazenlo',
       debugShowCheckedModeBanner: false,
-      theme: Desk.theme(Brightness.light),
-      darkTheme: Desk.theme(Brightness.dark),
-      themeMode: model.theme,
+      theme: Desk.lightTheme,
+      darkTheme: Desk.darkTheme,
+      themeMode: themeMode,
       themeAnimationDuration: Duration.zero,
       home: Shell(model),
     ),
@@ -86,7 +87,12 @@ class _ShellState extends State<Shell> {
   void visit(Destination value) => setState(() => destination = value);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.model,
+    builder: (context, _) => _buildShell(context),
+  );
+
+  Widget _buildShell(BuildContext context) {
     final colors = Desk.of(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final core = widget.model.core;
