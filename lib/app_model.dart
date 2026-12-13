@@ -37,8 +37,8 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.3.1';
-  static const baseline = '0.3.3';
+  static const appVersion = '0.3.2';
+  static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
       'localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;'
@@ -1056,19 +1056,35 @@ class AppModel extends ChangeNotifier {
 
   Future<void> _pollRuntime() async {
     if (_polling || _pollingPaused || _disposed || _restartingCore) return;
+    final prevAppMem = appMemoryBytes;
+    final prevCoreMem = coreMemoryBytes;
     _sampleMemory();
+    final memChanged =
+        (appMemoryBytes - prevAppMem).abs() >= (1 << 20) ||
+        (coreMemoryBytes - prevCoreMem).abs() >= (512 << 10);
     final api = _api;
     if (api == null) {
-      notifyListeners();
+      if (memChanged) notifyListeners();
       return;
     }
     _polling = true;
     try {
+      final prevDown = downBytesPerSec;
+      final prevUp = upBytesPerSec;
+      final prevTotalDown = traffic.downloadTotal;
+      final prevTotalUp = traffic.uploadTotal;
+      final prevConns = traffic.activeConnections;
       final next = await api.getConnections();
       if (_controller != api) return;
       _recordTrafficSample(next);
       if (proxies.isEmpty) await refreshRuntimeState();
       _guardTick++;
+      if (_guardTick % 30 == 0 &&
+          downBytesPerSec == 0 &&
+          upBytesPerSec == 0) {
+        native.trimMemory();
+        _sampleMemory();
+      }
       if (proxyGuardEnabled &&
           systemProxy &&
           running &&
@@ -1087,7 +1103,18 @@ class AppModel extends ChangeNotifier {
           }
         } catch (_) {}
       }
-      if (_controller == api) notifyListeners();
+      final trafficChanged =
+          downBytesPerSec != prevDown ||
+          upBytesPerSec != prevUp ||
+          traffic.downloadTotal != prevTotalDown ||
+          traffic.uploadTotal != prevTotalUp ||
+          traffic.activeConnections != prevConns ||
+          traffic.activeConnections > 0 ||
+          downBytesPerSec > 0 ||
+          upBytesPerSec > 0;
+      if (_controller == api && (trafficChanged || memChanged)) {
+        notifyListeners();
+      }
     } catch (_) {
       if (_controller == api) {
         _lastTrafficAt = null;

@@ -25,16 +25,23 @@ class NativeCore {
       );
 
   final DynamicLibrary _library;
+  final Map<String, _JsonNative> _jsonFns = {};
+  late final void Function(Pointer<Utf8>) _freeFn = _library
+      .lookupFunction<_FreeNative, void Function(Pointer<Utf8>)>(
+        'kazenlo_free',
+      );
+  late final int Function(int) _aliveFn = _library
+      .lookupFunction<Int32 Function(Uint32), int Function(int)>(
+        'kazenlo_alive',
+      );
+  late final int Function() _trimMemFn = _library
+      .lookupFunction<Int32 Function(), int Function()>('kazenlo_trim_memory');
 
   int installJob() => _library.lookupFunction<Int32 Function(), int Function()>(
     'kazenlo_install_job',
   )();
 
-  bool alive(int pid) =>
-      _library.lookupFunction<Int32 Function(Uint32), int Function(int)>(
-        'kazenlo_alive',
-      )(pid) ==
-      1;
+  bool alive(int pid) => _aliveFn(pid) == 1;
 
   Map<String, dynamic> parse(String text) => _call('kazenlo_parse', text);
 
@@ -55,10 +62,7 @@ class NativeCore {
 
   bool trimMemory() {
     try {
-      return _library.lookupFunction<Int32 Function(), int Function()>(
-            'kazenlo_trim_memory',
-          )() ==
-          1;
+      return _trimMemFn() == 1;
     } catch (_) {
       return false;
     }
@@ -187,11 +191,10 @@ class NativeCore {
       throw const FormatException('配置不能包含 NUL 字符。');
     }
     final input = text.toNativeUtf8();
-    final function = _library.lookupFunction<_JsonNative, _JsonNative>(symbol);
-    final free = _library
-        .lookupFunction<_FreeNative, void Function(Pointer<Utf8>)>(
-          'kazenlo_free',
-        );
+    final function = _jsonFns.putIfAbsent(
+      symbol,
+      () => _library.lookupFunction<_JsonNative, _JsonNative>(symbol),
+    );
     try {
       final result = function(input);
       try {
@@ -202,7 +205,7 @@ class NativeCore {
         }
         return envelope['value'] as Map<String, dynamic>;
       } finally {
-        free(result);
+        _freeFn(result);
       }
     } finally {
       malloc.free(input);

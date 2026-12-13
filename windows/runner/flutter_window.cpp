@@ -149,6 +149,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_CLOSE:
       if (!exiting_ && tray_installed_) {
         ShowWindow(hwnd, SW_HIDE);
+        ::SetProcessWorkingSetSize(::GetCurrentProcess(),
+                                   static_cast<SIZE_T>(-1),
+                                   static_cast<SIZE_T>(-1));
         return 0;
       }
       break;

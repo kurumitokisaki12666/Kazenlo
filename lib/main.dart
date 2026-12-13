@@ -289,7 +289,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                             ),
                             child: Padding(
                               padding: EdgeInsets.fromLTRB(inset, 4, inset, 0),
-                              child: RepaintBoundary(child: content),
+                              child: content,
                             ),
                           ),
                         ),

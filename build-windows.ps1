@@ -7,8 +7,8 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 Push-Location $PSScriptRoot
 try {
-  $coreVersion = '0.3.3'
-  $sha = '0DCAFD987C1C33C0C719EE2FC0346798322C24767616C1B8153413F04F48AEF7'
+  $coreVersion = '0.3.4'
+  $sha = '126DAE54F537E5593A794C914D664520600EAE24D935C0B01A771247BB6731E0'
   $asset = "AvenRoute-$coreVersion-windows-x86_64.zip"
   New-Item -ItemType Directory -Force vendor | Out-Null
   $zipPath = Join-Path $PSScriptRoot "vendor/$asset"
