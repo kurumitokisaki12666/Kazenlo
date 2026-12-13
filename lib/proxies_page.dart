@@ -329,7 +329,11 @@ class _ProxiesPageState extends State<ProxiesPage> {
                       else
                         LayoutBuilder(
                           builder: (context, box) {
-                            final cols = box.maxWidth >= 700
+                            final cols = box.maxWidth >= 1220
+                                ? 5
+                                : box.maxWidth >= 960
+                                ? 4
+                                : box.maxWidth >= 700
                                 ? 3
                                 : box.maxWidth >= 430
                                 ? 2

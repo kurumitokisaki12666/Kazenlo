@@ -197,11 +197,16 @@ class ClashApiClient {
 
   Future<int?> testDelay(
     String name, {
-    String url = 'http://www.gstatic.com/generate_204',
+    String? url,
     int timeoutMs = 4000,
   }) async {
+    final effectiveUrl =
+        url ??
+        (name.trim().toUpperCase() == 'DIRECT'
+            ? 'http://connect.rom.miui.com/generate_204'
+            : 'http://www.gstatic.com/generate_204');
     final encoded = Uri.encodeComponent(name);
-    final qUrl = Uri.encodeQueryComponent(url);
+    final qUrl = Uri.encodeQueryComponent(effectiveUrl);
     final res = await _request(
       'GET',
       '/proxies/$encoded/delay?url=$qUrl&timeout=$timeoutMs',

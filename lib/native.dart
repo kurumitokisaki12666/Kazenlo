@@ -53,6 +53,17 @@ class NativeCore {
     }
   }
 
+  bool trimMemory() {
+    try {
+      return _library.lookupFunction<Int32 Function(), int Function()>(
+            'kazenlo_trim_memory',
+          )() ==
+          1;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Map<String, dynamic> importNodes(String raw, {String? existingYaml}) => _call(
     'kazenlo_import_nodes',
     jsonEncode({'raw': raw, 'existing_yaml': existingYaml}),

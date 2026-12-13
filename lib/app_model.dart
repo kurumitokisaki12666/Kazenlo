@@ -37,8 +37,8 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.3.0';
-  static const baseline = '0.3.2';
+  static const appVersion = '0.3.1';
+  static const baseline = '0.3.3';
   static const logLimit = 1500;
   static const defaultBypass =
       'localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;'
@@ -167,6 +167,7 @@ class AppModel extends ChangeNotifier {
   ClashApiClient? _batch;
   bool _compatibleReload = false;
   bool _polling = false;
+  bool _pollingPaused = false;
   bool _disposed = false;
   ClashApiClient? get _api {
     final url = core.apiUrl;
@@ -370,8 +371,27 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setPollingPaused(bool paused) {
+    _pollingPaused = paused;
+    if (!paused && !_disposed) {
+      unawaited(_pollRuntime());
+    }
+  }
+
+  void trimMemory() {
+    if (_disposed) return;
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    native.trimMemory();
+    _sampleMemory();
+    notifyListeners();
+  }
+
   void startUpdates() {
     _sampleMemory();
+    Timer(const Duration(seconds: 4), () {
+      if (!_disposed) trimMemory();
+    });
     _updateTimer ??= Timer.periodic(
       const Duration(hours: 6),
       (_) => unawaited(checkUpdates()),
@@ -1035,7 +1055,7 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> _pollRuntime() async {
-    if (_polling || _disposed || _restartingCore) return;
+    if (_polling || _pollingPaused || _disposed || _restartingCore) return;
     _sampleMemory();
     final api = _api;
     if (api == null) {

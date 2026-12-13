@@ -63,7 +63,7 @@ class Desk {
   static const radiusSm = 12.0;
   static const gap = 12.0;
   static const group = 16.0;
-  static const maxWidth = 1040.0;
+  static const maxWidth = 1560.0;
 
   static const tabular = [FontFeature.tabularFigures()];
 
@@ -82,8 +82,8 @@ class Desk {
     panelSolid: Color(0xffffffff),
     panelSubtle: Color(0xfff3f5fa),
     panelHover: Color(0xffeaeef7),
-    dockBg: Color(0xb8ffffff), // rgba(255,255,255,0.72)
-    dockPill: Color(0xf0ffffff), // rgba(255,255,255,0.94)
+    dockBg: Color(0xebffffff), // crisp frosted glass without GPU BackdropFilter leak
+    dockPill: Color(0xffffffff),
     popoverBg: Color(0xf2ffffff),
     line: Color(0x120f172a), // rgba(15,23,42,0.07)
     lineStrong: Color(0x210f172a), // rgba(15,23,42,0.13)
@@ -112,8 +112,8 @@ class Desk {
     panelSolid: Color(0xff141924),
     panelSubtle: Color(0xff1a2130),
     panelHover: Color(0xff212a3d),
-    dockBg: Color(0xc7161c29), // rgba(22,28,41,0.78)
-    dockPill: Color(0x1cffffff), // rgba(255,255,255,0.11)
+    dockBg: Color(0xeb161c29), // crisp frosted glass without GPU BackdropFilter leak
+    dockPill: Color(0x24ffffff),
     popoverBg: Color(0xf5171d2a),
     line: Color(0x13ffffff), // rgba(255,255,255,0.075)
     lineStrong: Color(0x24ffffff), // rgba(255,255,255,0.14)

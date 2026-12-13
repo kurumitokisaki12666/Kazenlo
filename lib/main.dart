@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:ui';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -16,9 +15,9 @@ import 'theme.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Cap Flutter's raster image cache to 16 MB (default 100 MB) for lean desktop RAM.
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 16 << 20;
-  PaintingBinding.instance.imageCache.maximumSize = 100;
+  // Cap Flutter's raster image cache to 8 MB (default 100 MB) for lean desktop RAM.
+  PaintingBinding.instance.imageCache.maximumSizeBytes = 8 << 20;
+  PaintingBinding.instance.imageCache.maximumSize = 50;
   try {
     final model = await AppModel.load();
     runApp(Kazenlo(model));
@@ -85,8 +84,31 @@ class Shell extends StatefulWidget {
   State<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends State<Shell> {
+class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Destination destination = Destination.overview;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final hidden =
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused;
+    widget.model.setPollingPaused(hidden);
+    if (hidden) {
+      widget.model.trimMemory();
+    }
+  }
 
   void visit(Destination value) => setState(() => destination = value);
 
@@ -257,33 +279,36 @@ class _ShellState extends State<Shell> {
                           ),
                         ),
                       ),
-                      // Main centered workspace
+                      // Main fluid top-aligned workspace (no vertical centering void)
                       Expanded(
-                        child: Center(
+                        child: Align(
+                          alignment: Alignment.topCenter,
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(
                               maxWidth: Desk.maxWidth,
                             ),
                             child: Padding(
                               padding: EdgeInsets.fromLTRB(inset, 4, inset, 0),
-                              child: content,
+                              child: RepaintBoundary(child: content),
                             ),
                           ),
                         ),
                       ),
                     ],
                   ),
-                  // Floating Apple Liquid Glass Sliding Bottom Dock
+                  // Floating Apple Frosted Glass Sliding Bottom Dock (zero BackdropFilter RAM leak)
                   Positioned(
                     left: 12,
                     right: 12,
                     bottom: 14,
                     child: Center(
-                      child: _LiquidGlassDock(
-                        current: destination,
-                        hasLogError: hasError,
-                        maxWidth: constraints.maxWidth - 24,
-                        onSelect: visit,
+                      child: RepaintBoundary(
+                        child: _LiquidGlassDock(
+                          current: destination,
+                          hasLogError: hasError,
+                          maxWidth: constraints.maxWidth - 24,
+                          onSelect: visit,
+                        ),
                       ),
                     ),
                   ),
@@ -527,37 +552,34 @@ class _LiquidGlassDock extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(999),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
-          child: Container(
-            width: dockWidth,
-            height: dockHeight + 10,
-            padding: const EdgeInsets.all(5),
-            decoration: BoxDecoration(
-              color: colors.dockBg,
-              borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: colors.lineStrong),
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: colors.isDark
-                    ? [
-                        Color.lerp(colors.dockBg, Colors.white, 0.06)!,
-                        colors.dockBg,
-                      ]
-                    : [
-                        Color.lerp(colors.dockBg, Colors.white, 0.35)!,
-                        colors.dockBg,
-                      ],
-              ),
+        child: Container(
+          width: dockWidth,
+          height: dockHeight + 10,
+          padding: const EdgeInsets.all(5),
+          decoration: BoxDecoration(
+            color: colors.dockBg,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: colors.lineStrong),
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: colors.isDark
+                  ? [
+                      Color.lerp(colors.dockBg, Colors.white, 0.06)!,
+                      colors.dockBg,
+                    ]
+                  : [
+                      Color.lerp(colors.dockBg, Colors.white, 0.35)!,
+                      colors.dockBg,
+                    ],
             ),
-            child: scrollable
-                ? SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: stackContent,
-                  )
-                : stackContent,
           ),
+          child: scrollable
+              ? SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: stackContent,
+                )
+              : stackContent,
         ),
       ),
     );

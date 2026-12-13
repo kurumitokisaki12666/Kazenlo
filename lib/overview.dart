@@ -233,19 +233,22 @@ class _OverviewState extends State<Overview> {
 
           const SizedBox(height: 16),
 
-          // Bottom 3-column compact Bento: 监听入口 / 内核 / 连通检测
+          // Bottom 4-column adaptive Bento: 监听入口 / 内存占用 / 内核 / 连通检测
           LayoutBuilder(
             builder: (context, constraints) {
               final inboundCard = _buildInboundCard(colors, theme, core);
+              final memoryCard = _buildMemoryCard(colors, theme);
               final coreCard = _buildCoreCard(colors, theme, core);
               final probeCard = _buildProbeCard(context, colors, theme, core);
 
-              if (constraints.maxWidth >= 740) {
+              if (constraints.maxWidth >= 1020) {
                 return IntrinsicHeight(
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Expanded(child: inboundCard),
+                      const SizedBox(width: 16),
+                      Expanded(child: memoryCard),
                       const SizedBox(width: 16),
                       Expanded(child: coreCard),
                       const SizedBox(width: 16),
@@ -254,10 +257,40 @@ class _OverviewState extends State<Overview> {
                   ),
                 );
               }
+              if (constraints.maxWidth >= 640) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: inboundCard),
+                          const SizedBox(width: 14),
+                          Expanded(child: memoryCard),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(child: coreCard),
+                          const SizedBox(width: 14),
+                          Expanded(child: probeCard),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   inboundCard,
+                  const SizedBox(height: 14),
+                  memoryCard,
                   const SizedBox(height: 14),
                   coreCard,
                   const SizedBox(height: 14),
@@ -540,20 +573,22 @@ class _OverviewState extends State<Overview> {
                     child: Stack(
                       children: [
                         Positioned.fill(
-                          child: CustomPaint(
-                            painter: _MicroDotSpectrumPainter(
-                              down: samples.$1,
-                              up: samples.$2,
-                              revision: model.sampleRevision,
-                              running: model.running,
-                              hoverCol: _hoverCol,
-                              blue: colors.accent,
-                              orange: colors.upload,
-                              idleDown: colors.dotIdleDown,
-                              idleUp: colors.dotIdleUp,
-                              hoverFill: colors.isDark
-                                  ? const Color(0x0fffffff)
-                                  : const Color(0x0b0f172a),
+                          child: RepaintBoundary(
+                            child: CustomPaint(
+                              painter: _MicroDotSpectrumPainter(
+                                down: samples.$1,
+                                up: samples.$2,
+                                revision: model.sampleRevision,
+                                running: model.running,
+                                hoverCol: _hoverCol,
+                                blue: colors.accent,
+                                orange: colors.upload,
+                                idleDown: colors.dotIdleDown,
+                                idleUp: colors.dotIdleUp,
+                                hoverFill: colors.isDark
+                                    ? const Color(0x0fffffff)
+                                    : const Color(0x0b0f172a),
+                              ),
                             ),
                           ),
                         ),
@@ -1064,6 +1099,165 @@ class _OverviewState extends State<Overview> {
               child: Text(
                 core.hasProcess ? '点击地址右侧按钮即可一键复制' : '启动内核后自动分配监听端口',
                 style: TextStyle(fontSize: 11, color: colors.subtle),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMemoryCard(Desk colors, TextTheme theme) {
+    final total = model.totalMemoryBytes;
+    final coreMem = model.running ? model.coreMemoryBytes : 0;
+    final appMem = model.appMemoryBytes;
+    final coreFrac = total > 0 ? (coreMem / total).clamp(0.0, 1.0) : 0.0;
+    final appFrac = total > 0 ? (appMem / total).clamp(0.0, 1.0) : 0.0;
+
+    return Panel(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        '内存占用',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.titleMedium,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    InkWell(
+                      onTap: model.trimMemory,
+                      borderRadius: BorderRadius.circular(6),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        child: Text(
+                          '释放内存',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: colors.accent,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  total > 0 ? _formatMemMb(total) : '—',
+                  style: Desk.mono.copyWith(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    height: 1.1,
+                    color: colors.ink,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(999),
+                  child: Container(
+                    height: 5,
+                    color: colors.panelSubtle,
+                    child: Row(
+                      children: [
+                        if (coreFrac > 0)
+                          Expanded(
+                            flex: math.max(1, (coreFrac * 1000).round()),
+                            child: Container(color: colors.good),
+                          ),
+                        if (appFrac > 0)
+                          Expanded(
+                            flex: math.max(1, (appFrac * 1000).round()),
+                            child: Container(color: colors.accent),
+                          ),
+                        if (coreFrac == 0 && appFrac == 0)
+                          const Spacer(),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: colors.good,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'AvenRoute 内核',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, color: colors.muted),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        model.running ? _formatMemMb(coreMem) : '未运行',
+                        style: Desk.mono.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: colors.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Row(
+                    children: [
+                      Container(
+                        width: 7,
+                        height: 7,
+                        decoration: BoxDecoration(
+                          color: colors.accent,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Kazenlo 界面',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 11.5, color: colors.muted),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        _formatMemMb(appMem),
+                        style: Desk.mono.copyWith(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: colors.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
               ),
             ),
           ],

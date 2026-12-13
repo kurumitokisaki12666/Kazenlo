@@ -18,7 +18,7 @@ use std::sync::OnceLock;
 use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
 use windows_sys::Win32::System::JobObjects::*;
 use windows_sys::Win32::System::ProcessStatus::{
-    K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
+    K32EmptyWorkingSet, K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
 };
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
@@ -311,6 +311,12 @@ fn process_memory(raw: &str) -> Result<Value, String> {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kazenlo_memory(input: *const c_char) -> *mut c_char {
     unsafe { json_call(input, process_memory) }
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn kazenlo_trim_memory() -> i32 {
+    let ok = unsafe { K32EmptyWorkingSet(GetCurrentProcess()) };
+    i32::from(ok != 0)
 }
 
 #[unsafe(no_mangle)]
