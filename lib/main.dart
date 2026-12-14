@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -12,6 +13,7 @@ import 'proxies_page.dart';
 import 'rules_page.dart';
 import 'settings_page.dart';
 import 'theme.dart';
+import 'tools_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -66,6 +68,7 @@ enum Destination {
   overview('概览', Icons.grid_view_rounded),
   proxies('代理', Icons.public_rounded),
   config('配置', Icons.layers_outlined),
+  tools('工具', Icons.bar_chart_rounded),
   rules('规则', Icons.alt_route_rounded),
   connections('连接', Icons.show_chart_rounded),
   logs('日志', Icons.terminal_rounded),
@@ -74,6 +77,14 @@ enum Destination {
   const Destination(this.label, this.icon);
   final String label;
   final IconData icon;
+
+  static const mobileItems = [
+    Destination.overview,
+    Destination.proxies,
+    Destination.config,
+    Destination.tools,
+    Destination.settings,
+  ];
 }
 
 class Shell extends StatefulWidget {
@@ -86,6 +97,7 @@ class Shell extends StatefulWidget {
 
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Destination destination = Destination.overview;
+  ToolTab toolTab = ToolTab.stats;
 
   @override
   void initState() {
@@ -110,7 +122,28 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
     }
   }
 
-  void visit(Destination value) => setState(() => destination = value);
+  void visit(Destination value) {
+    setState(() {
+      if (Platform.isAndroid) {
+        if (value == Destination.connections) {
+          toolTab = ToolTab.connections;
+          destination = Destination.tools;
+          return;
+        }
+        if (value == Destination.rules) {
+          toolTab = ToolTab.rules;
+          destination = Destination.tools;
+          return;
+        }
+        if (value == Destination.logs) {
+          toolTab = ToolTab.logs;
+          destination = Destination.tools;
+          return;
+        }
+      }
+      destination = value;
+    });
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -152,10 +185,24 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               ? 12.0
               : 18.0;
 
-          final content = switch (destination) {
+          final useMobileDock = Platform.isAndroid || constraints.maxWidth < 680;
+          final dockItems = useMobileDock
+              ? Destination.mobileItems
+              : Destination.values;
+          final effectiveDest = useMobileDock && !dockItems.contains(destination)
+              ? Destination.tools
+              : destination;
+
+          final content = switch (effectiveDest) {
             Destination.overview => Overview(widget.model, visit),
             Destination.proxies => ProxiesPage(widget.model, visit),
             Destination.config => ConfigPage(widget.model, visit),
+            Destination.tools => ToolsPage(
+              widget.model,
+              activeTab: toolTab,
+              hasLogError: hasError,
+              onSelectTab: (tab) => setState(() => toolTab = tab),
+            ),
             Destination.rules => RulesPage(widget.model),
             Destination.connections => ConnectionsPage(widget.model),
             Destination.logs => LogsPage(widget.model, active: true),
@@ -239,13 +286,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                   icon: widget.model.privacyMode
                                       ? Icons.visibility_off_outlined
                                       : Icons.visibility_outlined,
-                                  onPressed: widget.model.busy
-                                      ? null
-                                      : () => unawaited(
-                                          widget.model.setPrivacyMode(
-                                            !widget.model.privacyMode,
-                                          ),
-                                        ),
+                                  onPressed: () => unawaited(
+                                    widget.model.setPrivacyMode(
+                                      !widget.model.privacyMode,
+                                    ),
+                                  ),
                                 ),
                                 const SizedBox(width: 8),
                                 _HeaderIconBtn(
@@ -253,15 +298,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                   icon: isDark
                                       ? Icons.light_mode_outlined
                                       : Icons.dark_mode_outlined,
-                                  onPressed: widget.model.busy
-                                      ? null
-                                      : () => unawaited(
-                                          widget.model.setTheme(
-                                            isDark
-                                                ? ThemeMode.light
-                                                : ThemeMode.dark,
-                                          ),
-                                        ),
+                                  onPressed: () => unawaited(
+                                    widget.model.setTheme(
+                                      isDark
+                                          ? ThemeMode.light
+                                          : ThemeMode.dark,
+                                    ),
+                                  ),
                                 ),
                                 const SizedBox(width: 8),
                                 _StatusCapsule(
@@ -289,7 +332,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                               maxWidth: Desk.maxWidth,
                             ),
                             child: Padding(
-                              padding: EdgeInsets.fromLTRB(inset, 4, inset, 0),
+                              padding: EdgeInsets.fromLTRB(inset, 4, inset, 84),
                               child: content,
                             ),
                           ),
@@ -305,7 +348,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                     child: Center(
                       child: RepaintBoundary(
                         child: _LiquidGlassDock(
-                          current: destination,
+                          items: dockItems,
+                          current: effectiveDest,
                           hasLogError: hasError,
                           maxWidth: constraints.maxWidth - 24,
                           onSelect: visit,
@@ -441,12 +485,14 @@ class _StatusCapsule extends StatelessWidget {
 
 class _LiquidGlassDock extends StatelessWidget {
   const _LiquidGlassDock({
+    required this.items,
     required this.current,
     required this.hasLogError,
     required this.maxWidth,
     required this.onSelect,
   });
 
+  final List<Destination> items;
   final Destination current;
   final bool hasLogError;
   final double maxWidth;
@@ -455,7 +501,6 @@ class _LiquidGlassDock extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Desk.of(context);
-    final items = Destination.values;
     final textScale = MediaQuery.textScalerOf(context).scale(10.5) / 10.5;
     final desiredSlot = 62.0 * textScale.clamp(1.0, 1.35);
     final desiredWidth = items.length * desiredSlot + 10;
@@ -467,8 +512,9 @@ class _LiquidGlassDock extends StatelessWidget {
     final contentWidth = scrollable ? minContentWidth : innerWidth;
     final slotWidth = contentWidth / items.length;
     final dockHeight = (46.0 + (textScale - 1.0) * 14.0).clamp(46.0, 62.0);
+    final activeIdx = items.indexOf(current).clamp(0, items.length - 1);
     final alignX = items.length > 1
-        ? -1.0 + 2.0 * current.index / (items.length - 1)
+        ? -1.0 + 2.0 * activeIdx / (items.length - 1)
         : 0.0;
 
     final stackContent = SizedBox(
@@ -518,7 +564,9 @@ class _LiquidGlassDock extends StatelessWidget {
                     label: page.label,
                     icon: page.icon,
                     selected: page == current,
-                    showErrorDot: page == Destination.logs && hasLogError,
+                    showErrorDot:
+                        (page == Destination.logs || page == Destination.tools) &&
+                        hasLogError,
                     onTap: () => onSelect(page),
                   ),
                 ),

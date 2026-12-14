@@ -62,6 +62,13 @@ class _OverviewState extends State<Overview> {
   static (String title, String hint, bool isTun) _summarizeError(String raw) {
     final lower = raw.toLowerCase();
     if (lower.contains('wintun') || lower.contains('tun')) {
+      if (Platform.isAndroid) {
+        return (
+          'Android VPN 虚拟网卡启动失败',
+          '请确认已授予系统 VPN 权限，并点击连接开关重新建立 L3 TUN 通道。',
+          true,
+        );
+      }
       return (
         'Wintun 虚拟网卡启动失败',
         '缺少管理员权限、缺少 wintun.dll 或虚拟网卡地址冲突。可先关闭 TUN 改用系统代理保持联网。',
@@ -141,9 +148,9 @@ class _OverviewState extends State<Overview> {
     final primaryNode = model.proxyGroups.isNotEmpty
         ? (model.proxyGroups.first.now ?? model.applied.name)
         : model.applied.name;
-    final memTotalText = model.totalMemoryBytes > 0
-        ? _formatMemMb(model.totalMemoryBytes)
-        : '—';
+    final memTotalText = model.running
+        ? _formatMemMb(model.coreMemoryBytes)
+        : '0.0 MB';
     final memDetailText = model.running
         ? '内核 ${_formatMemMb(model.coreMemoryBytes)} · 界面 ${_formatMemMb(model.appMemoryBytes)}'
         : '内核未运行 · 界面 ${_formatMemMb(model.appMemoryBytes)}';
@@ -420,8 +427,14 @@ class _OverviewState extends State<Overview> {
                   FilledButton(
                     onPressed: model.busy
                         ? null
-                        : () => unawaited(_fallbackToSystemProxy()),
-                    child: const Text('关闭 TUN 改用系统代理'),
+                        : () => unawaited(
+                            Platform.isAndroid
+                                ? model.setSystemProxy(true)
+                                : _fallbackToSystemProxy(),
+                          ),
+                    child: Text(
+                      Platform.isAndroid ? '重试开启 VPN' : '关闭 TUN 改用系统代理',
+                    ),
                   ),
                 OutlinedButton(
                   onPressed: () => widget.visit(Destination.config),
@@ -499,7 +512,11 @@ class _OverviewState extends State<Overview> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     InkWell(
-                      onTap: () => widget.visit(Destination.connections),
+                      onTap: () => widget.visit(
+                        Platform.isAndroid
+                            ? Destination.tools
+                            : Destination.connections,
+                      ),
                       borderRadius: BorderRadius.circular(8),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -949,7 +966,9 @@ class _OverviewState extends State<Overview> {
                     ),
                     const Spacer(flex: 10),
                     Text(
-                      failed ? 'Wintun 异常' : '网关',
+                      failed
+                          ? (Platform.isAndroid ? 'VPN 异常' : 'Wintun 异常')
+                          : '网关',
                       style: TextStyle(
                         fontSize: 11.5,
                         color: failed ? colors.bad : colors.inkSecondary,

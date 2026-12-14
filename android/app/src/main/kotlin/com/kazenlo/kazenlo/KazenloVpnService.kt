@@ -62,7 +62,7 @@ class KazenloVpnService : VpnService() {
             .addAddress("198.18.0.2", 30)
             .addRoute("0.0.0.0", 0)
             .addDnsServer("198.18.0.1")
-            .addDnsServer("1.1.1.1")
+            .addDnsServer("223.5.5.5")
 
         try {
             // Exclude Kazenlo and its child libavenroute.so process from VPN routing to prevent loops

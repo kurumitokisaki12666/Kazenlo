@@ -16,10 +16,13 @@ class SubscriptionFetcher {
   static const _maxBytes = 12 * 1024 * 1024;
   static const _timeout = Duration(seconds: 20);
 
-  static Future<String> fetch(String rawUrl) async =>
-      (await fetchWithMeta(rawUrl)).text;
+  static Future<String> fetch(String rawUrl, {int? localProxyPort}) async =>
+      (await fetchWithMeta(rawUrl, localProxyPort: localProxyPort)).text;
 
-  static Future<FetchedSubscription> fetchWithMeta(String rawUrl) async {
+  static Future<FetchedSubscription> fetchWithMeta(
+    String rawUrl, {
+    int? localProxyPort,
+  }) async {
     final trimmed = rawUrl.trim();
     final uri = Uri.tryParse(trimmed);
     if (uri == null ||
@@ -28,11 +31,22 @@ class SubscriptionFetcher {
       throw const FormatException('订阅链接无效，必须以 http:// 或 https:// 开头。');
     }
 
-    // Try direct first, then fallback to system environment proxy if direct fails
+    // Try running local AvenRoute proxy first (if available, essential for GitHub/raw URLs
+    // on Android in mainland China), then direct, then system environment proxy.
+    final attempts = <({bool direct, int? proxyPort})>[
+      if (localProxyPort != null && localProxyPort > 0)
+        (direct: false, proxyPort: localProxyPort),
+      (direct: true, proxyPort: null),
+      (direct: false, proxyPort: null),
+    ];
     Object? lastError;
-    for (final useDirect in [true, false]) {
+    for (final attempt in attempts) {
       try {
-        return await _fetchOnce(uri, direct: useDirect);
+        return await _fetchOnce(
+          uri,
+          direct: attempt.direct,
+          proxyPort: attempt.proxyPort,
+        );
       } catch (err) {
         lastError = err;
       }
@@ -43,12 +57,15 @@ class SubscriptionFetcher {
   static Future<FetchedSubscription> _fetchOnce(
     Uri uri, {
     required bool direct,
+    int? proxyPort,
   }) async {
     final client = HttpClient()
       ..connectionTimeout = _timeout
       ..autoUncompress = true
       ..badCertificateCallback = (_, _, _) => true;
-    if (direct) {
+    if (proxyPort != null && proxyPort > 0) {
+      client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+    } else if (direct) {
       client.findProxy = (_) => 'DIRECT';
     }
     try {

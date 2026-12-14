@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -144,11 +145,14 @@ class _SettingsPageState extends State<SettingsPage> {
 
           const SizedBox(height: 16),
 
-          // Row 2: Bypass List + Global Declarative YAML Override
+          // Row 2: Bypass List (desktop only) + Global Declarative YAML Override
           LayoutBuilder(
             builder: (context, constraints) {
-              final bypassCard = _buildBypassCard(colors, theme);
               final overrideCard = _buildOverrideCard(colors, theme);
+              if (Platform.isAndroid) {
+                return overrideCard;
+              }
+              final bypassCard = _buildBypassCard(colors, theme);
               if (constraints.maxWidth >= 740) {
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -185,38 +189,42 @@ class _SettingsPageState extends State<SettingsPage> {
             Text('系统与流量接管', style: theme.titleMedium),
             const SizedBox(height: 4),
             Text(
-              '控制开机驻留、系统代理防篡改守卫与局域网共享。',
+              Platform.isAndroid
+                  ? '控制局域网设备代理共享（Android 全流量由 L3 TUN VPN 接管）。'
+                  : '控制开机驻留、系统代理防篡改守卫与局域网共享。',
               style: theme.bodySmall,
             ),
             const Divider(height: 24),
-            _SettingToggleRow(
-              title: '开机自动启动',
-              subtitle: '登录 Windows 时自动运行 Kazenlo',
-              value: model.autostartEnabled,
-              enabled: !model.busy,
-              onChanged: (v) => unawaited(
-                model.setAutostart(enabled: v, silent: model.silentStart),
+            if (!Platform.isAndroid) ...[
+              _SettingToggleRow(
+                title: '开机自动启动',
+                subtitle: '登录 Windows 时自动运行 Kazenlo',
+                value: model.autostartEnabled,
+                enabled: !model.busy,
+                onChanged: (v) => unawaited(
+                  model.setAutostart(enabled: v, silent: model.silentStart),
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            _SettingToggleRow(
-              title: '静默启动到系统托盘',
-              subtitle: '开机自启时隐藏主窗口，仅保留托盘图标',
-              value: model.silentStart,
-              enabled: !model.busy && model.autostartEnabled,
-              onChanged: (v) => unawaited(
-                model.setAutostart(enabled: true, silent: v),
+              const SizedBox(height: 12),
+              _SettingToggleRow(
+                title: '静默启动到系统托盘',
+                subtitle: '开机自启时隐藏主窗口，仅保留托盘图标',
+                value: model.silentStart,
+                enabled: !model.busy && model.autostartEnabled,
+                onChanged: (v) => unawaited(
+                  model.setAutostart(enabled: true, silent: v),
+                ),
               ),
-            ),
-            const SizedBox(height: 12),
-            _SettingToggleRow(
-              title: '系统代理守卫',
-              subtitle: '每 20 秒巡检注册表，防止其他软件劫持系统代理',
-              value: model.proxyGuardEnabled,
-              enabled: !model.busy,
-              onChanged: (v) => unawaited(model.setProxyGuard(v)),
-            ),
-            const SizedBox(height: 12),
+              const SizedBox(height: 12),
+              _SettingToggleRow(
+                title: '系统代理守卫',
+                subtitle: '每 20 秒巡检注册表，防止其他软件劫持系统代理',
+                value: model.proxyGuardEnabled,
+                enabled: !model.busy,
+                onChanged: (v) => unawaited(model.setProxyGuard(v)),
+              ),
+              const SizedBox(height: 12),
+            ],
             _SettingToggleRow(
               title: '允许局域网设备接入（allow-lan）',
               subtitle: '代理端口监听 0.0.0.0，控制 API 仍仅限本机 127.0.0.1',
@@ -224,47 +232,49 @@ class _SettingsPageState extends State<SettingsPage> {
               enabled: !model.busy,
               onChanged: (v) => unawaited(model.setAllowLan(v)),
             ),
-            const Divider(height: 24),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(
-                  '终端代理命令',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: colors.ink,
+            if (!Platform.isAndroid) ...[
+              const Divider(height: 24),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    '终端代理命令',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: colors.ink,
+                    ),
                   ),
-                ),
-                Text(
-                  model.maskSensitive(addr),
-                  style: Desk.mono.copyWith(
-                    fontSize: 11.5,
-                    color: colors.subtle,
+                  Text(
+                    model.maskSensitive(addr),
+                    style: Desk.mono.copyWith(
+                      fontSize: 11.5,
+                      color: colors.subtle,
+                    ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => unawaited(_copyTerminalCommand('pwsh')),
-                  icon: const Icon(Icons.terminal_rounded, size: 14),
-                  label: const Text('复制 PowerShell'),
-                ),
-                OutlinedButton(
-                  onPressed: () => unawaited(_copyTerminalCommand('cmd')),
-                  child: const Text('复制 CMD'),
-                ),
-                OutlinedButton(
-                  onPressed: () => unawaited(_copyTerminalCommand('bash')),
-                  child: const Text('复制 Bash / WSL'),
-                ),
-              ],
-            ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  OutlinedButton.icon(
+                    onPressed: () => unawaited(_copyTerminalCommand('pwsh')),
+                    icon: const Icon(Icons.terminal_rounded, size: 14),
+                    label: const Text('复制 PowerShell'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => unawaited(_copyTerminalCommand('cmd')),
+                    child: const Text('复制 CMD'),
+                  ),
+                  OutlinedButton(
+                    onPressed: () => unawaited(_copyTerminalCommand('bash')),
+                    child: const Text('复制 Bash / WSL'),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),
@@ -342,7 +352,9 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              '单实例唤醒与 Windows 系统托盘驻留已内置：点击右上角关闭按钮将最小化到托盘，托盘右键可完全退出。',
+              Platform.isAndroid
+                  ? 'Android 原生 L3 TUN VPN 全流量接管已内置，支持 TCP / UDP / DNS 与游戏低延迟直连流复用。'
+                  : '单实例唤醒与 Windows 系统托盘驻留已内置：点击右上角关闭按钮将最小化到托盘，托盘右键可完全退出。',
               style: theme.bodySmall,
             ),
           ],

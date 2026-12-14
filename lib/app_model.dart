@@ -38,7 +38,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.3.2';
+  static const appVersion = '0.3.3';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -114,6 +114,7 @@ class AppModel extends ChangeNotifier {
     downloadTotal: 0,
     activeConnections: 0,
   );
+  PolicyStatsSnapshot policyStats = PolicyStatsSnapshot.empty;
   final List<double> downSpeedHistory = List<double>.filled(
     30,
     0,
@@ -430,6 +431,9 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> autoStartOnLaunch() async {
+    // On Android, wait for the user to toggle VPN so we do a single clean L3 TUN
+    // launch instead of cold-starting a headless core and restarting it later.
+    if (Platform.isAndroid) return;
     if (running || busy || applied.text.trim().isEmpty) return;
     await toggleCore();
   }
@@ -578,55 +582,64 @@ class AppModel extends ChangeNotifier {
     ];
   }
 
-  Future<void> setTheme(ThemeMode mode) => _operation(() async {
-    await _persist(theme: mode);
+  Future<void> setTheme(ThemeMode mode) async {
+    if (_disposed) return;
     theme = mode;
     themeNotifier.value = mode;
-  });
+    notifyListeners();
+    try {
+      await _persist(theme: mode);
+    } catch (_) {}
+  }
 
-  Future<void> toggleCore() => _operation(() async {
-    applyFailure = null;
-    if (core.hasProcess) {
-      wantSystemProxy = false;
-      if (systemProxy) {
-        if (Platform.isAndroid) {
-          try {
-            await AndroidBridge.stopVpn();
-            systemProxy = false;
-          } catch (_) {}
-        } else {
+  Future<void> toggleCore() async {
+    if (Platform.isAndroid) {
+      return setSystemProxy(!systemProxy);
+    }
+    return _operation(() async {
+      applyFailure = null;
+      if (core.hasProcess) {
+        wantSystemProxy = false;
+        if (systemProxy) {
           try {
             native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
             systemProxy = false;
           } catch (_) {}
         }
+        await core.stop();
+        return;
       }
-      await core.stop();
-      return;
-    }
-    try {
-      await _launch(applied, version);
-      await refreshRuntimeState(restoreSelections: true);
-    } catch (error) {
-      applyFailure = _message(error);
-    }
-  });
+      try {
+        await _launch(applied, version);
+        await refreshRuntimeState(restoreSelections: true);
+      } catch (error) {
+        applyFailure = _message(error);
+      }
+    });
+  }
 
   Future<void> setSystemProxy(bool enable) => _operation(() async {
     if (Platform.isAndroid) {
+      applyFailure = null;
       if (enable) {
         wantSystemProxy = true;
-        if (!running) {
-          await _launch(applied, version);
-          await refreshRuntimeState(restoreSelections: true);
-        }
-        final port = _parsePort(core.systemProxyAddress) ?? 7890;
+        // Parse mixed-port directly without pre-launching the core (single launch!).
+        int port = 7890;
+        try {
+          final parsed = ParsedConfig.fromMap(native.parse(applied.text));
+          port = parsed.mixedPort > 0
+              ? parsed.mixedPort
+              : parsed.httpPort > 0
+              ? parsed.httpPort
+              : parsed.socksPort > 0
+              ? parsed.socksPort
+              : 7890;
+        } catch (_) {}
         final started = await AndroidBridge.startVpn(port);
         if (!started) {
           wantSystemProxy = false;
           throw const FormatException('未授予 Android VPN 权限，已取消开启。');
         }
-        // Restart AvenRoute with Android L3 TUN fd handoff enabled
         _restartingCore = true;
         try {
           if (core.hasProcess) await core.stop();
@@ -640,24 +653,28 @@ class AppModel extends ChangeNotifier {
                 ? '已开启 Android 全流量 L3 TUN VPN（${core.tunDevice}，本地端口 $port）'
                 : '已开启 Android VPN 代理（本地端口 $port，L3 TUN 状态：${core.tunError ?? "未就绪"}）',
           );
+        } catch (err) {
+          wantSystemProxy = false;
+          systemProxy = false;
+          await AndroidBridge.stopVpn();
+          applyFailure = _message(err);
+          rethrow;
         } finally {
           _restartingCore = false;
         }
       } else {
         wantSystemProxy = false;
-        await AndroidBridge.stopVpn();
         systemProxy = false;
-        if (running && tunEnabled) {
+        await AndroidBridge.stopVpn();
+        if (core.hasProcess) {
           _restartingCore = true;
           try {
             await core.stop();
-            await _launch(applied, version, androidL3Tun: false);
-            await refreshRuntimeState(restoreSelections: true);
           } finally {
             _restartingCore = false;
           }
         }
-        _log(LogSource.system, '已关闭 Android VPN 代理。');
+        _log(LogSource.system, '已断开 Android VPN 并停止内核。');
       }
       return;
     }
@@ -775,21 +792,43 @@ class AppModel extends ChangeNotifier {
     }
   }
 
-  Future<void> selectProxy(String groupName, String memberName) =>
-      _operation(() async {
-        final api = _api;
-        if (api == null || !running) return;
-        try {
-          await api.selectProxy(groupName, memberName);
-          selectedProxies[groupName] = memberName;
-          await _persist();
-          proxyMessage = '已将「$groupName」切换为「$memberName」。';
-          await refreshRuntimeState();
-        } catch (error) {
-          proxyMessage = '切换节点失败：${_message(error)}';
-          notifyListeners();
-        }
-      });
+  Future<void> selectProxy(String groupName, String memberName) async {
+    final api = _api;
+    if (api == null || !running || _disposed) return;
+    final prevSelected = selectedProxies[groupName];
+    final prevNode = proxies[groupName];
+    // Optimistic UI update: instant feedback with zero global busy lock.
+    selectedProxies[groupName] = memberName;
+    if (prevNode != null) {
+      proxies = {
+        ...proxies,
+        groupName: ProxyNodeInfo(
+          name: prevNode.name,
+          type: prevNode.type,
+          delayMs: prevNode.delayMs,
+          now: memberName,
+          all: prevNode.all,
+        ),
+      };
+    }
+    proxyMessage = '已将「$groupName」切换为「$memberName」。';
+    notifyListeners();
+    try {
+      await api.selectProxy(groupName, memberName);
+      unawaited(_persist());
+    } catch (error) {
+      if (prevSelected != null) {
+        selectedProxies[groupName] = prevSelected;
+      } else {
+        selectedProxies.remove(groupName);
+      }
+      if (prevNode != null) {
+        proxies = {...proxies, groupName: prevNode};
+      }
+      proxyMessage = '切换节点失败：${_message(error)}';
+      notifyListeners();
+    }
+  }
 
   void _stopBatch() {
     _batch?.dispose();
@@ -899,7 +938,11 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
 
     // Fetch & parse first; on any failure, existing profile stays untouched!
-    final fetched = await SubscriptionFetcher.fetchWithMeta(url);
+    final localPort = running ? _parsePort(core.systemProxyAddress) : null;
+    final fetched = await SubscriptionFetcher.fetchWithMeta(
+      url,
+      localProxyPort: localPort,
+    );
     final res = native.importNodes(fetched.text, existingYaml: null);
     final yaml = res['yaml'] as String;
     final added = (res['added'] as int?) ?? 0;
@@ -972,7 +1015,7 @@ class AppModel extends ChangeNotifier {
     if (applyNow) {
       await _applyProfileInternal(
         next,
-        autoStart: true,
+        autoStart: !Platform.isAndroid || running,
         library: nextProfiles,
         targetId: stored.id,
       );
@@ -1002,7 +1045,11 @@ class AppModel extends ChangeNotifier {
     configurationMessage = '正在拉取订阅…';
     proxyMessage = configurationMessage;
     notifyListeners();
-    final fetched = await SubscriptionFetcher.fetchWithMeta(trimmed);
+    final localPort = running ? _parsePort(core.systemProxyAddress) : null;
+    final fetched = await SubscriptionFetcher.fetchWithMeta(
+      trimmed,
+      localProxyPort: localPort,
+    );
     final res = native.importNodes(fetched.text, existingYaml: null);
     final yaml = res['yaml'] as String;
     final added = (res['added'] as int?) ?? 0;
@@ -1044,7 +1091,7 @@ class AppModel extends ChangeNotifier {
     if (applyNow) {
       await _applyProfileInternal(
         next,
-        autoStart: true,
+        autoStart: !Platform.isAndroid || running,
         library: nextProfiles,
         targetId: stored.id,
       );
@@ -1167,6 +1214,12 @@ class AppModel extends ChangeNotifier {
       final next = await api.getConnections();
       if (_controller != api) return;
       _recordTrafficSample(next);
+      if (_guardTick % 2 == 0) {
+        try {
+          final stats = await api.fetchPolicyStats();
+          if (_controller == api) policyStats = stats;
+        } catch (_) {}
+      }
       if (proxies.isEmpty) await refreshRuntimeState();
       _guardTick++;
       if (_guardTick % 30 == 0 &&
@@ -1344,9 +1397,14 @@ class AppModel extends ChangeNotifier {
     final useAndroidTun =
         Platform.isAndroid && (androidL3Tun ?? wantSystemProxy);
     Map<String, String>? extraEnv;
-    if (useAndroidTun && parsed.isYaml) {
-      launchText = _setYamlTunEnable(launchText, true);
-      extraEnv = const {'AVENROUTE_TUN_FD_SOCK': AndroidBridge.tunFdSocketSpec};
+    if (Platform.isAndroid && parsed.isYaml) {
+      launchText = _prepareAndroidRuntimeYaml(
+        launchText,
+        enableTun: useAndroidTun,
+      );
+      if (useAndroidTun) {
+        extraEnv = const {'AVENROUTE_TUN_FD_SOCK': AndroidBridge.tunFdSocketSpec};
+      }
     }
     final snapshot = File(p.join(data.path, 'running-$pid.$ext'));
     await snapshot.writeAsString(launchText, flush: true);
@@ -1576,11 +1634,117 @@ class AppModel extends ChangeNotifier {
     }
   });
 
-  Future<void> setPrivacyMode(bool enabled) => _operation(() async {
-    await _persist(privacyMode: enabled);
+  Future<void> refreshPolicyStats() async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      final stats = await api.fetchPolicyStats();
+      if (_controller == api) {
+        policyStats = stats;
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> resetPolicyStats() async {
+    final api = _api;
+    if (api == null) return;
+    try {
+      await api.resetPolicyStats();
+      if (_controller == api) {
+        policyStats = await api.fetchPolicyStats();
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  /// Ensures Android runtime YAML has clean TUN + DNS hijack configuration:
+  /// - When VPN is off (`enableTun == false`), forces `tun.enable: false` so
+  ///   imported templates with `tun: enable: true` never crash on Android.
+  /// - When VPN is on (`enableTun == true`), forces `tun.enable: true`,
+  ///   `auto-route: false`, `dns-hijack: ['any:53']`, and ensures `dns.enable: true`
+  ///   so Android games and raw TCP/UDP apps resolve DNS reliably through AvenRoute.
+  static String _prepareAndroidRuntimeYaml(
+    String yamlText, {
+    required bool enableTun,
+  }) {
+    var out = _setYamlTunEnable(yamlText, enableTun);
+    if (!enableTun) return out;
+
+    final lines = const LineSplitter().convert(out);
+    final result = <String>[];
+    var inTun = false;
+    var hasDnsHijack = false;
+    var hasAutoRoute = false;
+    var hasDnsSection = false;
+    var inDns = false;
+    var hasDnsEnable = false;
+
+    void flushTunDefaults() {
+      if (!hasAutoRoute) result.add('  auto-route: false');
+      if (!hasDnsHijack) result.add('  dns-hijack: ["any:53"]');
+    }
+
+    void flushDnsDefaults() {
+      if (!hasDnsEnable) result.add('  enable: true');
+    }
+
+    for (final line in lines) {
+      final trimmed = line.trim();
+      final isTopLevel =
+          !line.startsWith(' ') && !line.startsWith('\t') && trimmed.isNotEmpty;
+      if (isTopLevel) {
+        if (inTun) flushTunDefaults();
+        if (inDns) flushDnsDefaults();
+        inTun = trimmed == 'tun:';
+        inDns = trimmed == 'dns:';
+        if (inDns) hasDnsSection = true;
+      }
+      if (inTun) {
+        if (trimmed.startsWith('auto-route:')) {
+          result.add('  auto-route: false');
+          hasAutoRoute = true;
+          continue;
+        }
+        if (trimmed.startsWith('dns-hijack:')) {
+          hasDnsHijack = true;
+        }
+      }
+      if (inDns && trimmed.startsWith('enable:')) {
+        result.add('  enable: true');
+        hasDnsEnable = true;
+        continue;
+      }
+      result.add(line);
+    }
+    if (inTun) flushTunDefaults();
+    if (inDns) flushDnsDefaults();
+
+    if (!hasDnsSection) {
+      result
+        ..add('')
+        ..add('dns:')
+        ..add('  enable: true')
+        ..add('  enhanced-mode: fake-ip')
+        ..add('  nameserver:')
+        ..add('    - 223.5.5.5')
+        ..add('    - 119.29.29.29')
+        ..add('  fallback:')
+        ..add('    - 1.1.1.1')
+        ..add('    - 8.8.8.8');
+    }
+    return result.join('\n');
+  }
+
+  Future<void> setPrivacyMode(bool enabled) async {
+    if (_disposed) return;
     privacyMode = enabled;
     settingsMessage = enabled ? '已开启隐私脱敏打码模式。' : '已关闭隐私脱敏打码模式。';
-  });
+    notifyListeners();
+    try {
+      await _persist(privacyMode: enabled);
+    } catch (_) {}
+  }
 
   Future<void> setAutostart({
     required bool enabled,

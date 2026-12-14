@@ -107,6 +107,54 @@ class RuleDiagnoseResult {
   final String mode;
 }
 
+class PolicyTrafficStat {
+  const PolicyTrafficStat({
+    required this.name,
+    required this.upload,
+    required this.download,
+    required this.peakUp,
+    required this.peakDown,
+    required this.connections,
+    required this.hourly,
+  });
+
+  final String name;
+  final int upload;
+  final int download;
+  final int peakUp;
+  final int peakDown;
+  final int connections;
+  final List<int> hourly;
+
+  int get total => upload + download;
+}
+
+class PolicyStatsSnapshot {
+  const PolicyStatsSnapshot({
+    required this.startedAtMs,
+    required this.nowMs,
+    required this.uploadTotal,
+    required this.downloadTotal,
+    required this.policies,
+  });
+
+  static const empty = PolicyStatsSnapshot(
+    startedAtMs: 0,
+    nowMs: 0,
+    uploadTotal: 0,
+    downloadTotal: 0,
+    policies: [],
+  );
+
+  final int startedAtMs;
+  final int nowMs;
+  final int uploadTotal;
+  final int downloadTotal;
+  final List<PolicyTrafficStat> policies;
+
+  int get totalBytes => uploadTotal + downloadTotal;
+}
+
 class ControllerError implements Exception {
   const ControllerError(this.status, this.message);
   final int status;
@@ -302,6 +350,44 @@ class ClashApiClient {
       target: (res?['target'] ?? 'DIRECT').toString(),
       mode: (res?['mode'] ?? 'rule').toString(),
     );
+  }
+
+  Future<PolicyStatsSnapshot> fetchPolicyStats() async {
+    final res = await _request('GET', '/stats/policies') as Map<String, dynamic>?;
+    if (res == null) return PolicyStatsSnapshot.empty;
+    final rawList = (res['policies'] as List<dynamic>?) ?? const [];
+    final items = <PolicyTrafficStat>[];
+    for (final raw in rawList) {
+      if (raw is! Map) continue;
+      final rawHourly = (raw['hourly'] as List<dynamic>?) ?? const [];
+      final hourly = List<int>.generate(
+        24,
+        (i) => i < rawHourly.length ? ((rawHourly[i] as num?)?.toInt() ?? 0) : 0,
+        growable: false,
+      );
+      items.add(
+        PolicyTrafficStat(
+          name: (raw['name'] ?? 'UNKNOWN').toString(),
+          upload: (raw['upload'] as num?)?.toInt() ?? 0,
+          download: (raw['download'] as num?)?.toInt() ?? 0,
+          peakUp: (raw['peakUp'] as num?)?.toInt() ?? 0,
+          peakDown: (raw['peakDown'] as num?)?.toInt() ?? 0,
+          connections: (raw['connections'] as num?)?.toInt() ?? 0,
+          hourly: hourly,
+        ),
+      );
+    }
+    return PolicyStatsSnapshot(
+      startedAtMs: (res['startedAtMs'] as num?)?.toInt() ?? 0,
+      nowMs: (res['nowMs'] as num?)?.toInt() ?? 0,
+      uploadTotal: (res['uploadTotal'] as num?)?.toInt() ?? 0,
+      downloadTotal: (res['downloadTotal'] as num?)?.toInt() ?? 0,
+      policies: items,
+    );
+  }
+
+  Future<void> resetPolicyStats() async {
+    await _request('DELETE', '/stats/policies');
   }
 
   Future<dynamic> _request(

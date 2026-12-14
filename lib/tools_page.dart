@@ -1,0 +1,143 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'app_model.dart';
+import 'connections_page.dart';
+import 'logs_page.dart';
+import 'rules_page.dart';
+import 'stats_page.dart';
+import 'theme.dart';
+
+enum ToolTab {
+  stats('统计', Icons.bar_chart_rounded),
+  connections('连接', Icons.show_chart_rounded),
+  rules('规则', Icons.alt_route_rounded),
+  logs('日志', Icons.terminal_rounded);
+
+  const ToolTab(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+/// Surge iOS-style Tools hub grouping Stats, Connections, Rules, and Logs
+/// so the mobile bottom dock stays at a clean 5 tabs.
+class ToolsPage extends StatelessWidget {
+  const ToolsPage(
+    this.model, {
+    required this.activeTab,
+    required this.onSelectTab,
+    this.hasLogError = false,
+    super.key,
+  });
+
+  final AppModel model;
+  final ToolTab activeTab;
+  final ValueChanged<ToolTab> onSelectTab;
+  final bool hasLogError;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Desk.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: colors.panelSolid,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: colors.line),
+          ),
+          child: Row(
+            children: [
+              for (final tab in ToolTab.values)
+                Expanded(
+                  child: _ToolSegment(
+                    label: tab.label,
+                    icon: tab.icon,
+                    selected: tab == activeTab,
+                    showDot: tab == ToolTab.logs && hasLogError,
+                    onTap: () => onSelectTab(tab),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Expanded(
+          child: switch (activeTab) {
+            ToolTab.stats => StatsPage(model),
+            ToolTab.connections => ConnectionsPage(model),
+            ToolTab.rules => RulesPage(model),
+            ToolTab.logs => LogsPage(model, active: true),
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _ToolSegment extends StatelessWidget {
+  const _ToolSegment({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.showDot,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final bool showDot;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Desk.of(context);
+    final fg = selected ? colors.accent : colors.muted;
+    return Material(
+      color: selected
+          ? colors.accent.withValues(alpha: 0.14)
+          : Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: fg),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: fg,
+                  ),
+                ),
+              ),
+              if (showDot) ...[
+                const SizedBox(width: 4),
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: colors.bad,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
