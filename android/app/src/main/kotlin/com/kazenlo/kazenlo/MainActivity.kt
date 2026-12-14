@@ -1,7 +1,10 @@
 package com.kazenlo.kazenlo
 
 import android.app.Activity
+import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
@@ -21,6 +24,7 @@ class MainActivity : FlutterActivity() {
 
     private var pendingVpnResult: MethodChannel.Result? = null
     private var pendingVpnPort: Int = 7890
+    private var pendingDisallowedApps: ArrayList<String> = arrayListOf()
     private var pendingOpenResult: MethodChannel.Result? = null
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSaveText: String? = null
@@ -40,15 +44,64 @@ class MainActivity : FlutterActivity() {
                     }
                     "startVpn" -> {
                         val port = call.argument<Int>("mixedPort") ?: 7890
+                        val rawList = call.argument<List<String>>("disallowedApps") ?: emptyList()
+                        val disallowed = ArrayList(rawList)
                         val prep = VpnService.prepare(this)
                         if (prep != null) {
                             pendingVpnResult = result
                             pendingVpnPort = port
+                            pendingDisallowedApps = disallowed
                             @Suppress("DEPRECATION")
                             startActivityForResult(prep, REQ_VPN)
                         } else {
-                            launchVpnService(port)
+                            launchVpnService(port, disallowed)
                             result.success(true)
+                        }
+                    }
+                    "setExcludeFromRecents" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        try {
+                            val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                            for (task in am.appTasks) {
+                                task.setExcludeFromRecents(enabled)
+                            }
+                            result.success(true)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
+                    }
+                    "getInstalledApps" -> {
+                        try {
+                            val pm = packageManager
+                            val launchIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                                addCategory(Intent.CATEGORY_LAUNCHER)
+                            }
+                            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                pm.queryIntentActivities(
+                                    launchIntent,
+                                    PackageManager.ResolveInfoFlags.of(0),
+                                )
+                            } else {
+                                @Suppress("DEPRECATION")
+                                pm.queryIntentActivities(launchIntent, 0)
+                            }
+                            val seen = HashSet<String>()
+                            val apps = ArrayList<Map<String, String>>()
+                            for (ri in resolved) {
+                                val pkg = ri.activityInfo?.packageName ?: continue
+                                if (pkg == packageName || !seen.add(pkg)) continue
+                                val label = ri.loadLabel(pm)?.toString()?.trim().orEmpty()
+                                apps.add(
+                                    mapOf(
+                                        "packageName" to pkg,
+                                        "name" to (if (label.isNotEmpty()) label else pkg),
+                                    ),
+                                )
+                            }
+                            apps.sortBy { it["name"]?.lowercase() ?: "" }
+                            result.success(apps)
+                        } catch (e: Exception) {
+                            result.success(emptyList<Map<String, String>>())
                         }
                     }
                     "stopVpn" -> {
@@ -88,10 +141,11 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun launchVpnService(mixedPort: Int) {
+    private fun launchVpnService(mixedPort: Int, disallowedApps: ArrayList<String>) {
         val intent = Intent(this, KazenloVpnService::class.java).apply {
             action = KazenloVpnService.ACTION_START
             putExtra(KazenloVpnService.EXTRA_MIXED_PORT, mixedPort)
+            putStringArrayListExtra(KazenloVpnService.EXTRA_DISALLOWED_APPS, disallowedApps)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
@@ -108,7 +162,7 @@ class MainActivity : FlutterActivity() {
                 val res = pendingVpnResult
                 pendingVpnResult = null
                 if (resultCode == Activity.RESULT_OK) {
-                    launchVpnService(pendingVpnPort)
+                    launchVpnService(pendingVpnPort, pendingDisallowedApps)
                     res?.success(true)
                 } else {
                     res?.success(false)

@@ -38,7 +38,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.3.4';
+  static const appVersion = '0.3.5';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -74,6 +74,8 @@ class AppModel extends ChangeNotifier {
   var privacyMode = false;
   var allowLan = false;
   var proxyGuardEnabled = false;
+  var excludeFromRecents = false;
+  List<String> bypassApps = [];
   var customBypass = '';
   var globalOverrideYaml = '';
   RulesSnapshot? rulesSnapshot;
@@ -289,6 +291,16 @@ class AppModel extends ChangeNotifier {
         model.privacyMode = json['privacyMode'] == true;
         model.allowLan = json['allowLan'] == true;
         model.proxyGuardEnabled = json['proxyGuardEnabled'] == true;
+        model.excludeFromRecents = json['excludeFromRecents'] == true;
+        if (json['bypassApps'] is List) {
+          model.bypassApps = (json['bypassApps'] as List)
+              .map((e) => e.toString())
+              .where((e) => e.isNotEmpty)
+              .toList();
+        }
+        if (Platform.isAndroid && model.excludeFromRecents) {
+          unawaited(AndroidBridge.setExcludeFromRecents(true));
+        }
         if (json['customBypass'] is String) {
           model.customBypass = json['customBypass'] as String;
         }
@@ -507,6 +519,8 @@ class AppModel extends ChangeNotifier {
     bool? privacyMode,
     bool? allowLan,
     bool? proxyGuardEnabled,
+    bool? excludeFromRecents,
+    List<String>? bypassApps,
     String? customBypass,
     String? globalOverrideYaml,
   }) async {
@@ -524,6 +538,8 @@ class AppModel extends ChangeNotifier {
         'privacyMode': privacyMode ?? this.privacyMode,
         'allowLan': allowLan ?? this.allowLan,
         'proxyGuardEnabled': proxyGuardEnabled ?? this.proxyGuardEnabled,
+        'excludeFromRecents': excludeFromRecents ?? this.excludeFromRecents,
+        'bypassApps': bypassApps ?? this.bypassApps,
         'customBypass': customBypass ?? this.customBypass,
         'globalOverrideYaml': globalOverrideYaml ?? this.globalOverrideYaml,
         'profileSelections': {
@@ -640,7 +656,10 @@ class AppModel extends ChangeNotifier {
           await refreshRuntimeState(restoreSelections: true);
         }
         final port = _parsePort(core.systemProxyAddress) ?? 7890;
-        final started = await AndroidBridge.startVpn(port);
+        final started = await AndroidBridge.startVpn(
+          port,
+          disallowedApps: bypassApps,
+        );
         if (!started) {
           wantSystemProxy = false;
           throw const FormatException('未授予 Android VPN 权限，已取消开启。');
@@ -1752,6 +1771,47 @@ class AppModel extends ChangeNotifier {
         ..add('    - 8.8.8.8');
     }
     return result.join('\n');
+  }
+
+  Future<void> setExcludeFromRecents(bool enabled) async {
+    if (_disposed) return;
+    excludeFromRecents = enabled;
+    settingsMessage = enabled
+        ? '已开启后台隐藏（最近任务中隐藏卡片，防止误划杀死内核）。'
+        : '已关闭后台隐藏（恢复在最近任务中显示卡片）。';
+    notifyListeners();
+    if (Platform.isAndroid) {
+      unawaited(AndroidBridge.setExcludeFromRecents(enabled));
+    }
+    try {
+      await _persist(excludeFromRecents: enabled);
+    } catch (_) {}
+  }
+
+  Future<void> setBypassApps(List<String> packages) async {
+    if (_disposed) return;
+    bypassApps = [...packages];
+    settingsMessage = '已更新分应用绕过 VPN 列表（共 ${bypassApps.length} 个应用）。';
+    notifyListeners();
+    try {
+      await _persist(bypassApps: bypassApps);
+    } catch (_) {}
+    // If Android VPN is currently running, seamlessly re-apply disallowed apps
+    // while keeping the resident AvenRoute core alive (zero core restart!).
+    if (Platform.isAndroid && systemProxy) {
+      final port = _parsePort(core.systemProxyAddress) ?? 7890;
+      try {
+        await _api?.detachAndroidTun();
+        await AndroidBridge.startVpn(port, disallowedApps: bypassApps);
+        await _api?.attachAndroidTun(sock: AndroidBridge.tunFdSocketSpec);
+        _log(
+          LogSource.system,
+          '已热更新分应用绕过规则（${bypassApps.length} 个应用直连，内核零重启）。',
+        );
+      } catch (err) {
+        _log(LogSource.system, '应用分应用绕过规则失败：${_message(err)}');
+      }
+    }
   }
 
   Future<void> setPrivacyMode(bool enabled) async {

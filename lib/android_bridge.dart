@@ -21,11 +21,40 @@ class AndroidBridge {
   }
 
   /// Request Android VPN permission (if needed) and start KazenloVpnService (L3 TUN + HTTP proxy).
-  static Future<bool> startVpn(int mixedPort) async {
+  static Future<bool> startVpn(
+    int mixedPort, {
+    List<String> disallowedApps = const [],
+  }) async {
     final ok = await _channel.invokeMethod<bool>('startVpn', {
       'mixedPort': mixedPort,
+      'disallowedApps': disallowedApps,
     });
     return ok == true;
+  }
+
+  /// Hide or show Kazenlo from Android Recents (FlClash-style background protection).
+  static Future<bool> setExcludeFromRecents(bool enabled) async {
+    final ok = await _channel.invokeMethod<bool>('setExcludeFromRecents', {
+      'enabled': enabled,
+    });
+    return ok == true;
+  }
+
+  /// List launchable installed apps on Android for per-app VPN bypass (e.g. games).
+  static Future<List<Map<String, String>>> getInstalledApps() async {
+    final raw = await _channel.invokeListMethod<dynamic>('getInstalledApps');
+    if (raw == null) return const [];
+    final out = <Map<String, String>>[];
+    for (final item in raw) {
+      if (item is Map) {
+        final pkg = item['packageName']?.toString() ?? '';
+        final name = item['name']?.toString() ?? pkg;
+        if (pkg.isNotEmpty) {
+          out.add({'packageName': pkg, 'name': name});
+        }
+      }
+    }
+    return out;
   }
 
   static Future<void> stopVpn() async {

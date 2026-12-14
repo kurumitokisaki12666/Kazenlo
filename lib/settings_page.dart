@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'android_bridge.dart';
 import 'app_model.dart';
 import 'theme.dart';
 
@@ -178,6 +179,98 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
+  Future<void> _openBypassAppsPicker(BuildContext context) async {
+    final apps = await AndroidBridge.getInstalledApps();
+    if (!context.mounted) return;
+    final selected = model.bypassApps.toSet();
+    var query = '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          final q = query.trim().toLowerCase();
+          final filtered = q.isEmpty
+              ? apps
+              : apps
+                    .where(
+                      (a) =>
+                          (a['name'] ?? '').toLowerCase().contains(q) ||
+                          (a['packageName'] ?? '').toLowerCase().contains(q),
+                    )
+                    .toList();
+          return AlertDialog(
+            title: const Text('分应用绕过 VPN（游戏直连）'),
+            content: SizedBox(
+              width: 360,
+              height: 420,
+              child: Column(
+                children: [
+                  TextField(
+                    decoration: const InputDecoration(
+                      hintText: '搜索应用名或包名（如 王者荣耀、原神）',
+                      prefixIcon: Icon(Icons.search_rounded, size: 18),
+                      isDense: true,
+                    ),
+                    onChanged: (v) => setDialogState(() => query = v),
+                  ),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: filtered.isEmpty
+                        ? const Center(child: Text('未找到匹配的应用'))
+                        : ListView.builder(
+                            itemCount: filtered.length,
+                            itemBuilder: (_, idx) {
+                              final app = filtered[idx];
+                              final pkg = app['packageName']!;
+                              final name = app['name']!;
+                              final checked = selected.contains(pkg);
+                              return CheckboxListTile(
+                                dense: true,
+                                value: checked,
+                                title: Text(
+                                  name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  pkg,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 11),
+                                ),
+                                onChanged: (v) => setDialogState(() {
+                                  if (v == true) {
+                                    selected.add(pkg);
+                                  } else {
+                                    selected.remove(pkg);
+                                  }
+                                }),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('取消'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: Text('确定（${selected.length}）'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (confirmed == true) {
+      await model.setBypassApps(selected.toList()..sort());
+    }
+  }
+
   Widget _buildSystemCard(Desk colors, TextTheme theme) {
     final addr = model.core.systemProxyAddress ?? '127.0.0.1:7890';
     return Panel(
@@ -195,6 +288,48 @@ class _SettingsPageState extends State<SettingsPage> {
               style: theme.bodySmall,
             ),
             const Divider(height: 24),
+            if (Platform.isAndroid) ...[
+              _SettingToggleRow(
+                title: '隐藏后台任务卡片（后台运行）',
+                subtitle: '从 Android 最近任务中隐藏 Kazenlo，防止一键清理或误划杀死内核',
+                value: model.excludeFromRecents,
+                enabled: true,
+                onChanged: (v) => unawaited(model.setExcludeFromRecents(v)),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '分应用绕过 VPN（游戏直连）',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          model.bypassApps.isEmpty
+                              ? '未排除应用（勾选国服游戏可 0 延迟原生直连，不经 TUN）'
+                              : '已排除 ${model.bypassApps.length} 个应用直连绕过 VPN',
+                          style: theme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton(
+                    onPressed: () => unawaited(_openBypassAppsPicker(context)),
+                    child: const Text('选择应用'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             if (!Platform.isAndroid) ...[
               _SettingToggleRow(
                 title: '开机自动启动',
@@ -232,6 +367,48 @@ class _SettingsPageState extends State<SettingsPage> {
               enabled: !model.busy,
               onChanged: (v) => unawaited(model.setAllowLan(v)),
             ),
+            if (Platform.isAndroid) ...[
+              _SettingToggleRow(
+                title: '隐藏后台任务卡片（后台运行）',
+                subtitle: '从 Android 最近任务中隐藏 Kazenlo，防止一键清理或误划杀死内核',
+                value: model.excludeFromRecents,
+                enabled: true,
+                onChanged: (v) => unawaited(model.setExcludeFromRecents(v)),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '分应用绕过 VPN（游戏直连）',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          model.bypassApps.isEmpty
+                              ? '未排除应用（勾选国服游戏可 0 延迟原生直连，不经 TUN）'
+                              : '已排除 ${model.bypassApps.length} 个应用直连绕过 VPN',
+                          style: theme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  OutlinedButton(
+                    onPressed: () => unawaited(_openBypassAppsPicker(context)),
+                    child: const Text('选择应用'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             if (!Platform.isAndroid) ...[
               const Divider(height: 24),
               Row(

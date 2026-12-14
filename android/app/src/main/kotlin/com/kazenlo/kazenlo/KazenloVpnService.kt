@@ -18,6 +18,7 @@ class KazenloVpnService : VpnService() {
         const val ACTION_START = "com.kazenlo.kazenlo.VPN_START"
         const val ACTION_STOP = "com.kazenlo.kazenlo.VPN_STOP"
         const val EXTRA_MIXED_PORT = "mixed_port"
+        const val EXTRA_DISALLOWED_APPS = "disallowed_apps"
         const val TUN_FD_SOCKET_NAME = "kazenlo_tun_fd"
         private const val CHANNEL_ID = "kazenlo_vpn"
         private const val NOTIFICATION_ID = 1001
@@ -38,11 +39,12 @@ class KazenloVpnService : VpnService() {
             return START_NOT_STICKY
         }
         val mixedPort = intent?.getIntExtra(EXTRA_MIXED_PORT, 7890) ?: 7890
-        startVpn(mixedPort)
+        val disallowedApps = intent?.getStringArrayListExtra(EXTRA_DISALLOWED_APPS) ?: arrayListOf()
+        startVpn(mixedPort, disallowedApps)
         return START_STICKY
     }
 
-    private fun startVpn(mixedPort: Int) {
+    private fun startVpn(mixedPort: Int, disallowedApps: List<String>) {
         stopVpnInternal()
         ensureNotificationChannel()
         val notification = buildNotification(mixedPort)
@@ -68,6 +70,14 @@ class KazenloVpnService : VpnService() {
             // Exclude Kazenlo and its child libavenroute.so process from VPN routing to prevent loops
             builder.addDisallowedApplication(packageName)
         } catch (_: Exception) {
+        }
+        for (pkg in disallowedApps) {
+            if (pkg.isNotBlank() && pkg != packageName) {
+                try {
+                    builder.addDisallowedApplication(pkg)
+                } catch (_: Exception) {
+                }
+            }
         }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mixedPort > 0) {
