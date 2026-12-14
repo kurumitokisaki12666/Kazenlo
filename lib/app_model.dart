@@ -38,7 +38,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.3.3';
+  static const appVersion = '0.3.4';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -431,10 +431,21 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> autoStartOnLaunch() async {
-    // On Android, wait for the user to toggle VPN so we do a single clean L3 TUN
-    // launch instead of cold-starting a headless core and restarting it later.
-    if (Platform.isAndroid) return;
     if (running || busy || applied.text.trim().isEmpty) return;
+    if (Platform.isAndroid) {
+      // Keep AvenRoute resident from launch (no VPN/TUN yet) so toggling VPN
+      // or switching configs hot-attaches/hot-reloads with ZERO process restarts.
+      await _operation(() async {
+        applyFailure = null;
+        try {
+          await _launch(applied, version, androidL3Tun: false);
+          await refreshRuntimeState(restoreSelections: true);
+        } catch (error) {
+          applyFailure = _message(error);
+        }
+      });
+      return;
+    }
     await toggleCore();
   }
 
@@ -623,58 +634,48 @@ class AppModel extends ChangeNotifier {
       applyFailure = null;
       if (enable) {
         wantSystemProxy = true;
-        // Parse mixed-port directly without pre-launching the core (single launch!).
-        int port = 7890;
-        try {
-          final parsed = ParsedConfig.fromMap(native.parse(applied.text));
-          port = parsed.mixedPort > 0
-              ? parsed.mixedPort
-              : parsed.httpPort > 0
-              ? parsed.httpPort
-              : parsed.socksPort > 0
-              ? parsed.socksPort
-              : 7890;
-        } catch (_) {}
+        // Ensure the resident core is running (starts once and stays resident).
+        if (!running) {
+          await _launch(applied, version, androidL3Tun: false);
+          await refreshRuntimeState(restoreSelections: true);
+        }
+        final port = _parsePort(core.systemProxyAddress) ?? 7890;
         final started = await AndroidBridge.startVpn(port);
         if (!started) {
           wantSystemProxy = false;
           throw const FormatException('未授予 Android VPN 权限，已取消开启。');
         }
-        _restartingCore = true;
         try {
-          if (core.hasProcess) await core.stop();
-          await _launch(applied, version, androidL3Tun: true);
-          final tunReady = await core.waitForTunReady();
-          await refreshRuntimeState(restoreSelections: true);
+          // Dynamically attach the Android TUN fd inside the resident core (zero restart!).
+          final api = _api;
+          if (api == null) {
+            throw const FormatException('内核控制接口未就绪。');
+          }
+          await api.attachAndroidTun(sock: AndroidBridge.tunFdSocketSpec);
+          core.tunDevice = 'android-vpn';
+          core.tunError = null;
           systemProxy = true;
           _log(
             LogSource.system,
-            tunReady
-                ? '已开启 Android 全流量 L3 TUN VPN（${core.tunDevice}，本地端口 $port）'
-                : '已开启 Android VPN 代理（本地端口 $port，L3 TUN 状态：${core.tunError ?? "未就绪"}）',
+            '已热挂载 Android 全流量 L3 TUN VPN（内核常驻零重启，本地端口 $port）',
           );
         } catch (err) {
           wantSystemProxy = false;
           systemProxy = false;
+          core.tunDevice = null;
           await AndroidBridge.stopVpn();
           applyFailure = _message(err);
           rethrow;
-        } finally {
-          _restartingCore = false;
         }
       } else {
         wantSystemProxy = false;
         systemProxy = false;
+        try {
+          await _api?.detachAndroidTun();
+        } catch (_) {}
+        core.tunDevice = null;
         await AndroidBridge.stopVpn();
-        if (core.hasProcess) {
-          _restartingCore = true;
-          try {
-            await core.stop();
-          } finally {
-            _restartingCore = false;
-          }
-        }
-        _log(LogSource.system, '已断开 Android VPN 并停止内核。');
+        _log(LogSource.system, '已热断开 Android VPN（AvenRoute 内核保持常驻运行）。');
       }
       return;
     }
@@ -1427,20 +1428,30 @@ class AppModel extends ChangeNotifier {
 
   Future<bool> _reload(Profile candidate, ParsedConfig parsed) async {
     final api = _api;
-    if (api == null ||
-        !_compatibleReload ||
-        !parsed.isYaml ||
-        !applied.isYaml) {
+    if (api == null || !parsed.isYaml || !applied.isYaml) {
+      return false;
+    }
+    if (!Platform.isAndroid && !_compatibleReload) {
       return false;
     }
     final snapshot = File(p.join(data.path, 'switch-$pid.yaml'));
-    final text = await _prepareYamlForLaunch(
+    var text = await _prepareYamlForLaunch(
       candidate.text,
       parsed,
       reload: true,
     );
+    if (Platform.isAndroid) {
+      text = _prepareAndroidRuntimeYaml(text, enableTun: false);
+    }
     try {
       await snapshot.writeAsString(text, flush: true);
+      if (Platform.isAndroid) {
+        // On Android, keep the core resident and hot-swap the router in-place
+        // (ignores port/redir differences instead of killing/restarting the core).
+        await api.reloadHot(snapshot.path);
+        if (api != _controller) throw StateError('切换期间内核已退出。');
+        return true;
+      }
       final switched = await api.reloadCompatible(snapshot.path);
       if (api != _controller) throw StateError('切换期间内核已退出。');
       return switched;
@@ -1668,9 +1679,9 @@ class AppModel extends ChangeNotifier {
     String yamlText, {
     required bool enableTun,
   }) {
+    // Strip Linux-only transparent proxy ports that are unsupported on Android,
+    // and ensure DNS is enabled so dynamically-attached Android TUN resolves DNS reliably.
     var out = _setYamlTunEnable(yamlText, enableTun);
-    if (!enableTun) return out;
-
     final lines = const LineSplitter().convert(out);
     final result = <String>[];
     var inTun = false;
@@ -1681,6 +1692,7 @@ class AppModel extends ChangeNotifier {
     var hasDnsEnable = false;
 
     void flushTunDefaults() {
+      if (!enableTun) return;
       if (!hasAutoRoute) result.add('  auto-route: false');
       if (!hasDnsHijack) result.add('  dns-hijack: ["any:53"]');
     }
@@ -1696,11 +1708,17 @@ class AppModel extends ChangeNotifier {
       if (isTopLevel) {
         if (inTun) flushTunDefaults();
         if (inDns) flushDnsDefaults();
+        if (trimmed.startsWith('redir-port:') ||
+            trimmed.startsWith('tproxy-port:')) {
+          inTun = false;
+          inDns = false;
+          continue;
+        }
         inTun = trimmed == 'tun:';
         inDns = trimmed == 'dns:';
         if (inDns) hasDnsSection = true;
       }
-      if (inTun) {
+      if (inTun && enableTun) {
         if (trimmed.startsWith('auto-route:')) {
           result.add('  auto-route: false');
           hasAutoRoute = true;

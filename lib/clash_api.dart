@@ -201,6 +201,37 @@ class ClashApiClient {
     }
   }
 
+  /// Unconditional in-place hot-reload (swaps router/proxies/rules/DNS inside
+  /// the resident core without restarting the process).
+  Future<void> reloadHot(String path) async {
+    await _request(
+      'PUT',
+      '/configs',
+      body: {'path': path},
+      timeout: const Duration(seconds: 35),
+    );
+  }
+
+  Future<void> attachAndroidTun({
+    String sock = '@kazenlo_tun_fd',
+    int mtu = 1500,
+  }) async {
+    await _request(
+      'POST',
+      '/tun/attach',
+      body: {'sock': sock, 'mtu': mtu},
+      timeout: const Duration(seconds: 10),
+    );
+  }
+
+  Future<void> detachAndroidTun() async {
+    await _request(
+      'POST',
+      '/tun/detach',
+      timeout: const Duration(seconds: 5),
+    );
+  }
+
   Future<Map<String, dynamic>> getConfigs() async {
     final res = await _request('GET', '/configs');
     return (res as Map<String, dynamic>?) ?? {};
