@@ -12,6 +12,7 @@ struct ImportRequest {
     existing_yaml: Option<String>,
 }
 
+#[cfg(windows)]
 #[derive(Deserialize)]
 struct FetchSubRequest {
     url: String,
@@ -23,6 +24,7 @@ pub fn import_nodes(input: &str) -> Result<JsonValue, String> {
     process_import(&req.raw, req.existing_yaml.as_deref())
 }
 
+#[cfg(windows)]
 pub fn fetch_subscription(input: &str) -> Result<JsonValue, String> {
     let req: FetchSubRequest = serde_json::from_str(input).map_err(|e| e.to_string())?;
     let body = crate::http::fetch_subscription(&req.url, 8 * 1024 * 1024)
@@ -490,6 +492,9 @@ fn parse_vless(url: &Url, index: usize) -> Result<Mapping, String> {
     if let Some(fp) = q.get("fp").filter(|s| !s.is_empty()) {
         m.insert("client-fingerprint".into(), fp.clone().into());
     }
+    if let Some(flow) = q.get("flow").filter(|s| !s.is_empty()) {
+        m.insert("flow".into(), flow.clone().into());
+    }
     if sec == "reality" {
         let mut ropts = Mapping::new();
         if let Some(pbk) = q.get("pbk") {
@@ -542,6 +547,15 @@ fn parse_hysteria2(url: &Url, index: usize) -> Result<Mapping, String> {
     m.insert("password".into(), password.into());
     if let Some(sni) = q.get("sni").filter(|s| !s.is_empty()) {
         m.insert("sni".into(), sni.clone().into());
+    }
+    if let Some(obfs) = q.get("obfs").filter(|s| !s.is_empty()) {
+        m.insert("obfs".into(), obfs.clone().into());
+    }
+    if let Some(obfs_pw) = q.get("obfs-password").filter(|s| !s.is_empty()) {
+        m.insert("obfs-password".into(), obfs_pw.clone().into());
+    }
+    if let Some(mport) = q.get("mport").filter(|s| !s.is_empty()) {
+        m.insert("ports".into(), mport.clone().into());
     }
     if q.get("insecure").is_some_and(|v| v == "1" || v == "true") {
         m.insert("skip-cert-verify".into(), true.into());

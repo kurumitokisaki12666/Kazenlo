@@ -90,8 +90,9 @@ class CoreProcess {
     File executable,
     File snapshot,
     String version,
-    ParsedConfig config,
-  ) async {
+    ParsedConfig config, {
+    Map<String, String>? extraEnvironment,
+  }) async {
     if (_current != null) throw StateError('上一个内核尚未退出。');
     phase = CorePhase.starting;
     tunDevice = null;
@@ -107,7 +108,10 @@ class CoreProcess {
         executable.path,
         [snapshot.path],
         workingDirectory: executable.parent.path,
-        environment: {'AVENROUTE_STOP_FILE': stopFile.path},
+        environment: {
+          'AVENROUTE_STOP_FILE': stopFile.path,
+          ...?extraEnvironment,
+        },
       );
       run = _CoreRun(
         process,
@@ -147,7 +151,13 @@ class CoreProcess {
         await _terminate(run);
       }
       final occupied =
-          run?.stderr.any((line) => line.contains('10048')) ?? false;
+          run?.stderr.any(
+            (line) =>
+                line.contains('10048') ||
+                line.contains('Address already in use') ||
+                line.contains('os error 98'),
+          ) ??
+          false;
       final fatalStderr =
           run?.stderr
               .where(
@@ -311,7 +321,7 @@ class CoreProcess {
       );
       if (port == null || port == 0) continue;
       final code = native.portError(endpoint);
-      if (code == 10048 || code == 10013) {
+      if (code == 10048 || code == 10013 || code == 98 || code == 13) {
         return '端口 $port 已被占用（$endpoint）。';
       }
     }

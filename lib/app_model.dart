@@ -7,6 +7,7 @@ import 'dart:math';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'android_bridge.dart';
 import 'clash_api.dart';
 import 'config.dart';
 import 'core_process.dart';
@@ -187,9 +188,22 @@ class AppModel extends ChangeNotifier {
     liveDelayErrors.clear();
   }
 
-  File _executable(String version) => version == baseline
-      ? File(p.join(bin, 'AvenRoute.exe'))
-      : File(p.join(data.path, 'kernels', version, 'AvenRoute.exe'));
+  File _executable(String version) {
+    if (Platform.isAndroid) {
+      return File(p.join(bin, 'libavenroute.so'));
+    }
+    final exeName = Platform.isWindows ? 'AvenRoute.exe' : 'AvenRoute';
+    return version == baseline
+        ? File(p.join(bin, exeName))
+        : File(p.join(data.path, 'kernels', version, exeName));
+  }
+
+  static int? _parsePort(String? address) {
+    if (address == null) return null;
+    final idx = address.lastIndexOf(':');
+    if (idx < 0) return null;
+    return int.tryParse(address.substring(idx + 1));
+  }
 
   static Future<AppModel> load({
     String? bundledDirectory,
@@ -198,17 +212,25 @@ class AppModel extends ChangeNotifier {
     final native = NativeCore(bundledDirectory: bundledDirectory);
     final jobError = native.installJob();
     if (jobError != 0) throw StateError('无法创建 Windows 进程清理任务（$jobError）。');
-    final bin = bundledDirectory ?? p.dirname(Platform.resolvedExecutable);
-    final override = Platform.environment['KAZENLO_DATA_DIR'];
-    final portable = File(p.join(bin, 'portable.enabled')).existsSync();
-    final local =
-        Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path;
-    final data =
-        profileDirectory ??
-        Directory(
-          override ??
-              (portable ? p.join(bin, 'data') : p.join(local, 'Kazenlo')),
-        );
+    late final String bin;
+    late final Directory data;
+    if (Platform.isAndroid) {
+      final paths = await AndroidBridge.getPaths();
+      bin = bundledDirectory ?? paths['nativeLibDir']!;
+      data = profileDirectory ?? Directory(paths['filesDir']!);
+    } else {
+      bin = bundledDirectory ?? p.dirname(Platform.resolvedExecutable);
+      final override = Platform.environment['KAZENLO_DATA_DIR'];
+      final portable = File(p.join(bin, 'portable.enabled')).existsSync();
+      final local =
+          Platform.environment['LOCALAPPDATA'] ?? Directory.systemTemp.path;
+      data =
+          profileDirectory ??
+          Directory(
+            override ??
+                (portable ? p.join(bin, 'data') : p.join(local, 'Kazenlo')),
+          );
+    }
     await data.create(recursive: true);
 
     final tomlFile = File(p.join(bin, 'avenroute.example.toml'));
@@ -360,9 +382,13 @@ class AppModel extends ChangeNotifier {
         activeConnections: 0,
       );
       if (systemProxy && !_restartingCore) {
-        try {
-          native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
-        } catch (_) {}
+        if (Platform.isAndroid) {
+          unawaited(AndroidBridge.stopVpn());
+        } else {
+          try {
+            native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
+          } catch (_) {}
+        }
         systemProxy = false;
         wantSystemProxy = false;
       }
@@ -418,9 +444,13 @@ class AppModel extends ChangeNotifier {
     _pollTimer?.cancel();
     themeNotifier.dispose();
     if (systemProxy) {
-      try {
-        native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
-      } catch (_) {}
+      if (Platform.isAndroid) {
+        unawaited(AndroidBridge.stopVpn());
+      } else {
+        try {
+          native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
+        } catch (_) {}
+      }
     }
     unawaited(_instance.close());
     super.dispose();
@@ -559,10 +589,17 @@ class AppModel extends ChangeNotifier {
     if (core.hasProcess) {
       wantSystemProxy = false;
       if (systemProxy) {
-        try {
-          native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
-          systemProxy = false;
-        } catch (_) {}
+        if (Platform.isAndroid) {
+          try {
+            await AndroidBridge.stopVpn();
+            systemProxy = false;
+          } catch (_) {}
+        } else {
+          try {
+            native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
+            systemProxy = false;
+          } catch (_) {}
+        }
       }
       await core.stop();
       return;
@@ -576,6 +613,54 @@ class AppModel extends ChangeNotifier {
   });
 
   Future<void> setSystemProxy(bool enable) => _operation(() async {
+    if (Platform.isAndroid) {
+      if (enable) {
+        wantSystemProxy = true;
+        if (!running) {
+          await _launch(applied, version);
+          await refreshRuntimeState(restoreSelections: true);
+        }
+        final port = _parsePort(core.systemProxyAddress) ?? 7890;
+        final started = await AndroidBridge.startVpn(port);
+        if (!started) {
+          wantSystemProxy = false;
+          throw const FormatException('未授予 Android VPN 权限，已取消开启。');
+        }
+        // Restart AvenRoute with Android L3 TUN fd handoff enabled
+        _restartingCore = true;
+        try {
+          if (core.hasProcess) await core.stop();
+          await _launch(applied, version, androidL3Tun: true);
+          final tunReady = await core.waitForTunReady();
+          await refreshRuntimeState(restoreSelections: true);
+          systemProxy = true;
+          _log(
+            LogSource.system,
+            tunReady
+                ? '已开启 Android 全流量 L3 TUN VPN（${core.tunDevice}，本地端口 $port）'
+                : '已开启 Android VPN 代理（本地端口 $port，L3 TUN 状态：${core.tunError ?? "未就绪"}）',
+          );
+        } finally {
+          _restartingCore = false;
+        }
+      } else {
+        wantSystemProxy = false;
+        await AndroidBridge.stopVpn();
+        systemProxy = false;
+        if (running && tunEnabled) {
+          _restartingCore = true;
+          try {
+            await core.stop();
+            await _launch(applied, version, androidL3Tun: false);
+            await refreshRuntimeState(restoreSelections: true);
+          } finally {
+            _restartingCore = false;
+          }
+        }
+        _log(LogSource.system, '已关闭 Android VPN 代理。');
+      }
+      return;
+    }
     if (enable) {
       wantSystemProxy = true;
       if (!running) {
@@ -644,27 +729,32 @@ class AppModel extends ChangeNotifier {
     return '${out.join('\n')}\n';
   }
 
-  Future<void> setTunMode(bool enable) => _operation(() async {
-    if (!draft.isYaml) {
-      throw const FormatException(
-        'TUN 模式需要 Mihomo YAML 配置。请先在「配置」页导入订阅或新建 YAML。',
+  Future<void> setTunMode(bool enable) {
+    if (Platform.isAndroid) {
+      return setSystemProxy(enable);
+    }
+    return _operation(() async {
+      if (!draft.isYaml) {
+        throw const FormatException(
+          'TUN 模式需要 Mihomo YAML 配置。请先在「配置」页导入订阅或新建 YAML。',
+        );
+      }
+      final next = Profile(draft.name, _setYamlTunEnable(draft.text, enable));
+      await _applyProfileInternal(
+        next,
+        autoStart: enable,
+        library: _syncActiveProfileText(next),
+        targetId: activeProfileId,
+        requestedTun: enable,
       );
-    }
-    final next = Profile(draft.name, _setYamlTunEnable(draft.text, enable));
-    await _applyProfileInternal(
-      next,
-      autoStart: enable,
-      library: _syncActiveProfileText(next),
-      targetId: activeProfileId,
-      requestedTun: enable,
-    );
-    if (applyFailure == null) {
-      configurationMessage = enable
-          ? 'TUN 虚拟网卡已就绪（${core.tunDevice}）。'
-          : '已关闭 TUN 虚拟网卡。';
-      _log(LogSource.system, configurationMessage!);
-    }
-  });
+      if (applyFailure == null) {
+        configurationMessage = enable
+            ? 'TUN 虚拟网卡已就绪（${core.tunDevice}）。'
+            : '已关闭 TUN 虚拟网卡。';
+        _log(LogSource.system, configurationMessage!);
+      }
+    });
+  }
 
   Future<void> setRouteMode(String mode) async {
     final api = _api;
@@ -1239,18 +1329,35 @@ class AppModel extends ChangeNotifier {
     return updated;
   }
 
-  Future<void> _launch(Profile profile, String version) async {
+  Future<void> _launch(
+    Profile profile,
+    String version, {
+    bool? androidL3Tun,
+  }) async {
     final parsed = ParsedConfig.fromMap(native.parse(profile.text));
     _activeSecret = parsed.secret;
     routeMode = parsed.mode;
     final ext = parsed.isYaml ? 'yaml' : 'toml';
-    final launchText = parsed.isYaml
+    var launchText = parsed.isYaml
         ? await _prepareYamlForLaunch(profile.text, parsed)
         : profile.text;
+    final useAndroidTun =
+        Platform.isAndroid && (androidL3Tun ?? wantSystemProxy);
+    Map<String, String>? extraEnv;
+    if (useAndroidTun && parsed.isYaml) {
+      launchText = _setYamlTunEnable(launchText, true);
+      extraEnv = const {'AVENROUTE_TUN_FD_SOCK': AndroidBridge.tunFdSocketSpec};
+    }
     final snapshot = File(p.join(data.path, 'running-$pid.$ext'));
     await snapshot.writeAsString(launchText, flush: true);
     try {
-      await core.launch(_executable(version), snapshot, version, parsed);
+      await core.launch(
+        _executable(version),
+        snapshot,
+        version,
+        parsed,
+        extraEnvironment: extraEnv,
+      );
     } finally {
       try {
         await snapshot.delete();
@@ -1358,6 +1465,10 @@ class AppModel extends ChangeNotifier {
   }
 
   void _restoreSystemProxy() {
+    if (Platform.isAndroid) {
+      systemProxy = wantSystemProxy;
+      return;
+    }
     final address = core.systemProxyAddress;
     if (address == null) throw const FormatException('系统代理需要 HTTP 或 Mixed 入口。');
     native.setSystemProxy(
@@ -1403,6 +1514,12 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> checkUpdates() async {
+    if (Platform.isAndroid) {
+      update = null;
+      updateMessage = 'Android 随附原生 AvenRoute v$baseline（含全流量 L3 TUN）。';
+      notifyListeners();
+      return;
+    }
     if (checking) return;
     checking = true;
     updateMessage = '正在检查官方发布…';
@@ -1563,11 +1680,34 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> exportSanitizedDiagnostics() => _operation(() async {
-    final target = await NativeCore.chooseFile(saveAs: 'kazenlo-diagnostics.txt');
-    if (target == null) return;
     final lines = _history
         .map((e) => '[${e.source.label}] ${e.text}')
         .toList(growable: false);
+    if (Platform.isAndroid) {
+      final tmp = File(p.join(data.path, 'diag-$pid.txt'));
+      try {
+        native.sanitizeDiagnostics(
+          configText: applied.text,
+          logs: lines,
+          outputPath: tmp.path,
+          version: 'Kazenlo v$appVersion / AvenRoute v$version',
+        );
+        final text = await tmp.readAsString();
+        final ok = await AndroidBridge.saveFileText(
+          'kazenlo-diagnostics.txt',
+          text,
+        );
+        if (ok) {
+          settingsMessage = '已导出脱敏诊断报告（已自动隐藏密钥、密码、UUID 与订阅链接）。';
+          _log(LogSource.system, settingsMessage!);
+        }
+      } finally {
+        if (await tmp.exists()) await tmp.delete();
+      }
+      return;
+    }
+    final target = await NativeCore.chooseFile(saveAs: 'kazenlo-diagnostics.txt');
+    if (target == null) return;
     native.sanitizeDiagnostics(
       configText: applied.text,
       logs: lines,
@@ -1580,6 +1720,15 @@ class AppModel extends ChangeNotifier {
 
   Future<void> exportBackup() => _operation(() async {
     await _persist();
+    if (Platform.isAndroid) {
+      final text = await _settings.readAsString();
+      final ok = await AndroidBridge.saveFileText('kazenlo-backup.json', text);
+      if (ok) {
+        settingsMessage = '已导出全部配置与设置备份。';
+        _log(LogSource.system, settingsMessage!);
+      }
+      return;
+    }
     final target = await NativeCore.chooseFile(saveAs: 'kazenlo-backup.json');
     if (target == null) return;
     native.exportBackup(_settings.path, target);
@@ -1588,9 +1737,21 @@ class AppModel extends ChangeNotifier {
   });
 
   Future<void> importBackup() => _operation(() async {
-    final source = await NativeCore.chooseFile();
-    if (source == null) return;
-    native.importBackup(source, _settings.path);
+    if (Platform.isAndroid) {
+      final picked = await AndroidBridge.pickOpenFileText();
+      if (picked == null) return;
+      final tmp = File(p.join(data.path, 'import-backup-$pid.json'));
+      try {
+        await tmp.writeAsString(picked['text']!, flush: true);
+        native.importBackup(tmp.path, _settings.path);
+      } finally {
+        if (await tmp.exists()) await tmp.delete();
+      }
+    } else {
+      final source = await NativeCore.chooseFile();
+      if (source == null) return;
+      native.importBackup(source, _settings.path);
+    }
     final raw = jsonDecode(await _settings.readAsString()) as Map<String, dynamic>;
     if (raw['saved'] is Map) saved = draft = Profile.fromJson(raw['saved'] as Map);
     if (raw['applied'] is Map) applied = Profile.fromJson(raw['applied'] as Map);

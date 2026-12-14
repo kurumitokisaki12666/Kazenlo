@@ -17,12 +17,18 @@ class ProcessMemory {
 
 class NativeCore {
   NativeCore({String? bundledDirectory})
-    : _library = DynamicLibrary.open(
-        p.join(
-          bundledDirectory ?? p.dirname(Platform.resolvedExecutable),
-          'kazenlo_native.dll',
-        ),
-      );
+    : _library = _openLibrary(bundledDirectory);
+
+  static DynamicLibrary _openLibrary(String? bundledDirectory) {
+    if (Platform.isAndroid) {
+      return DynamicLibrary.open('libkazenlo_native.so');
+    }
+    final dir = bundledDirectory ?? p.dirname(Platform.resolvedExecutable);
+    final fileName = Platform.isWindows
+        ? 'kazenlo_native.dll'
+        : 'libkazenlo_native.so';
+    return DynamicLibrary.open(p.join(dir, fileName));
+  }
 
   final DynamicLibrary _library;
   final Map<String, _JsonNative> _jsonFns = {};

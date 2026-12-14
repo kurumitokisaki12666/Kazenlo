@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'android_bridge.dart';
 import 'app_model.dart';
 import 'config.dart';
 import 'main.dart' show Destination;
@@ -173,6 +174,20 @@ class _ConfigPageState extends State<ConfigPage> {
 
   Future<void> _importLocalFile() async {
     try {
+      if (Platform.isAndroid) {
+        final picked = await AndroidBridge.pickOpenFileText();
+        if (picked == null || !mounted) return;
+        final name = picked['name']!;
+        final source = picked['text']!;
+        if (name.toLowerCase().endsWith('.toml')) {
+          if (mounted && await _discardConfirmed() && mounted) {
+            _replace(Profile(name, source));
+          }
+        } else {
+          await model.importNodes(source, profileName: name, applyNow: true);
+        }
+        return;
+      }
       final path = await NativeCore.chooseFile();
       if (path == null || !mounted) return;
       final input = File(path);
@@ -204,6 +219,16 @@ class _ConfigPageState extends State<ConfigPage> {
         ? 'kazenlo.yaml'
         : 'kazenlo.toml';
     try {
+      if (Platform.isAndroid) {
+        final saved = await AndroidBridge.saveFileText(
+          defaultName,
+          candidate.text,
+        );
+        if (saved && mounted) {
+          setState(() => _fileMessage = '已导出 $defaultName');
+        }
+        return;
+      }
       final target = await NativeCore.chooseFile(saveAs: defaultName);
       if (target == null) return;
       await File(target).writeAsString(candidate.text, flush: true);

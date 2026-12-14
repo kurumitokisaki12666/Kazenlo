@@ -171,8 +171,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 stops: const [0.0, 0.28, 1.0],
               ),
             ),
-            child: FocusTraversalGroup(
-              child: Stack(
+            child: SafeArea(
+              child: FocusTraversalGroup(
+                child: Stack(
                 children: [
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -314,6 +315,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                   ),
                 ],
               ),
+            ),
             ),
           );
         },

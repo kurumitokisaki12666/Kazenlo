@@ -57,3 +57,8 @@ app.*.map.json
 /vendor/LICENSE
 /vendor/WINDOWS-TUN.md
 /vendor/WINTUN-LICENSE.txt
+
+# Android compiled native binaries and APKs (published via GitHub Releases)
+/android/app/src/main/jniLibs/
+/dist/*.apk
+/dist/*.apk.sha256

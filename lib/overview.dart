@@ -997,27 +997,39 @@ class _OverviewState extends State<Overview> {
               children: [
                 const Divider(height: 28),
                 // Takeover switches
-                _SwitchRow(
-                  title: '系统代理',
-                  subtitle: '自动接管浏览器与系统网络请求',
-                  value: model.systemProxy,
-                  onChanged: model.busy
-                      ? null
-                      : (val) => unawaited(model.setSystemProxy(val)),
-                ),
-                const SizedBox(height: 12),
-                Tooltip(
-                  message: '通过 Wintun 虚拟网卡接管系统 TCP/UDP/DNS 流量，退出自动清理路由。',
-                  child: _SwitchRow(
-                    title: 'TUN 虚拟网卡',
-                    badge: 'Wintun',
-                    subtitle: '全局透明接管 · 需管理员权限',
-                    value: model.tunEnabled,
+                if (Platform.isAndroid)
+                  _SwitchRow(
+                    title: 'VPN 代理（L3 TUN）',
+                    badge: model.tunEnabled ? 'L3 TUN' : 'Android',
+                    subtitle: '全流量 TCP/UDP/DNS 透明接管 · AvenRoute 原生栈',
+                    value: model.systemProxy || model.tunEnabled,
                     onChanged: model.busy
                         ? null
-                        : (val) => unawaited(model.setTunMode(val)),
+                        : (val) => unawaited(model.setSystemProxy(val)),
+                  )
+                else ...[
+                  _SwitchRow(
+                    title: '系统代理',
+                    subtitle: '自动接管浏览器与系统网络请求',
+                    value: model.systemProxy,
+                    onChanged: model.busy
+                        ? null
+                        : (val) => unawaited(model.setSystemProxy(val)),
                   ),
-                ),
+                  const SizedBox(height: 12),
+                  Tooltip(
+                    message: '通过 Wintun 虚拟网卡接管系统 TCP/UDP/DNS 流量，退出自动清理路由。',
+                    child: _SwitchRow(
+                      title: 'TUN 虚拟网卡',
+                      badge: 'Wintun',
+                      subtitle: '全局透明接管 · 需管理员权限',
+                      value: model.tunEnabled,
+                      onChanged: model.busy
+                          ? null
+                          : (val) => unawaited(model.setTunMode(val)),
+                    ),
+                  ),
+                ],
               ],
             ),
           ],

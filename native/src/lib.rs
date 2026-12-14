@@ -1,11 +1,16 @@
+#[cfg(windows)]
 mod autostart;
 mod backup;
+#[cfg(windows)]
 mod dialog;
 mod diagnostics;
+#[cfg(windows)]
 mod http;
 mod nodes;
 mod override_engine;
+#[cfg(windows)]
 mod sysproxy;
+#[cfg(windows)]
 mod update;
 
 use ipnet::IpNet;
@@ -14,12 +19,17 @@ use serde_json::{Value, json};
 use std::ffi::{CStr, CString, c_char};
 use std::net::{SocketAddr, TcpListener};
 use std::panic::catch_unwind;
+#[cfg(windows)]
 use std::sync::OnceLock;
+#[cfg(windows)]
 use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+#[cfg(windows)]
 use windows_sys::Win32::System::JobObjects::*;
+#[cfg(windows)]
 use windows_sys::Win32::System::ProcessStatus::{
     K32EmptyWorkingSet, K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX,
 };
+#[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     WaitForSingleObject,
@@ -206,7 +216,14 @@ unsafe extern "C" fn kazenlo_parse(input: *const c_char) -> *mut c_char {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kazenlo_release(input: *const c_char) -> *mut c_char {
-    unsafe { json_call(input, update::stage) }
+    #[cfg(windows)]
+    {
+        unsafe { json_call(input, update::stage) }
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe { json_call(input, |_| Ok(json!({"available": false}))) }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -216,27 +233,62 @@ unsafe extern "C" fn kazenlo_import_nodes(input: *const c_char) -> *mut c_char {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kazenlo_fetch_sub(input: *const c_char) -> *mut c_char {
-    unsafe { json_call(input, nodes::fetch_subscription) }
+    #[cfg(windows)]
+    {
+        unsafe { json_call(input, nodes::fetch_subscription) }
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe { json_call(input, |_| Err("此平台请使用 Dart SubscriptionFetcher 拉取订阅。".into())) }
+    }
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kazenlo_sysproxy(input: *const c_char) -> *mut c_char {
-    unsafe { json_call(input, sysproxy::apply) }
+    #[cfg(windows)]
+    {
+        unsafe { json_call(input, sysproxy::apply) }
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe { json_call(input, |_| Ok(json!({"ok": true}))) }
+    }
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kazenlo_sysproxy_recover(input: *const c_char) -> *mut c_char {
-    unsafe { json_call(input, sysproxy::recover) }
+    #[cfg(windows)]
+    {
+        unsafe { json_call(input, sysproxy::recover) }
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe { json_call(input, |_| Ok(json!({"recovered": false}))) }
+    }
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kazenlo_sysproxy_guard(input: *const c_char) -> *mut c_char {
-    unsafe { json_call(input, sysproxy::guard_check) }
+    #[cfg(windows)]
+    {
+        unsafe { json_call(input, sysproxy::guard_check) }
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe { json_call(input, |_| Ok(json!({"drifted": false}))) }
+    }
 }
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kazenlo_autostart(input: *const c_char) -> *mut c_char {
-    unsafe { json_call(input, autostart::handle) }
+    #[cfg(windows)]
+    {
+        unsafe { json_call(input, autostart::handle) }
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe { json_call(input, |_| Ok(json!({"enabled": false, "silent": false}))) }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -276,7 +328,14 @@ unsafe extern "C" fn kazenlo_port(input: *const c_char) -> *mut c_char {
 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn kazenlo_dialog(input: *const c_char) -> *mut c_char {
-    unsafe { json_call(input, dialog::choose) }
+    #[cfg(windows)]
+    {
+        unsafe { json_call(input, dialog::choose) }
+    }
+    #[cfg(not(windows))]
+    {
+        unsafe { json_call(input, |_| Ok(json!({"path": null}))) }
+    }
 }
 
 fn process_memory(raw: &str) -> Result<Value, String> {
@@ -285,27 +344,58 @@ fn process_memory(raw: &str) -> Result<Value, String> {
         pid: u32,
     }
     let req: Request = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, req.pid) };
-    if handle.is_null() {
-        return Err(format!("无法查询进程 {} 的内存信息。", req.pid));
+    #[cfg(windows)]
+    {
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, req.pid) };
+        if handle.is_null() {
+            return Err(format!("无法查询进程 {} 的内存信息。", req.pid));
+        }
+        let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+        counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+        let ok = unsafe {
+            K32GetProcessMemoryInfo(
+                handle,
+                (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
+                counters.cb,
+            )
+        };
+        unsafe { CloseHandle(handle) };
+        if ok == 0 {
+            return Err(format!("读取进程 {} 内存计数器失败。", req.pid));
+        }
+        Ok(json!({
+            "working_set_bytes": counters.WorkingSetSize as u64,
+            "private_bytes": counters.PrivateUsage as u64,
+        }))
     }
-    let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
-    counters.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
-    let ok = unsafe {
-        K32GetProcessMemoryInfo(
-            handle,
-            (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),
-            counters.cb,
-        )
-    };
-    unsafe { CloseHandle(handle) };
-    if ok == 0 {
-        return Err(format!("读取进程 {} 内存计数器失败。", req.pid));
+    #[cfg(unix)]
+    {
+        let text = std::fs::read_to_string(format!("/proc/{}/status", req.pid))
+            .map_err(|e| format!("无法读取进程 {} 内存信息：{e}", req.pid))?;
+        let mut rss_kb: u64 = 0;
+        let mut anon_kb: u64 = 0;
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                rss_kb = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+            } else if let Some(rest) = line.strip_prefix("RssAnon:") {
+                anon_kb = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+            }
+        }
+        let working = rss_kb * 1024;
+        let private = if anon_kb > 0 { anon_kb * 1024 } else { working };
+        Ok(json!({
+            "working_set_bytes": working,
+            "private_bytes": private,
+        }))
     }
-    Ok(json!({
-        "working_set_bytes": counters.WorkingSetSize as u64,
-        "private_bytes": counters.PrivateUsage as u64,
-    }))
 }
 
 #[unsafe(no_mangle)]
@@ -315,8 +405,15 @@ unsafe extern "C" fn kazenlo_memory(input: *const c_char) -> *mut c_char {
 
 #[unsafe(no_mangle)]
 extern "C" fn kazenlo_trim_memory() -> i32 {
-    let ok = unsafe { K32EmptyWorkingSet(GetCurrentProcess()) };
-    i32::from(ok != 0)
+    #[cfg(windows)]
+    {
+        let ok = unsafe { K32EmptyWorkingSet(GetCurrentProcess()) };
+        i32::from(ok != 0)
+    }
+    #[cfg(not(windows))]
+    {
+        0
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -328,38 +425,60 @@ unsafe extern "C" fn kazenlo_free(value: *mut c_char) {
 
 #[unsafe(no_mangle)]
 extern "C" fn kazenlo_alive(pid: u32) -> i32 {
-    let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
-    if process.is_null() {
-        return 0;
+    #[cfg(windows)]
+    {
+        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if process.is_null() {
+            return 0;
+        }
+        let alive = unsafe { WaitForSingleObject(process, 0) == WAIT_TIMEOUT };
+        unsafe { CloseHandle(process) };
+        i32::from(alive)
     }
-    let alive = unsafe { WaitForSingleObject(process, 0) == WAIT_TIMEOUT };
-    unsafe { CloseHandle(process) };
-    i32::from(alive)
+    #[cfg(unix)]
+    {
+        if pid == 0 {
+            return 0;
+        }
+        let rc = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        if rc == 0 {
+            return 1;
+        }
+        let err = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
+        i32::from(err == libc::EPERM)
+    }
 }
 
 #[unsafe(no_mangle)]
 extern "C" fn kazenlo_install_job() -> i32 {
-    static JOB: OnceLock<i32> = OnceLock::new();
-    *JOB.get_or_init(|| unsafe {
-        let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
-        if job.is_null() {
-            return std::io::Error::last_os_error().raw_os_error().unwrap_or(1);
-        }
-        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        let configured = SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-            std::mem::size_of_val(&info) as u32,
-        );
-        if configured == 0 || AssignProcessToJobObject(job, GetCurrentProcess()) == 0 {
-            let error = std::io::Error::last_os_error().raw_os_error().unwrap_or(1);
-            CloseHandle(job);
-            return error;
-        }
+    #[cfg(windows)]
+    {
+        static JOB: OnceLock<i32> = OnceLock::new();
+        *JOB.get_or_init(|| unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() {
+                return std::io::Error::last_os_error().raw_os_error().unwrap_or(1);
+            }
+            let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let configured = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                (&info as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of_val(&info) as u32,
+            );
+            if configured == 0 || AssignProcessToJobObject(job, GetCurrentProcess()) == 0 {
+                let error = std::io::Error::last_os_error().raw_os_error().unwrap_or(1);
+                CloseHandle(job);
+                return error;
+            }
+            0
+        })
+    }
+    #[cfg(not(windows))]
+    {
         0
-    })
+    }
 }
 
 #[cfg(test)]
