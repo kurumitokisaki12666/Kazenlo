@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_model.dart';
 import 'connections_page.dart';
 import 'logs_page.dart';
+import 'rewrite_page.dart';
 import 'rules_page.dart';
 import 'stats_page.dart';
 import 'theme.dart';
@@ -11,6 +12,7 @@ enum ToolTab {
   stats('统计', Icons.bar_chart_rounded),
   connections('连接', Icons.show_chart_rounded),
   rules('规则', Icons.alt_route_rounded),
+  rewrite('重写', Icons.auto_fix_high_rounded),
   logs('日志', Icons.terminal_rounded);
 
   const ToolTab(this.label, this.icon);
@@ -64,12 +66,21 @@ class ToolsPage extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         Expanded(
-          child: switch (activeTab) {
-            ToolTab.stats => StatsPage(model),
-            ToolTab.connections => ConnectionsPage(model),
-            ToolTab.rules => RulesPage(model),
-            ToolTab.logs => LogsPage(model, active: true),
-          },
+          child: AnimatedSwitcher(
+            duration: const Duration(milliseconds: 220),
+            switchInCurve: Curves.easeOutCubic,
+            switchOutCurve: Curves.easeInCubic,
+            child: KeyedSubtree(
+              key: ValueKey(activeTab),
+              child: switch (activeTab) {
+                ToolTab.stats => StatsPage(model),
+                ToolTab.connections => ConnectionsPage(model),
+                ToolTab.rules => RulesPage(model),
+                ToolTab.rewrite => RewritePage(model),
+                ToolTab.logs => LogsPage(model, active: true),
+              },
+            ),
+          ),
         ),
       ],
     );

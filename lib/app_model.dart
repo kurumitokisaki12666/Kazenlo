@@ -38,7 +38,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.3.5';
+  static const appVersion = '0.3.6';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -76,6 +76,18 @@ class AppModel extends ChangeNotifier {
   var proxyGuardEnabled = false;
   var excludeFromRecents = false;
   List<String> bypassApps = [];
+  Map<String, dynamic> rewriteConfig = {
+    'enabled': false,
+    'url_rewrites': <Map<String, dynamic>>[],
+    'header_rewrites': <Map<String, dynamic>>[],
+    'map_locals': <Map<String, dynamic>>[],
+    'scripts': <Map<String, dynamic>>[],
+    'mitm': {
+      'enabled': false,
+      'hostnames': <String>[],
+      'skip_server_cert_verify': false,
+    },
+  };
   var customBypass = '';
   var globalOverrideYaml = '';
   RulesSnapshot? rulesSnapshot;
@@ -148,6 +160,7 @@ class AppModel extends ChangeNotifier {
   bool get tunEnabled => running && core.tunDevice != null;
   Profile get example => exampleYaml;
   File get _settings => File(p.join(data.path, 'settings.json'));
+  File get _corePidFile => File(p.join(data.path, 'core.pid'));
   String get _sysProxyBackupPath => p.join(data.path, 'sysproxy-backup.json');
 
   List<ProxyNodeInfo> get proxyGroups {
@@ -297,6 +310,11 @@ class AppModel extends ChangeNotifier {
               .map((e) => e.toString())
               .where((e) => e.isNotEmpty)
               .toList();
+        }
+        if (json['rewriteConfig'] is Map) {
+          model.rewriteConfig = Map<String, dynamic>.from(
+            json['rewriteConfig'] as Map,
+          );
         }
         if (Platform.isAndroid && model.excludeFromRecents) {
           unawaited(AndroidBridge.setExcludeFromRecents(true));
@@ -521,6 +539,7 @@ class AppModel extends ChangeNotifier {
     bool? proxyGuardEnabled,
     bool? excludeFromRecents,
     List<String>? bypassApps,
+    Map<String, dynamic>? rewriteConfig,
     String? customBypass,
     String? globalOverrideYaml,
   }) async {
@@ -540,6 +559,7 @@ class AppModel extends ChangeNotifier {
         'proxyGuardEnabled': proxyGuardEnabled ?? this.proxyGuardEnabled,
         'excludeFromRecents': excludeFromRecents ?? this.excludeFromRecents,
         'bypassApps': bypassApps ?? this.bypassApps,
+        'rewriteConfig': rewriteConfig ?? this.rewriteConfig,
         'customBypass': customBypass ?? this.customBypass,
         'globalOverrideYaml': globalOverrideYaml ?? this.globalOverrideYaml,
         'profileSelections': {
@@ -1426,6 +1446,9 @@ class AppModel extends ChangeNotifier {
         extraEnv = const {'AVENROUTE_TUN_FD_SOCK': AndroidBridge.tunFdSocketSpec};
       }
     }
+    if (Platform.isAndroid) {
+      await _cleanupStaleAndroidCore();
+    }
     final snapshot = File(p.join(data.path, 'running-$pid.$ext'));
     await snapshot.writeAsString(launchText, flush: true);
     try {
@@ -1436,6 +1459,14 @@ class AppModel extends ChangeNotifier {
         parsed,
         extraEnvironment: extraEnv,
       );
+      if (Platform.isAndroid && core.pid != null) {
+        try {
+          await _corePidFile.writeAsString('${core.pid}', flush: true);
+        } catch (_) {}
+      }
+      if (rewriteConfig['enabled'] == true) {
+        unawaited(_api?.updateRewriteConfig(rewriteConfig));
+      }
     } finally {
       try {
         await snapshot.delete();
@@ -1733,6 +1764,15 @@ class AppModel extends ChangeNotifier {
           inDns = false;
           continue;
         }
+        if (trimmed.startsWith('external-controller:')) {
+          final rewritten = line
+              .replaceAll('0.0.0.0:', '127.0.0.1:')
+              .replaceAll('[::]:', '127.0.0.1:');
+          result.add(rewritten);
+          inTun = false;
+          inDns = false;
+          continue;
+        }
         inTun = trimmed == 'tun:';
         inDns = trimmed == 'dns:';
         if (inDns) hasDnsSection = true;
@@ -1750,6 +1790,13 @@ class AppModel extends ChangeNotifier {
       if (inDns && trimmed.startsWith('enable:')) {
         result.add('  enable: true');
         hasDnsEnable = true;
+        continue;
+      }
+      if (inDns && trimmed.startsWith('listen:')) {
+        final rewritten = line
+            .replaceAll('0.0.0.0:', '127.0.0.1:')
+            .replaceAll('[::]:', '127.0.0.1:');
+        result.add(rewritten);
         continue;
       }
       result.add(line);
@@ -1771,6 +1818,38 @@ class AppModel extends ChangeNotifier {
         ..add('    - 8.8.8.8');
     }
     return result.join('\n');
+  }
+
+  Future<void> _cleanupStaleAndroidCore() async {
+    try {
+      if (!await _corePidFile.exists()) return;
+      final raw = (await _corePidFile.readAsString()).trim();
+      final oldPid = int.tryParse(raw);
+      if (oldPid == null || oldPid <= 1 || oldPid == pid || oldPid == core.pid) {
+        return;
+      }
+      if (native.alive(oldPid)) {
+        Process.killPid(oldPid, ProcessSignal.sigterm);
+        await Future<void>.delayed(const Duration(milliseconds: 140));
+        if (native.alive(oldPid)) {
+          Process.killPid(oldPid, ProcessSignal.sigkill);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+        _log(LogSource.system, '已清理残留内核进程 PID $oldPid，释放本地代理端口。');
+      }
+    } catch (_) {}
+  }
+
+  Future<void> updateRewriteConfig(Map<String, dynamic> next) async {
+    if (_disposed) return;
+    rewriteConfig = next;
+    notifyListeners();
+    try {
+      await _persist(rewriteConfig: next);
+    } catch (_) {}
+    try {
+      await _api?.updateRewriteConfig(next);
+    } catch (_) {}
   }
 
   Future<void> setExcludeFromRecents(bool enabled) async {

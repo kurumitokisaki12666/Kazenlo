@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_model.dart';
 import 'core_process.dart';
 import 'main.dart' show Destination;
+import 'motion_widgets.dart';
 import 'theme.dart';
 
 class Overview extends StatefulWidget {
@@ -178,9 +179,34 @@ class _OverviewState extends State<Overview> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // Animated Aurora Connect Hero on Android (fluid spring motion & glow)
+          if (Platform.isAndroid) ...[
+            MotionEntrance(
+              child: AuroraConnectHero(
+                connected: model.systemProxy || model.tunEnabled,
+                busy: model.busy,
+                nodeName: model.maskSensitive(primaryNode),
+                statusText: (model.systemProxy || model.tunEnabled)
+                    ? 'Android L3 TUN 运行中 · 内核常驻'
+                    : model.running
+                    ? '内核常驻就绪 · 点击一键开启 VPN'
+                    : '未连接 · 点击开启全流量 VPN',
+                downRate: '$downNum $downUnit',
+                upRate: '$upNum $upUnit',
+                onToggle: () => unawaited(
+                  model.setSystemProxy(!(model.systemProxy || model.tunEnabled)),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+          ],
+
           // Contextual restrained error card (collapsed raw stderr by default)
           if (cause != null) ...[
-            _buildFaultCard(context, cause, colors, theme),
+            MotionEntrance(
+              delay: const Duration(milliseconds: 50),
+              child: _buildFaultCard(context, cause, colors, theme),
+            ),
             const SizedBox(height: 16),
           ],
 

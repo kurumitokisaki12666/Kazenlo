@@ -232,6 +232,15 @@ class ClashApiClient {
     );
   }
 
+  Future<void> updateRewriteConfig(Map<String, dynamic> config) async {
+    await _request(
+      'PUT',
+      '/rewrite',
+      body: config,
+      timeout: const Duration(seconds: 5),
+    );
+  }
+
   Future<Map<String, dynamic>> getConfigs() async {
     final res = await _request('GET', '/configs');
     return (res as Map<String, dynamic>?) ?? {};
