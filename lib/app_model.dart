@@ -25,6 +25,24 @@ class LogRevision extends ValueNotifier<int> {
   bool get observed => hasListeners;
 }
 
+class AppReleaseUpdate {
+  const AppReleaseUpdate({
+    required this.version,
+    required this.tagName,
+    required this.assetName,
+    required this.downloadUrl,
+    required this.sizeBytes,
+    required this.notes,
+  });
+
+  final String version;
+  final String tagName;
+  final String assetName;
+  final String downloadUrl;
+  final int sizeBytes;
+  final String notes;
+}
+
 class AppModel extends ChangeNotifier {
   AppModel._(
     this.native,
@@ -38,7 +56,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.4.3';
+  static const appVersion = '0.4.4';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -101,6 +119,11 @@ class AppModel extends ChangeNotifier {
   String? settingsMessage;
   int _guardTick = 0;
   var updateMessage = '启动后检查 GitHub 官方发布。';
+  var checkingAppUpdate = false;
+  var downloadingAppUpdate = false;
+  double appUpdateProgress = 0;
+  String? appUpdateStatus;
+  AppReleaseUpdate? appUpdate;
 
   String? get effectiveBypass =>
       customBypass.trim().isEmpty ? null : customBypass.trim();
@@ -790,7 +813,32 @@ class AppModel extends ChangeNotifier {
 
   Future<void> toggleCore() async {
     if (Platform.isAndroid) {
-      return setSystemProxy(!systemProxy);
+      return _operation(() async {
+        applyFailure = null;
+        if (core.hasProcess || systemProxy) {
+          // Completely stop VPN + detach TUN + kill resident core + clear session
+          // so every socket/port/service is 100% released.
+          wantSystemProxy = false;
+          systemProxy = false;
+          try {
+            await _api?.detachAndroidTun();
+          } catch (_) {}
+          core.tunDevice = null;
+          await AndroidBridge.stopVpn();
+          if (core.hasProcess) {
+            await core.stop();
+          }
+          await _clearAndroidCoreSession();
+          _log(LogSource.system, '已完全停止 Android VPN 与 AvenRoute 内核，释放全部端口与服务。');
+          return;
+        }
+        try {
+          await _launch(applied, version, androidL3Tun: false);
+          await refreshRuntimeState(restoreSelections: true);
+        } catch (error) {
+          applyFailure = _message(error);
+        }
+      });
     }
     return _operation(() async {
       applyFailure = null;
@@ -1855,6 +1903,180 @@ class AppModel extends ChangeNotifier {
     _log(LogSource.system, applyFailure!);
   }
 
+  Future<void> checkAppUpdate({bool silent = false}) async {
+    if (!Platform.isAndroid || checkingAppUpdate || _disposed) return;
+    checkingAppUpdate = true;
+    if (!silent) {
+      appUpdateStatus = '正在检查 GitHub 最新版本…';
+      notifyListeners();
+    }
+    final proxyAddr = running ? core.systemProxyAddress : null;
+    final candidates = <String?>[
+      if (proxyAddr != null && proxyAddr.isNotEmpty) proxyAddr,
+      null,
+    ];
+    Object? lastErr;
+    for (final proxy in candidates) {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 10)
+        ..findProxy = (_) => proxy != null ? 'PROXY $proxy' : 'DIRECT';
+      try {
+        final req = await client
+            .getUrl(
+              Uri.parse(
+                'https://api.github.com/repos/kurumitokisaki12666/Kazenlo/releases/latest',
+              ),
+            )
+            .timeout(const Duration(seconds: 12));
+        req.headers.set('Accept', 'application/vnd.github+json');
+        req.headers.set('User-Agent', 'Kazenlo/$appVersion');
+        final resp = await req.close().timeout(const Duration(seconds: 12));
+        if (resp.statusCode != 200) {
+          throw FormatException('GitHub API 返回 HTTP ${resp.statusCode}');
+        }
+        final body = await resp.transform(utf8.decoder).join();
+        final raw = jsonDecode(body) as Map<String, dynamic>;
+        final tag = (raw['tag_name'] ?? '').toString().trim();
+        final remoteVer = tag.startsWith('v') || tag.startsWith('V')
+            ? tag.substring(1)
+            : tag;
+        final notes = (raw['body'] ?? '').toString().trim();
+        final assets = (raw['assets'] as List?) ?? const [];
+        Map<String, dynamic>? apkAsset;
+        for (final item in assets) {
+          if (item is Map<String, dynamic>) {
+            final name = (item['name'] ?? '').toString().toLowerCase();
+            if (name.endsWith('.apk') && name.contains('arm64')) {
+              apkAsset = item;
+              break;
+            }
+          }
+        }
+        apkAsset ??= assets
+            .whereType<Map<String, dynamic>>()
+            .cast<Map<String, dynamic>?>()
+            .firstWhere(
+              (a) => (a?['name'] ?? '').toString().toLowerCase().endsWith('.apk'),
+              orElse: () => null,
+            );
+        if (remoteVer.isNotEmpty &&
+            _compareSemver(remoteVer, appVersion) > 0 &&
+            apkAsset != null) {
+          appUpdate = AppReleaseUpdate(
+            version: remoteVer,
+            tagName: tag,
+            assetName: (apkAsset['name'] ?? 'Kazenlo-$remoteVer.apk').toString(),
+            downloadUrl: (apkAsset['browser_download_url'] ?? '').toString(),
+            sizeBytes: (apkAsset['size'] as int?) ?? 0,
+            notes: notes,
+          );
+          appUpdateStatus = '发现新版本 v$remoteVer（点击下方按钮直接下载安装）。';
+        } else {
+          appUpdate = null;
+          appUpdateStatus = '当前已是最新版本（v$appVersion）。';
+        }
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+      } finally {
+        client.close(force: true);
+      }
+    }
+    if (lastErr != null && !silent) {
+      appUpdateStatus = '检查更新失败：${_message(lastErr)}';
+    }
+    checkingAppUpdate = false;
+    if (!_disposed) notifyListeners();
+  }
+
+  Future<void> downloadAndInstallAppUpdate() async {
+    final rel = appUpdate;
+    if (!Platform.isAndroid || rel == null || downloadingAppUpdate || _disposed) {
+      return;
+    }
+    downloadingAppUpdate = true;
+    appUpdateProgress = 0;
+    appUpdateStatus = '正在下载 ${rel.assetName}…';
+    notifyListeners();
+
+    final updateDir = Directory(p.join(data.path, 'updates'));
+    if (!await updateDir.exists()) {
+      await updateDir.create(recursive: true);
+    }
+    final apkFile = File(p.join(updateDir.path, rel.assetName));
+    final tmpFile = File('${apkFile.path}.part');
+    final proxyAddr = running ? core.systemProxyAddress : null;
+    final candidates = <String?>[
+      if (proxyAddr != null && proxyAddr.isNotEmpty) proxyAddr,
+      null,
+    ];
+    Object? lastErr;
+    for (final proxy in candidates) {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 15)
+        ..findProxy = (_) => proxy != null ? 'PROXY $proxy' : 'DIRECT';
+      IOSink? sink;
+      try {
+        final req = await client
+            .getUrl(Uri.parse(rel.downloadUrl))
+            .timeout(const Duration(seconds: 20));
+        req.headers.set('User-Agent', 'Kazenlo/$appVersion');
+        final resp = await req.close().timeout(const Duration(seconds: 20));
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          throw FormatException('下载失败（HTTP ${resp.statusCode}）');
+        }
+        final total = resp.contentLength > 0 ? resp.contentLength : rel.sizeBytes;
+        sink = tmpFile.openWrite();
+        var received = 0;
+        var lastNotify = 0;
+        await for (final chunk in resp) {
+          sink.add(chunk);
+          received += chunk.length;
+          if (total > 0) {
+            appUpdateProgress = (received / total).clamp(0.0, 1.0);
+          }
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - lastNotify >= 150) {
+            lastNotify = now;
+            final mb = (received / (1024 * 1024)).toStringAsFixed(1);
+            final totMb = total > 0
+                ? '/ ${(total / (1024 * 1024)).toStringAsFixed(1)} MB'
+                : 'MB';
+            appUpdateStatus = '正在下载 ${rel.assetName}（$mb $totMb）…';
+            if (!_disposed) notifyListeners();
+          }
+        }
+        await sink.flush();
+        await sink.close();
+        sink = null;
+        if (await apkFile.exists()) await apkFile.delete();
+        await tmpFile.rename(apkFile.path);
+        appUpdateProgress = 1.0;
+        appUpdateStatus = '下载完成，正在调起系统安装器…';
+        if (!_disposed) notifyListeners();
+        await AndroidBridge.installApk(apkFile.path);
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        try {
+          await sink?.close();
+        } catch (_) {}
+        try {
+          if (await tmpFile.exists()) await tmpFile.delete();
+        } catch (_) {}
+      } finally {
+        client.close(force: true);
+      }
+    }
+    if (lastErr != null) {
+      appUpdateStatus = '下载或安装失败：${_message(lastErr)}';
+    }
+    downloadingAppUpdate = false;
+    if (!_disposed) notifyListeners();
+  }
+
   Future<void> checkUpdates() async {
     if (Platform.isAndroid) {
       update = null;
@@ -2074,33 +2296,43 @@ class AppModel extends ChangeNotifier {
     return result.join('\n');
   }
 
-  static Future<bool> _isLoopbackPortFree(int port) async {
+  static Future<bool> _isLoopbackPortFree(int port, {bool checkUdp = false}) async {
     if (port <= 0) return true;
     try {
       final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, port);
       await s.close();
+      if (checkUdp) {
+        final u = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, port);
+        u.close();
+      }
       return true;
     } catch (_) {
       return false;
     }
   }
 
-  /// On Android, keep Kazenlo on its own dedicated loopback ports (17890/19090+)
-  /// instead of Clash's default 7890/7891/7892/9090 so Kazenlo NEVER collides with
-  /// or blocks FlClash / Clash Meta / other proxy apps on the same phone!
+  /// On Android, keep Kazenlo on its own dedicated loopback ports (17890/19090/11053+)
+  /// instead of Clash's default 7890/7891/7892/9090/1053/5353 so Kazenlo NEVER collides
+  /// with or blocks FlClash / Clash Meta / other proxy apps on the same phone!
   Future<String> _ensureFreeAndroidPorts(String yamlText) async {
     final used = <int>{};
-    Future<int> pickFree(int desired, String label) async {
+    Future<int> pickFree(int desired, String label, {bool checkUdp = false}) async {
       // Shift standard Clash/FlClash ports (+10000) on Android to guarantee zero
-      // port contention with FlClash or other proxy clients.
+      // port contention with FlClash or other proxy clients (including DNS 1053/5353).
       var target = desired;
       if (target == 7890 ||
           target == 7891 ||
           target == 7892 ||
-          target == 9090) {
+          target == 9090 ||
+          target == 1053 ||
+          target == 5353) {
         target = desired + 10000;
+      } else if (target == 53) {
+        target = 11053;
       }
-      if (target > 0 && !used.contains(target) && await _isLoopbackPortFree(target)) {
+      if (target > 0 &&
+          !used.contains(target) &&
+          await _isLoopbackPortFree(target, checkUdp: checkUdp)) {
         used.add(target);
         return target;
       }
@@ -2118,11 +2350,16 @@ class AppModel extends ChangeNotifier {
 
     final lines = const LineSplitter().convert(yamlText);
     final out = <String>[];
+    var inDns = false;
     for (final line in lines) {
       final trimmed = line.trim();
       final isTopLevel =
-          !line.startsWith(' ') && !line.startsWith('\t') && trimmed.isNotEmpty;
+          !line.startsWith(' ') &&
+          !line.startsWith('\t') &&
+          trimmed.isNotEmpty &&
+          !trimmed.startsWith('#');
       if (isTopLevel) {
+        inDns = trimmed == 'dns:';
         final portMatch = RegExp(
           r'^(mixed-port|socks-port|port)\s*:\s*(\d+)',
         ).firstMatch(trimmed);
@@ -2146,6 +2383,21 @@ class AppModel extends ChangeNotifier {
               : 9090;
           final nextPort = await pickFree(current, 'external-controller');
           out.add('external-controller: 127.0.0.1:$nextPort');
+          continue;
+        }
+      } else if (inDns && trimmed.startsWith('listen:')) {
+        final ind = _leadingIndent(line);
+        final listenMatch = RegExp(
+          r'^listen\s*:\s*["\x27]?([^"\x27#\s]+)["\x27]?',
+        ).firstMatch(trimmed);
+        if (listenMatch != null) {
+          final rawAddr = listenMatch.group(1)!;
+          final colon = rawAddr.lastIndexOf(':');
+          final current = colon >= 0
+              ? (int.tryParse(rawAddr.substring(colon + 1)) ?? 1053)
+              : 1053;
+          final nextPort = await pickFree(current, 'dns.listen', checkUdp: true);
+          out.add('${ind}listen: 127.0.0.1:$nextPort');
           continue;
         }
       }

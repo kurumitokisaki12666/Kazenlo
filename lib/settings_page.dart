@@ -148,6 +148,10 @@ class _SettingsPageState extends State<SettingsPage> {
                     const SizedBox(height: 14),
                     mobileCard,
                   ],
+                  if (Platform.isAndroid) ...[
+                    const SizedBox(height: 14),
+                    _buildAppUpdateCard(colors, theme),
+                  ],
                   const SizedBox(height: 14),
                   privCard,
                 ],
@@ -445,6 +449,110 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ],
             ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAppUpdateCard(Desk colors, TextTheme theme) {
+    final rel = model.appUpdate;
+    return Panel(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('软件更新', style: theme.titleMedium),
+                      const SizedBox(height: 3),
+                      Text(
+                        '当前版本 Kazenlo v${AppModel.appVersion}（Android arm64）',
+                        style: theme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+                OutlinedButton.icon(
+                  onPressed:
+                      model.checkingAppUpdate || model.downloadingAppUpdate
+                      ? null
+                      : () => unawaited(model.checkAppUpdate()),
+                  icon: model.checkingAppUpdate
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.system_update_rounded, size: 16),
+                  label: Text(model.checkingAppUpdate ? '检查中…' : '检查更新'),
+                ),
+              ],
+            ),
+            if (model.appUpdateStatus != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                model.appUpdateStatus!,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                  color: rel != null ? colors.accent : colors.muted,
+                ),
+              ),
+            ],
+            if (model.downloadingAppUpdate) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: LinearProgressIndicator(
+                  value: model.appUpdateProgress > 0
+                      ? model.appUpdateProgress
+                      : null,
+                  minHeight: 6,
+                  backgroundColor: colors.panelSubtle,
+                  color: colors.accent,
+                ),
+              ),
+            ],
+            if (rel != null) ...[
+              const SizedBox(height: 12),
+              if (rel.notes.isNotEmpty)
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: colors.panelSubtle,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: colors.line),
+                  ),
+                  child: Text(
+                    rel.notes.length > 360
+                        ? '${rel.notes.substring(0, 360)}…'
+                        : rel.notes,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 1.45,
+                      color: colors.inkSecondary,
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: model.downloadingAppUpdate
+                    ? null
+                    : () => unawaited(model.downloadAndInstallAppUpdate()),
+                icon: const Icon(Icons.download_rounded, size: 17),
+                label: Text(
+                  model.downloadingAppUpdate
+                      ? '下载中 ${(model.appUpdateProgress * 100).toStringAsFixed(0)}%'
+                      : '下载并安装 v${rel.version} APK',
+                ),
+              ),
+            ],
           ],
         ),
       ),

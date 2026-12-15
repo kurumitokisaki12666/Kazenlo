@@ -97,6 +97,14 @@ class AndroidBridge {
     return out;
   }
 
+  /// Launch Android's system package installer for a downloaded APK via FileProvider.
+  static Future<bool> installApk(String filePath) async {
+    final ok = await _channel.invokeMethod<bool>('installApk', {
+      'path': filePath,
+    });
+    return ok == true;
+  }
+
   /// Open a text config/backup file via Android Storage Access Framework.
   static Future<Map<String, String>?> pickOpenFileText() async {
     final res = await _channel.invokeMapMethod<String, dynamic>('pickOpenFile');

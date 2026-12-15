@@ -53,7 +53,14 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
     _ProbeTarget('Apple', 'http://captive.apple.com/hotspot-detect.html'),
   ];
 
-  // Speedtest state
+  static const _speedSources = [
+    ('Cloudflare 全球', 'https://speed.cloudflare.com/__down?bytes=25000000'),
+    ('CacheFly CDN', 'https://cachefly.cachefly.net/50mb.test'),
+    ('Hetzner EU', 'https://nbg1-speed.hetzner.com/100MB.bin'),
+  ];
+
+  // Speedtest state (4-thread concurrent streaming)
+  var _speedSourceIdx = 0;
   var _speedTesting = false;
   var _speedCancel = false;
   double _currentBps = 0;
@@ -62,7 +69,8 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
   double _progress = 0;
   int? _ttfbMs;
   String? _speedNote;
-  HttpClient? _speedClient;
+  final List<double> _speedBars = List<double>.filled(24, 0, growable: true);
+  final List<HttpClient> _speedClients = [];
 
   // Connectivity matrix state
   var _probingSites = false;
@@ -79,7 +87,10 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
   @override
   void dispose() {
     _speedCancel = true;
-    _speedClient?.close(force: true);
+    for (final c in _speedClients) {
+      c.close(force: true);
+    }
+    _speedClients.clear();
     super.dispose();
   }
 
@@ -110,10 +121,14 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
   Future<void> _runSpeedtest() async {
     if (_speedTesting) {
       _speedCancel = true;
-      _speedClient?.close(force: true);
+      for (final c in _speedClients) {
+        c.close(force: true);
+      }
+      _speedClients.clear();
       return;
     }
     final viaProxy = _proxyAddr != null;
+    final (srcName, srcUrl) = _speedSources[_speedSourceIdx];
     setState(() {
       _speedTesting = true;
       _speedCancel = false;
@@ -122,79 +137,103 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
       _avgBps = 0;
       _progress = 0;
       _ttfbMs = null;
+      _speedBars.fillRange(0, _speedBars.length, 0);
       _speedNote = viaProxy
-          ? '正在通过当前代理（$_proxyAddr）测速…'
-          : '内核未运行，正在测试直连带宽…';
+          ? '正在通过当前代理 4 线程测速（$srcName）…'
+          : '内核未运行，正在直连 4 线程测速（$srcName）…';
     });
 
-    const totalTarget = 12 * 1024 * 1024; // 12 MB
-    final client = _buildClient(
-      viaProxy: viaProxy,
-      timeout: const Duration(seconds: 12),
-    );
-    _speedClient = client;
+    const threads = 4;
+    const durationSecs = 10;
+    var totalRead = 0;
+    var windowRead = 0;
+    var firstByteRecorded = false;
+    final globalSw = Stopwatch()..start();
+    Stopwatch? dlSw;
+
+    final sampler = Timer.periodic(const Duration(milliseconds: 250), (_) {
+      if (_speedCancel || !mounted || dlSw == null) return;
+      final elapsedMs = dlSw!.elapsedMilliseconds;
+      final inst = windowRead / 0.25;
+      windowRead = 0;
+      final avg = elapsedMs > 0 ? totalRead / (elapsedMs / 1000.0) : 0.0;
+      setState(() {
+        _currentBps = inst;
+        if (inst > _peakBps) _peakBps = inst;
+        _avgBps = avg;
+        _progress = (elapsedMs / (durationSecs * 1000)).clamp(0.0, 1.0);
+        _speedBars.removeAt(0);
+        _speedBars.add(inst);
+      });
+      if (elapsedMs >= durationSecs * 1000) {
+        _speedCancel = true;
+        for (final c in _speedClients) {
+          c.close(force: true);
+        }
+      }
+    });
+
+    var anySuccess = false;
+    Object? lastErr;
+    Future<void> worker() async {
+      final client = _buildClient(
+        viaProxy: viaProxy,
+        timeout: const Duration(seconds: 10),
+      );
+      _speedClients.add(client);
+      try {
+        final req = await client
+            .getUrl(Uri.parse(srcUrl))
+            .timeout(const Duration(seconds: 10));
+        req.headers.set('User-Agent', 'Kazenlo/${AppModel.appVersion}');
+        final resp = await req.close().timeout(const Duration(seconds: 10));
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          throw FormatException('HTTP ${resp.statusCode}');
+        }
+        anySuccess = true;
+        if (!firstByteRecorded) {
+          firstByteRecorded = true;
+          dlSw = Stopwatch()..start();
+          if (mounted) {
+            setState(() => _ttfbMs = globalSw.elapsedMilliseconds);
+          }
+        }
+        await for (final chunk in resp.timeout(const Duration(seconds: 12))) {
+          if (_speedCancel || !mounted) break;
+          totalRead += chunk.length;
+          windowRead += chunk.length;
+        }
+      } catch (e) {
+        lastErr = e;
+      } finally {
+        client.close(force: true);
+      }
+    }
 
     try {
-      final sw = Stopwatch()..start();
-      final req = await client
-          .getUrl(Uri.parse('https://speed.cloudflare.com/__down?bytes=$totalTarget'))
-          .timeout(const Duration(seconds: 12));
-      req.headers.set('User-Agent', 'Kazenlo/${AppModel.appVersion}');
-      final resp = await req.close().timeout(const Duration(seconds: 12));
-      if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        throw FormatException('测速服务器返回 HTTP ${resp.statusCode}');
-      }
-      if (mounted) {
-        setState(() => _ttfbMs = sw.elapsedMilliseconds);
-      }
-      final dlSw = Stopwatch()..start();
-      var totalRead = 0;
-      var windowRead = 0;
-      var lastSampleMs = 0;
-
-      await for (final chunk in resp.timeout(const Duration(seconds: 12))) {
-        if (_speedCancel || !mounted) break;
-        totalRead += chunk.length;
-        windowRead += chunk.length;
-        final elapsedMs = dlSw.elapsedMilliseconds;
-        if (elapsedMs - lastSampleMs >= 200) {
-          final dt = (elapsedMs - lastSampleMs) / 1000.0;
-          final inst = dt > 0 ? windowRead / dt : 0.0;
-          final avg = elapsedMs > 0 ? totalRead / (elapsedMs / 1000.0) : 0.0;
-          windowRead = 0;
-          lastSampleMs = elapsedMs;
-          setState(() {
-            _currentBps = inst;
-            if (inst > _peakBps) _peakBps = inst;
-            _avgBps = avg;
-            _progress = (totalRead / totalTarget).clamp(0.0, 1.0);
-          });
-        }
-        if (dlSw.elapsed.inSeconds >= 10) break;
-      }
-
-      final secs = dlSw.elapsedMilliseconds / 1000.0;
+      await Future.wait(List.generate(threads, (_) => worker()));
+      final secs = (dlSw?.elapsedMilliseconds ?? 0) / 1000.0;
       final finalAvg = secs > 0 ? totalRead / secs : 0.0;
       if (mounted) {
         setState(() {
-          _avgBps = finalAvg;
-          if (finalAvg > _peakBps) _peakBps = finalAvg;
-          _currentBps = finalAvg;
-          _progress = _speedCancel ? _progress : 1.0;
-          _speedNote = _speedCancel
-              ? '已手动停止测速'
-              : '测速完成 · 共下载 ${(totalRead / (1024 * 1024)).toStringAsFixed(1)} MB（${_fmtMbps(finalAvg)}）';
-        });
-      }
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _speedNote = _speedCancel ? '已停止测速' : '测速失败：$e';
+          if (!anySuccess && totalRead == 0) {
+            _speedNote = '测速失败：${lastErr ?? "无法连接测速节点"}（可切换上方测速源重试）';
+          } else {
+            _avgBps = finalAvg;
+            if (finalAvg > _peakBps) _peakBps = finalAvg;
+            _currentBps = finalAvg;
+            _progress = 1.0;
+            _speedNote =
+                '测速完成（$srcName · 4 线程）· 共下载 ${(totalRead / (1024 * 1024)).toStringAsFixed(1)} MB（${_fmtMbps(finalAvg)}）';
+          }
         });
       }
     } finally {
-      client.close(force: true);
-      _speedClient = null;
+      sampler.cancel();
+      for (final c in _speedClients) {
+        c.close(force: true);
+      }
+      _speedClients.clear();
       if (mounted) {
         setState(() => _speedTesting = false);
       }
@@ -371,7 +410,52 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 14),
+                    const SizedBox(height: 10),
+                    // Selectable multi-CDN speedtest source pills
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (var i = 0; i < _speedSources.length; i++)
+                          GestureDetector(
+                            onTap: _speedTesting
+                                ? null
+                                : () => setState(() => _speedSourceIdx = i),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: _speedSourceIdx == i
+                                    ? colors.accent.withValues(
+                                        alpha: colors.isDark ? 0.22 : 0.14,
+                                      )
+                                    : colors.panelSubtle,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: _speedSourceIdx == i
+                                      ? colors.accent
+                                      : colors.line,
+                                ),
+                              ),
+                              child: Text(
+                                _speedSources[i].$1,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: _speedSourceIdx == i
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: _speedSourceIdx == i
+                                      ? colors.accent
+                                      : colors.muted,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
                     Row(
                       crossAxisAlignment: CrossAxisAlignment.baseline,
                       textBaseline: TextBaseline.alphabetic,
@@ -398,13 +482,44 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
                       ],
                     ),
                     const SizedBox(height: 10),
+                    // 24-bar live throughput meter
+                    SizedBox(
+                      height: 40,
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          for (final v in _speedBars)
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 1.5,
+                                ),
+                                child: FractionallySizedBox(
+                                  heightFactor: _peakBps > 0
+                                      ? (v / _peakBps).clamp(0.08, 1.0)
+                                      : 0.08,
+                                  child: DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color: v > 0
+                                          ? colors.accent.withValues(alpha: 0.85)
+                                          : colors.line,
+                                      borderRadius: BorderRadius.circular(3),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(999),
                       child: LinearProgressIndicator(
                         value: _speedTesting
                             ? (_progress > 0 ? _progress : null)
                             : _progress,
-                        minHeight: 6,
+                        minHeight: 5,
                         backgroundColor: colors.panelSubtle,
                       ),
                     ),

@@ -8,10 +8,11 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.IpPrefix
 import android.net.LocalServerSocket
-import android.net.ProxyInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.Process
+import java.io.File
 import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -81,7 +82,7 @@ class KazenloVpnService : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || intent.action == ACTION_STOP) {
-            stopVpn()
+            stopVpn(killCore = intent?.action == ACTION_STOP)
             return START_NOT_STICKY
         }
         activeInstance = this
@@ -174,9 +175,9 @@ class KazenloVpnService : VpnService() {
             }
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mixedPort > 0) {
-            builder.setHttpProxy(ProxyInfo.buildDirectProxy("127.0.0.1", mixedPort))
-        }
+        // Do NOT call builder.setHttpProxy(): AvenRoute's L3 TUN already captures
+        // all TCP/UDP/DNS traffic natively, and setHttpProxy on MIUI/HyperOS/Android 10+
+        // can linger or conflict with other proxy clients after disconnect.
 
         val pfd = try {
             builder.establish()
@@ -305,8 +306,33 @@ class KazenloVpnService : VpnService() {
         acceptThread = null
     }
 
-    private fun stopVpn() {
+    private fun killCoreProcessFromPidFile() {
+        try {
+            val pidFile = File(filesDir, "core.pid")
+            if (pidFile.exists()) {
+                val raw = pidFile.readText().trim()
+                val corePid = raw.toIntOrNull()
+                if (corePid != null && corePid > 1 && corePid != Process.myPid()) {
+                    try {
+                        Process.sendSignal(corePid, 15) // SIGTERM
+                    } catch (_: Exception) {
+                    }
+                }
+                pidFile.delete()
+            }
+            val sessionFile = File(filesDir, "core_session.json")
+            if (sessionFile.exists()) {
+                sessionFile.delete()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopVpn(killCore: Boolean = false) {
         stopVpnInternal()
+        if (killCore) {
+            killCoreProcessFromPidFile()
+        }
         if (activeInstance === this) {
             activeInstance = null
         }
@@ -320,7 +346,9 @@ class KazenloVpnService : VpnService() {
     }
 
     override fun onRevoke() {
-        stopVpn()
+        // Another VPN app (e.g. FlClash) took over: immediately release TUN AND
+        // stop libavenroute.so so zero sockets or DNS ports linger.
+        stopVpn(killCore = true)
         super.onRevoke()
     }
 
