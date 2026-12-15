@@ -381,21 +381,19 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       ),
                     ],
                   ),
-                  // Floating Real Liquid Glass Bottom Dock (BackdropFilter + specular rim)
+                  // Floating True Liquid Glass Bottom Dock (no RepaintBoundary blocking BackdropFilter)
                   Positioned(
-                    left: 14,
-                    right: 14,
-                    bottom: mediaPad.bottom + 12,
+                    left: 16,
+                    right: 16,
+                    bottom: mediaPad.bottom + 14,
                     child: Center(
-                      child: RepaintBoundary(
-                        child: _LiquidGlassDock(
-                          items: dockItems,
-                          current: effectiveDest,
-                          hasLogError: hasError,
-                          useBlur: widget.model.liquidGlassBlur,
-                          maxWidth: constraints.maxWidth - 28,
-                          onSelect: visit,
-                        ),
+                      child: _LiquidGlassDock(
+                        items: dockItems,
+                        current: effectiveDest,
+                        hasLogError: hasError,
+                        useBlur: widget.model.liquidGlassBlur,
+                        maxWidth: constraints.maxWidth - 32,
+                        onSelect: visit,
                       ),
                     ),
                   ),
@@ -566,10 +564,10 @@ class _LiquidGlassDock extends StatelessWidget {
       height: dockHeight,
       child: Stack(
         children: [
-          // Smooth sliding liquid-glass selection capsule
+          // Spring-sliding Liquid Glass active droplet pill
           AnimatedAlign(
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutCubic,
+            duration: const Duration(milliseconds: 300),
+            curve: Curves.easeOutBack,
             alignment: Alignment(alignX, 0),
             child: Container(
               width: slotWidth,
@@ -581,33 +579,33 @@ class _LiquidGlassDock extends StatelessWidget {
                   end: Alignment.bottomCenter,
                   colors: colors.isDark
                       ? [
-                          Colors.white.withValues(alpha: 0.16),
-                          Colors.white.withValues(alpha: 0.08),
+                          Colors.white.withValues(alpha: 0.22),
+                          Colors.white.withValues(alpha: 0.10),
                         ]
                       : [
-                          Colors.white.withValues(alpha: 0.92),
-                          Colors.white.withValues(alpha: 0.68),
+                          const Color(0xFFE6F0FF).withValues(alpha: 0.88),
+                          const Color(0xFFDCEAFF).withValues(alpha: 0.72),
                         ],
                 ),
                 border: Border.all(
                   color: colors.isDark
-                      ? Colors.white.withValues(alpha: 0.22)
+                      ? Colors.white.withValues(alpha: 0.30)
                       : Colors.white.withValues(alpha: 0.95),
-                  width: 0.9,
+                  width: 1.0,
                 ),
                 boxShadow: colors.isDark
-                    ? const [
+                    ? [
                         BoxShadow(
-                          color: Color(0x45000000),
+                          color: Colors.black.withValues(alpha: 0.28),
                           blurRadius: 10,
-                          offset: Offset(0, 2),
+                          offset: const Offset(0, 2),
                         ),
                       ]
-                    : const [
+                    : [
                         BoxShadow(
-                          color: Color(0x160f172a),
-                          blurRadius: 10,
-                          offset: Offset(0, 2),
+                          color: colors.accent.withValues(alpha: 0.14),
+                          blurRadius: 12,
+                          offset: const Offset(0, 2),
                         ),
                       ],
               ),
@@ -633,31 +631,34 @@ class _LiquidGlassDock extends StatelessWidget {
       ),
     );
 
+    // True crystal-clear Liquid Glass: low-opacity glass tint so underlying icons,
+    // flags, and cards visibly blur and refract right through the floating capsule.
     final dockBody = Container(
       width: dockWidth,
-      height: dockHeight + 10,
-      padding: const EdgeInsets.all(5),
+      height: dockHeight + 12,
+      padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
-        // Real Liquid Glass translucent sheen + crisp specular rim
         gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
           colors: colors.isDark
               ? [
-                  Color.fromRGBO(28, 36, 48, useBlur ? 0.68 : 0.92),
-                  Color.fromRGBO(16, 21, 30, useBlur ? 0.62 : 0.90),
+                  Colors.white.withValues(alpha: useBlur ? 0.14 : 0.18),
+                  Color.fromRGBO(18, 24, 36, useBlur ? 0.34 : 0.86),
+                  Colors.white.withValues(alpha: useBlur ? 0.06 : 0.08),
                 ]
               : [
-                  Color.fromRGBO(255, 255, 255, useBlur ? 0.72 : 0.94),
-                  Color.fromRGBO(244, 247, 252, useBlur ? 0.62 : 0.90),
+                  Colors.white.withValues(alpha: useBlur ? 0.62 : 0.94),
+                  Colors.white.withValues(alpha: useBlur ? 0.42 : 0.88),
+                  const Color(0xFFEAF1FB).withValues(alpha: useBlur ? 0.48 : 0.92),
                 ],
         ),
         border: Border.all(
           color: colors.isDark
-              ? Colors.white.withValues(alpha: 0.16)
-              : Colors.white.withValues(alpha: 0.85),
-          width: 1.0,
+              ? Colors.white.withValues(alpha: 0.24)
+              : Colors.white.withValues(alpha: 0.92),
+          width: 1.2,
         ),
       ),
       child: scrollable
@@ -672,23 +673,31 @@ class _LiquidGlassDock extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
         boxShadow: colors.isDark
-            ? const [
+            ? [
                 BoxShadow(
-                  color: Color(0x75000000),
-                  blurRadius: 30,
-                  offset: Offset(0, 12),
+                  color: Colors.black.withValues(alpha: 0.48),
+                  blurRadius: 28,
+                  spreadRadius: -2,
+                  offset: const Offset(0, 12),
+                ),
+                BoxShadow(
+                  color: Colors.white.withValues(alpha: 0.06),
+                  blurRadius: 1,
+                  spreadRadius: 0.5,
+                  offset: const Offset(0, -0.5),
                 ),
               ]
-            : const [
+            : [
                 BoxShadow(
-                  color: Color(0x1f0f172a),
-                  blurRadius: 26,
-                  offset: Offset(0, 10),
+                  color: const Color(0x220f172a),
+                  blurRadius: 28,
+                  spreadRadius: -4,
+                  offset: const Offset(0, 12),
                 ),
-                BoxShadow(
+                const BoxShadow(
                   color: Color(0x0d0f172a),
-                  blurRadius: 4,
-                  offset: Offset(0, 1),
+                  blurRadius: 6,
+                  offset: Offset(0, 2),
                 ),
               ],
       ),
@@ -696,7 +705,7 @@ class _LiquidGlassDock extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
         child: useBlur
             ? BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
                 child: dockBody,
               )
             : dockBody,

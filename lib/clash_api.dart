@@ -7,6 +7,7 @@ class ProxyNodeInfo {
     required this.type,
     required this.delayMs,
     this.now,
+    this.icon,
     this.all = const [],
   });
 
@@ -14,6 +15,7 @@ class ProxyNodeInfo {
   final String type;
   final int? delayMs;
   final String? now;
+  final String? icon;
   final List<String> all;
 
   bool get isGroup => all.isNotEmpty;
@@ -272,6 +274,7 @@ class ClashApiClient {
         type: (map['type'] ?? 'Unknown').toString(),
         delayMs: delay,
         now: map['now']?.toString(),
+        icon: map['icon']?.toString(),
         all: all,
       );
     }

@@ -107,7 +107,11 @@ class CoreProcess {
       final process = await Process.start(
         executable.path,
         [snapshot.path],
-        workingDirectory: executable.parent.path,
+        // On Android, nativeLibDir is read-only; use writable app filesDir so
+        // AvenRoute caches rule-providers & proxy-providers on disk (10x faster startup!).
+        workingDirectory: Platform.isAndroid
+            ? snapshot.parent.path
+            : executable.parent.path,
         environment: {
           'AVENROUTE_STOP_FILE': stopFile.path,
           ...?extraEnvironment,

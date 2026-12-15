@@ -105,9 +105,9 @@ class KazenloVpnService : VpnService() {
         val builder = Builder()
             .setSession("Kazenlo")
             .setMtu(mtu)
-            .addAddress("198.18.0.2", 30)
+            .addAddress("198.19.254.2", 30)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer("198.18.0.1")
+            .addDnsServer("198.19.254.1")
             .addDnsServer("223.5.5.5")
 
         if (bypassLan && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

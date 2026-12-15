@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 class Desk {
@@ -214,8 +216,10 @@ class Desk {
       scaffoldBackgroundColor: colors.canvas,
       canvasColor: colors.panelSolid,
       cardColor: colors.panelSolid,
-      fontFamily: 'Segoe UI',
-      fontFamilyFallback: const ['Microsoft YaHei UI', 'Microsoft YaHei'],
+      fontFamily: Platform.isWindows ? 'Segoe UI' : null,
+      fontFamilyFallback: Platform.isWindows
+          ? const ['Microsoft YaHei UI', 'Segoe UI Emoji']
+          : const ['Noto Color Emoji', 'Roboto', 'Noto Sans CJK SC'],
       focusColor: colors.accent.withValues(alpha: 0.18),
       hoverColor: colors.panelHover,
       splashFactory: NoSplash.splashFactory,

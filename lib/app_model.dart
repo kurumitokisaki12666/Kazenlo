@@ -38,7 +38,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.3.8';
+  static const appVersion = '0.3.9';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -902,6 +902,7 @@ class AppModel extends ChangeNotifier {
           type: prevNode.type,
           delayMs: prevNode.delayMs,
           now: memberName,
+          icon: prevNode.icon,
           all: prevNode.all,
         ),
       };

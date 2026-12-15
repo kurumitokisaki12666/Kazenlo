@@ -1,8 +1,11 @@
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'app_model.dart';
 import 'clash_api.dart';
 import 'main.dart' show Destination;
+import 'mobile_proxies.dart';
 import 'theme.dart';
 
 class ProxiesPage extends StatefulWidget {
@@ -23,6 +26,9 @@ class _ProxiesPageState extends State<ProxiesPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (Platform.isAndroid) {
+      return MobileProxiesPage(model, widget.visit);
+    }
     final theme = Theme.of(context).textTheme;
     final colors = Desk.of(context);
     final groups = model.proxyGroups;
