@@ -367,48 +367,6 @@ class _SettingsPageState extends State<SettingsPage> {
               enabled: !model.busy,
               onChanged: (v) => unawaited(model.setAllowLan(v)),
             ),
-            if (Platform.isAndroid) ...[
-              _SettingToggleRow(
-                title: '隐藏后台任务卡片（后台运行）',
-                subtitle: '从 Android 最近任务中隐藏 Kazenlo，防止一键清理或误划杀死内核',
-                value: model.excludeFromRecents,
-                enabled: true,
-                onChanged: (v) => unawaited(model.setExcludeFromRecents(v)),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '分应用绕过 VPN（游戏直连）',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: colors.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          model.bypassApps.isEmpty
-                              ? '未排除应用（勾选国服游戏可 0 延迟原生直连，不经 TUN）'
-                              : '已排除 ${model.bypassApps.length} 个应用直连绕过 VPN',
-                          style: theme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  OutlinedButton(
-                    onPressed: () => unawaited(_openBypassAppsPicker(context)),
-                    child: const Text('选择应用'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-            ],
             if (!Platform.isAndroid) ...[
               const Divider(height: 24),
               Row(

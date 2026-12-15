@@ -38,7 +38,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.3.6';
+  static const appVersion = '0.3.7';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -1448,6 +1448,9 @@ class AppModel extends ChangeNotifier {
     }
     if (Platform.isAndroid) {
       await _cleanupStaleAndroidCore();
+      if (parsed.isYaml) {
+        launchText = await _ensureFreeAndroidPorts(launchText);
+      }
     }
     final snapshot = File(p.join(data.path, 'running-$pid.$ext'));
     await snapshot.writeAsString(launchText, flush: true);
@@ -1818,6 +1821,77 @@ class AppModel extends ChangeNotifier {
         ..add('    - 8.8.8.8');
     }
     return result.join('\n');
+  }
+
+  static Future<bool> _isLoopbackPortFree(int port) async {
+    if (port <= 0) return true;
+    try {
+      final s = await ServerSocket.bind(InternetAddress.loopbackIPv4, port);
+      await s.close();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// On Android, if another proxy app (e.g. FlClash) or stale socket occupies
+  /// 7890/7891/7892/9090, automatically reallocate free loopback ports so
+  /// AvenRoute NEVER fails with "端口 7890 已被占用".
+  Future<String> _ensureFreeAndroidPorts(String yamlText) async {
+    final used = <int>{};
+    Future<int> pickFree(int desired, String label) async {
+      if (desired > 0 && !used.contains(desired) && await _isLoopbackPortFree(desired)) {
+        used.add(desired);
+        return desired;
+      }
+      var free = await _allocateFreePort();
+      while (used.contains(free)) {
+        free = await _allocateFreePort();
+      }
+      used.add(free);
+      _log(
+        LogSource.system,
+        '$label 端口 $desired 已被其他程序占用，已自动切换至空闲端口 $free。',
+      );
+      return free;
+    }
+
+    final lines = const LineSplitter().convert(yamlText);
+    final out = <String>[];
+    for (final line in lines) {
+      final trimmed = line.trim();
+      final isTopLevel =
+          !line.startsWith(' ') && !line.startsWith('\t') && trimmed.isNotEmpty;
+      if (isTopLevel) {
+        final portMatch = RegExp(
+          r'^(mixed-port|socks-port|port)\s*:\s*(\d+)',
+        ).firstMatch(trimmed);
+        if (portMatch != null) {
+          final key = portMatch.group(1)!;
+          final current = int.tryParse(portMatch.group(2)!) ?? 0;
+          if (current > 0) {
+            final nextPort = await pickFree(current, key);
+            out.add('$key: $nextPort');
+            continue;
+          }
+        }
+        final ctrlMatch = RegExp(
+          r'^external-controller\s*:\s*["\x27]?([^"\x27#\s]+)["\x27]?',
+        ).firstMatch(trimmed);
+        if (ctrlMatch != null) {
+          final rawAddr = ctrlMatch.group(1)!;
+          final colon = rawAddr.lastIndexOf(':');
+          final current = colon >= 0
+              ? (int.tryParse(rawAddr.substring(colon + 1)) ?? 9090)
+              : 9090;
+          final nextPort = await pickFree(current, 'external-controller');
+          out.add('external-controller: 127.0.0.1:$nextPort');
+          continue;
+        }
+      }
+      out.add(line);
+    }
+    return out.join('\n');
   }
 
   Future<void> _cleanupStaleAndroidCore() async {

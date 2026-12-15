@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_model.dart';
 import 'core_process.dart';
 import 'main.dart' show Destination;
+import 'mobile_overview.dart';
 import 'motion_widgets.dart';
 import 'theme.dart';
 
@@ -142,6 +143,9 @@ class _OverviewState extends State<Overview> {
 
   @override
   Widget build(BuildContext context) {
+    if (Platform.isAndroid) {
+      return MobileOverview(model, widget.visit);
+    }
     final core = model.core;
     final colors = Desk.of(context);
     final theme = Theme.of(context).textTheme;
