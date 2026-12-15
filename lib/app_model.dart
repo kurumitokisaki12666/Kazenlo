@@ -38,7 +38,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.4.0';
+  static const appVersion = '0.4.1';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -1518,22 +1518,21 @@ class AppModel extends ChangeNotifier {
     var launchText = parsed.isYaml
         ? await _prepareYamlForLaunch(profile.text, parsed)
         : profile.text;
-    final useAndroidTun =
-        Platform.isAndroid && (androidL3Tun ?? wantSystemProxy);
-    Map<String, String>? extraEnv;
+    // On Android, L3 TUN is ALWAYS attached dynamically via POST /tun/attach
+    // with KazenloVpnService's unique per-session abstract socket, so never
+    // enable static startup TUN or legacy @kazenlo_tun_fd during _launch().
     if (Platform.isAndroid && parsed.isYaml) {
       launchText = _prepareAndroidRuntimeYaml(
         launchText,
-        enableTun: useAndroidTun,
+        enableTun: false,
       );
-      if (useAndroidTun) {
-        extraEnv = const {'AVENROUTE_TUN_FD_SOCK': AndroidBridge.tunFdSocketSpec};
-      }
     }
+    var effectiveParsed = parsed;
     if (Platform.isAndroid) {
       await _cleanupStaleAndroidCore();
       if (parsed.isYaml) {
         launchText = await _ensureFreeAndroidPorts(launchText);
+        effectiveParsed = ParsedConfig.fromMap(native.parse(launchText));
       }
     }
     final snapshot = File(p.join(data.path, 'running-$pid.$ext'));
@@ -1543,8 +1542,7 @@ class AppModel extends ChangeNotifier {
         _executable(version),
         snapshot,
         version,
-        parsed,
-        extraEnvironment: extraEnv,
+        effectiveParsed,
       );
       if (Platform.isAndroid && core.pid != null) {
         try {
@@ -1635,7 +1633,14 @@ class AppModel extends ChangeNotifier {
         }
         if (!wasRunning && !autoStart) await core.stop();
       }
-      if (!hot && keepSysProxy && running) _restoreSystemProxy();
+      if (!hot && keepSysProxy && running) {
+        if (Platform.isAndroid) {
+          systemProxy = true;
+          await _reapplyAndroidVpnIfActive('内核重载后恢复 TUN');
+        } else {
+          _restoreSystemProxy();
+        }
+      }
       await _persist(
         applied: candidate,
         saved: library == null ? null : candidate,
@@ -2036,7 +2041,7 @@ class AppModel extends ChangeNotifier {
 
   Future<void> _reapplyAndroidVpnIfActive(String reason) async {
     if (!Platform.isAndroid || !systemProxy) return;
-    final port = _parsePort(core.systemProxyAddress) ?? 7890;
+    final port = _parsePort(core.systemProxyAddress) ?? 17890;
     try {
       await _api?.detachAndroidTun();
       final res = await AndroidBridge.startVpn(

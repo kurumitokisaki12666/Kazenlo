@@ -1741,10 +1741,10 @@ class _Lens extends StatelessWidget {
   Widget build(BuildContext context) {
     final colorScheme = context.colorScheme;
     final lifted = lift.clamp(0.0, 1.0);
-    final tone = colorScheme.brightness == Brightness.dark ? 4.0 : 90.0;
-    final secondary = Hct.fromInt(colorScheme.secondary.toARGB32());
-    final hct = Hct.from(secondary.hue, secondary.chroma, tone);
-    final platter = Color(hct.toInt()).withValues(alpha: 0.85);
+    final dark = colorScheme.brightness == Brightness.dark;
+    final platter = dark
+        ? colorScheme.primary.withValues(alpha: 0.20)
+        : colorScheme.primary.withValues(alpha: 0.12);
     return PositionedDirectional(
       start: rect.left,
       top: rect.top,

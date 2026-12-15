@@ -236,6 +236,21 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           final prismScheme = prism.ColorScheme.fromSeed(
             seedColor: colors.accent,
             brightness: isDark ? Brightness.dark : Brightness.light,
+          ).copyWith(
+            primary: colors.accent,
+            secondary: colors.accent,
+            surface: colors.canvas,
+            surfaceContainerLowest: colors.canvas,
+            surfaceContainerLow: isDark
+                ? const Color(0xFF101520)
+                : const Color(0xFFF7F9FD),
+            surfaceContainer: colors.panelSolid,
+            surfaceContainerHigh: colors.panelSubtle,
+            surfaceContainerHighest: colors.panelHover,
+            onSurface: colors.ink,
+            onSurfaceVariant: colors.muted,
+            outline: colors.lineStrong,
+            outlineVariant: colors.line,
           );
           final prismTheme = prism.ThemeData(
             colorScheme: prismScheme,

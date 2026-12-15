@@ -127,51 +127,54 @@ class LiquidGlassStyle {
   factory LiquidGlassStyle.regular(ColorScheme colorScheme) {
     final dark = colorScheme.brightness == Brightness.dark;
     return dark
-        ? LiquidGlassStyle(
-            tint: _darkGlassTint(colorScheme).withValues(alpha: 0.62),
-            contrast: -0.4,
-            saturation: 2.84,
-            rim: 0.28,
-            rimWidth: 1.2,
-            rimTail: 0.17,
+        ? const LiquidGlassStyle(
+            tint: Color(0x78182236),
+            contrast: -0.35,
+            saturation: 2.2,
+            rim: 0.30,
+            rimWidth: 1.15,
+            rimTail: 0.16,
             rimFocus: 1,
-            rimAdded: 0.38,
-            hairlineSide: 0.75,
+            rimAdded: 0.34,
+            hairlineSide: 0.65,
           )
         : const LiquidGlassStyle(
-            tint: Color(0x8AFDFDFD),
-            contrast: 0.4,
-            saturation: 2.08,
+            tint: Color(0x94FAFCFF),
+            contrast: 0.35,
+            saturation: 1.95,
             rim: 0.28,
-            rimWidth: 1.2,
-            rimTail: 0.17,
+            rimWidth: 1.15,
+            rimTail: 0.16,
             rimFocus: 1,
-            rimAdded: 0.38,
-            hairline: 0.25,
-            hairlineSide: 0.75,
+            rimAdded: 0.36,
+            hairline: 0.22,
+            hairlineSide: 0.65,
           );
   }
 
   factory LiquidGlassStyle.pill(ColorScheme colorScheme) {
     final dark = colorScheme.brightness == Brightness.dark;
     return dark
-        ? LiquidGlassStyle(
-            tint: _darkGlassTint(colorScheme).withValues(alpha: 0.48),
-            contrast: -0.4,
+        ? const LiquidGlassStyle(
+            tint: Color(0x6E151E30),
+            contrast: -0.32,
             blur: 0,
-            haze: 0.72,
-            hazeBlur: 15.6,
-            saturation: 1.925,
-            rim: 0.35,
+            haze: 0.68,
+            hazeBlur: 16.0,
+            saturation: 1.95,
+            rim: 0.36,
+            hairline: 0.22,
+            hairlineSide: 0.55,
           )
         : const LiquidGlassStyle(
-            tint: Color(0x93F4F4F4),
-            contrast: 0.4,
+            tint: Color(0x9CF7FAFF),
+            contrast: 0.36,
             blur: 0,
-            haze: 0.72,
+            haze: 0.68,
             hazeBlur: 15.6,
-            saturation: 2.1,
-            hairline: 0.35,
+            saturation: 1.95,
+            rim: 0.32,
+            hairline: 0.28,
           );
   }
 

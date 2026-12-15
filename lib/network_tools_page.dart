@@ -255,36 +255,58 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
   }
 
   Future<Map<String, String>?> _fetchIpInfo({required bool viaProxy}) async {
-    final client = _buildClient(
-      viaProxy: viaProxy,
-      timeout: const Duration(seconds: 7),
-    );
-    final sw = Stopwatch()..start();
-    try {
-      final req = await client
-          .getUrl(Uri.parse('http://ip-api.com/json/?lang=zh-CN'))
-          .timeout(const Duration(seconds: 7));
-      final resp = await req.close().timeout(const Duration(seconds: 7));
-      final body = await resp.transform(utf8.decoder).join().timeout(const Duration(seconds: 5));
-      final data = jsonDecode(body) as Map<String, dynamic>;
-      final ip = (data['query'] ?? '').toString();
-      final loc = [
-        data['country'],
-        data['regionName'],
-        data['city'],
-      ].where((e) => e != null && e.toString().isNotEmpty).join(' · ');
-      final isp = (data['isp'] ?? data['org'] ?? '').toString();
-      return {
-        'ip': ip,
-        'loc': loc.isEmpty ? '未知地区' : loc,
-        'isp': isp,
-        'ms': '${sw.elapsedMilliseconds} ms',
-      };
-    } catch (_) {
-      return null;
-    } finally {
-      client.close(force: true);
+    final endpoints = [
+      'https://ipwho.is/',
+      'https://api.ip.sb/geoip',
+    ];
+    for (final url in endpoints) {
+      final client = _buildClient(
+        viaProxy: viaProxy,
+        timeout: const Duration(seconds: 7),
+      );
+      final sw = Stopwatch()..start();
+      try {
+        final req = await client
+            .getUrl(Uri.parse(url))
+            .timeout(const Duration(seconds: 7));
+        req.headers.set('User-Agent', 'Kazenlo/${AppModel.appVersion}');
+        final resp = await req.close().timeout(const Duration(seconds: 7));
+        if (resp.statusCode < 200 || resp.statusCode >= 300) continue;
+        final body = await resp
+            .transform(utf8.decoder)
+            .join()
+            .timeout(const Duration(seconds: 5));
+        final data = jsonDecode(body) as Map<String, dynamic>;
+        final ip = (data['ip'] ?? data['query'] ?? '').toString();
+        if (ip.isEmpty) continue;
+        final conn = data['connection'] is Map
+            ? data['connection'] as Map<String, dynamic>
+            : null;
+        final loc = [
+          data['country'],
+          data['region'] ?? data['regionName'],
+          data['city'],
+        ].where((e) => e != null && e.toString().isNotEmpty).join(' · ');
+        final isp = (conn?['isp'] ??
+                conn?['org'] ??
+                data['isp'] ??
+                data['organization'] ??
+                data['org'] ??
+                '')
+            .toString();
+        return {
+          'ip': ip,
+          'loc': loc.isEmpty ? '未知地区' : loc,
+          'isp': isp,
+          'ms': '${sw.elapsedMilliseconds} ms',
+        };
+      } catch (_) {
+        // try next HTTPS endpoint
+      } finally {
+        client.close(force: true);
+      }
     }
+    return null;
   }
 
   Future<void> _runIpCheck() async {
@@ -293,8 +315,9 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
       _checkingIp = true;
       _ipError = null;
     });
+    final hasProxy = _proxyAddr != null;
     final results = await Future.wait([
-      _fetchIpInfo(viaProxy: _proxyAddr != null),
+      hasProxy ? _fetchIpInfo(viaProxy: true) : Future<Map<String, String>?>.value(null),
       _fetchIpInfo(viaProxy: false),
     ]);
     if (!mounted) return;
