@@ -56,7 +56,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.4.4';
+  static const appVersion = '0.4.5';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -1257,12 +1257,28 @@ class AppModel extends ChangeNotifier {
     final nextList = profiles.where((item) => item.id != id).toList();
     if (activeProfileId == id) {
       final fallback = nextList.firstOrNull;
+      if (fallback == null && Platform.isAndroid && systemProxy) {
+        // No subscriptions left: disconnect VPN cleanly so the phone returns to
+        // normal direct internet instead of sitting on a 0-node default.yaml VPN.
+        wantSystemProxy = false;
+        systemProxy = false;
+        try {
+          await _api?.detachAndroidTun();
+        } catch (_) {}
+        core.tunDevice = null;
+        await AndroidBridge.stopVpn();
+      }
       await _applyProfileInternal(
         fallback?.toProfile() ?? exampleYaml,
         library: nextList,
         targetId: fallback?.id,
       );
       if (applyFailure != null) return;
+      _selections.remove(id);
+      configurationMessage = fallback == null
+          ? '已删除最后一个订阅，已自动断开 VPN（请导入新订阅后再开启）。'
+          : '已删除配置并自动切换至「${fallback.name}」。';
+      return;
     } else {
       await _persist(profiles: nextList);
       profiles = nextList;
@@ -1327,7 +1343,7 @@ class AppModel extends ChangeNotifier {
     String? customName,
     bool applyNow = true,
   }) => _operation(() async {
-    final trimmed = url.trim();
+    final trimmed = url.trim().replaceFirst(RegExp(r'[；;。，,、\s]+$'), '');
     configurationMessage = '正在拉取订阅…';
     proxyMessage = configurationMessage;
     notifyListeners();
@@ -1762,9 +1778,18 @@ class AppModel extends ChangeNotifier {
       if (Platform.isAndroid) {
         // On Android, keep the core resident and hot-swap the router in-place
         // (ignores port/redir differences instead of killing/restarting the core).
-        await api.reloadHot(snapshot.path);
-        if (api != _controller) throw StateError('切换期间内核已退出。');
-        return true;
+        try {
+          await api.reloadHot(snapshot.path);
+          if (api != _controller) throw StateError('切换期间内核已退出。');
+          return true;
+        } catch (err) {
+          final msg = _message(err).toLowerCase();
+          if (msg.contains('requires a restart')) {
+            _log(LogSource.system, '热重载提示需要重启内核（${_message(err)}），正在自动平滑重启切换…');
+            return false;
+          }
+          rethrow;
+        }
       }
       final switched = await api.reloadCompatible(snapshot.path);
       if (api != _controller) throw StateError('切换期间内核已退出。');

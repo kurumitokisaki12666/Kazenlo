@@ -23,7 +23,9 @@ class SubscriptionFetcher {
     String rawUrl, {
     int? localProxyPort,
   }) async {
-    final trimmed = rawUrl.trim();
+    var trimmed = rawUrl.trim();
+    // Strip accidental trailing Chinese/ASCII punctuation when users paste from chat
+    trimmed = trimmed.replaceFirst(RegExp(r'[；;。，,、\s]+$'), '');
     final uri = Uri.tryParse(trimmed);
     if (uri == null ||
         (uri.scheme != 'http' && uri.scheme != 'https') ||
