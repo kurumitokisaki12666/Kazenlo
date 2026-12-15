@@ -38,7 +38,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.4.2';
+  static const appVersion = '0.4.3';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -130,6 +130,8 @@ class AppModel extends ChangeNotifier {
   Map<String, int?> liveDelays = {};
   Map<String, String> liveDelayErrors = {};
   var testingDelays = false;
+  String? testingGroupName;
+  final Set<String> testingNodes = {};
   TrafficSnapshot traffic = const TrafficSnapshot(
     uploadTotal: 0,
     downloadTotal: 0,
@@ -902,31 +904,51 @@ class AppModel extends ChangeNotifier {
     }
   });
 
+  static String _leadingIndent(String line) {
+    final trimmedLen = line.trimLeft().length;
+    return line.substring(0, line.length - trimmedLen);
+  }
+
   static String _setYamlTunEnable(String yamlText, bool enable) {
     final lines = const LineSplitter().convert(yamlText);
     final out = <String>[];
     var inTun = false;
     var replacedEnable = false;
+    var tunIndent = '  ';
+    var sawTunChild = false;
     for (final line in lines) {
       final trimmed = line.trim();
-      if (!line.startsWith(' ') &&
+      final isTopLevel =
+          !line.startsWith(' ') &&
           !line.startsWith('\t') &&
-          trimmed.isNotEmpty) {
+          trimmed.isNotEmpty &&
+          !trimmed.startsWith('#');
+      if (isTopLevel) {
         if (inTun && !replacedEnable) {
-          out.add('  enable: $enable');
+          out.add('${tunIndent}enable: $enable');
           replacedEnable = true;
         }
         inTun = trimmed == 'tun:';
-      }
-      if (inTun && trimmed.startsWith('enable:')) {
-        out.add('  enable: $enable');
-        replacedEnable = true;
-        continue;
+        if (inTun) {
+          tunIndent = '  ';
+          sawTunChild = false;
+        }
+      } else if (inTun && trimmed.isNotEmpty && !trimmed.startsWith('#')) {
+        final ind = _leadingIndent(line);
+        if (!sawTunChild && ind.isNotEmpty) {
+          tunIndent = ind;
+          sawTunChild = true;
+        }
+        if (ind == tunIndent && trimmed.startsWith('enable:')) {
+          out.add('${ind}enable: $enable');
+          replacedEnable = true;
+          continue;
+        }
       }
       out.add(line);
     }
     if (inTun && !replacedEnable) {
-      out.add('  enable: $enable');
+      out.add('${tunIndent}enable: $enable');
       replacedEnable = true;
     }
     if (!replacedEnable) {
@@ -1032,6 +1054,8 @@ class AppModel extends ChangeNotifier {
     _batch?.dispose();
     _batch = null;
     testingDelays = false;
+    testingGroupName = null;
+    testingNodes.clear();
   }
 
   void cancelDelayTests() {
@@ -1048,22 +1072,26 @@ class AppModel extends ChangeNotifier {
     final api = batch ?? _api;
     if (api == null || (busy && batch == null) || !running) return false;
     bool current() => batch != null ? batch == _batch : api == _controller;
+    testingNodes.add(proxyName);
+    if (notify) notifyListeners();
     try {
       final ms = await api.testDelay(
         proxyName,
         url: proxyName.trim().toUpperCase() == 'DIRECT' ? null : delayTestUrl,
+        timeoutMs: 5000,
       );
       if (!current()) return false;
       liveDelays[proxyName] = ms;
       liveDelayErrors.remove(proxyName);
-      if (notify) notifyListeners();
       return ms != null && ms >= 0;
     } catch (error) {
       if (!current()) return false;
       liveDelays[proxyName] = -1;
       liveDelayErrors[proxyName] = _message(error);
-      if (notify) notifyListeners();
       return false;
+    } finally {
+      testingNodes.remove(proxyName);
+      if (notify && current()) notifyListeners();
     }
   }
 
@@ -1075,18 +1103,27 @@ class AppModel extends ChangeNotifier {
     if (targets.isEmpty) return;
     final batch = _batch = ClashApiClient(api.baseUrl, secret: api.secret);
     testingDelays = true;
+    testingGroupName = groupName;
     proxyMessage = '测速 0 / ${targets.length}';
     notifyListeners();
     var done = 0, ok = 0, cursor = 0;
     final sinceUpdate = Stopwatch()..start();
+    // Cap concurrency to 8 on mobile (FlClash / Clash Verge standard) so radio
+    // & NAT tables are never saturated into false timeouts or inflated RTT.
+    final concurrency = Platform.isAndroid ? 8 : 16;
     Future<void> worker() async {
       while (batch == _batch && cursor < targets.length) {
         final target = targets[cursor++];
+        testingNodes.add(target);
+        if (sinceUpdate.elapsedMilliseconds >= 120) {
+          sinceUpdate.reset();
+          notifyListeners();
+        }
         final success = await testDelay(target, notify: false, batch: batch);
         if (batch != _batch) return;
         done++;
         if (success) ok++;
-        if (sinceUpdate.elapsedMilliseconds >= 150) {
+        if (sinceUpdate.elapsedMilliseconds >= 120) {
           sinceUpdate.reset();
           proxyMessage = '测速 $done / ${targets.length} · 已连通 $ok';
           notifyListeners();
@@ -1096,7 +1133,7 @@ class AppModel extends ChangeNotifier {
 
     try {
       await Future.wait(
-        List.generate(min(20, targets.length), (_) => worker()),
+        List.generate(min(concurrency, targets.length), (_) => worker()),
       );
     } finally {
       if (_batch == batch) {
@@ -1921,26 +1958,33 @@ class AppModel extends ChangeNotifier {
     final lines = const LineSplitter().convert(out);
     final result = <String>[];
     var inTun = false;
+    var tunIndent = '  ';
+    var sawTunChild = false;
     var hasDnsHijack = false;
     var hasAutoRoute = false;
     var hasDnsSection = false;
     var inDns = false;
+    var dnsIndent = '  ';
+    var sawDnsChild = false;
     var hasDnsEnable = false;
 
     void flushTunDefaults() {
       if (!enableTun) return;
-      if (!hasAutoRoute) result.add('  auto-route: false');
-      if (!hasDnsHijack) result.add('  dns-hijack: ["any:53"]');
+      if (!hasAutoRoute) result.add('${tunIndent}auto-route: false');
+      if (!hasDnsHijack) result.add('${tunIndent}dns-hijack: ["any:53"]');
     }
 
     void flushDnsDefaults() {
-      if (!hasDnsEnable) result.add('  enable: true');
+      if (!hasDnsEnable) result.add('${dnsIndent}enable: true');
     }
 
     for (final line in lines) {
       final trimmed = line.trim();
       final isTopLevel =
-          !line.startsWith(' ') && !line.startsWith('\t') && trimmed.isNotEmpty;
+          !line.startsWith(' ') &&
+          !line.startsWith('\t') &&
+          trimmed.isNotEmpty &&
+          !trimmed.startsWith('#');
       if (isTopLevel) {
         if (inTun) flushTunDefaults();
         if (inDns) flushDnsDefaults();
@@ -1960,30 +2004,54 @@ class AppModel extends ChangeNotifier {
           continue;
         }
         inTun = trimmed == 'tun:';
+        if (inTun) {
+          tunIndent = '  ';
+          sawTunChild = false;
+        }
         inDns = trimmed == 'dns:';
-        if (inDns) hasDnsSection = true;
+        if (inDns) {
+          hasDnsSection = true;
+          dnsIndent = '  ';
+          sawDnsChild = false;
+        }
+        result.add(line);
+        continue;
       }
-      if (inTun && enableTun) {
-        if (trimmed.startsWith('auto-route:')) {
-          result.add('  auto-route: false');
-          hasAutoRoute = true;
+      if (inTun && trimmed.isNotEmpty && !trimmed.startsWith('#')) {
+        final ind = _leadingIndent(line);
+        if (!sawTunChild && ind.isNotEmpty) {
+          tunIndent = ind;
+          sawTunChild = true;
+        }
+        if (enableTun && ind == tunIndent) {
+          if (trimmed.startsWith('auto-route:')) {
+            result.add('${ind}auto-route: false');
+            hasAutoRoute = true;
+            continue;
+          }
+          if (trimmed.startsWith('dns-hijack:')) {
+            hasDnsHijack = true;
+          }
+        }
+      }
+      if (inDns && trimmed.isNotEmpty && !trimmed.startsWith('#')) {
+        final ind = _leadingIndent(line);
+        if (!sawDnsChild && ind.isNotEmpty) {
+          dnsIndent = ind;
+          sawDnsChild = true;
+        }
+        if (ind == dnsIndent && trimmed.startsWith('enable:')) {
+          result.add('${ind}enable: true');
+          hasDnsEnable = true;
           continue;
         }
-        if (trimmed.startsWith('dns-hijack:')) {
-          hasDnsHijack = true;
+        if (ind == dnsIndent && trimmed.startsWith('listen:')) {
+          final rewritten = line
+              .replaceAll('0.0.0.0:', '127.0.0.1:')
+              .replaceAll('[::]:', '127.0.0.1:');
+          result.add(rewritten);
+          continue;
         }
-      }
-      if (inDns && trimmed.startsWith('enable:')) {
-        result.add('  enable: true');
-        hasDnsEnable = true;
-        continue;
-      }
-      if (inDns && trimmed.startsWith('listen:')) {
-        final rewritten = line
-            .replaceAll('0.0.0.0:', '127.0.0.1:')
-            .replaceAll('[::]:', '127.0.0.1:');
-        result.add(rewritten);
-        continue;
       }
       result.add(line);
     }

@@ -132,6 +132,26 @@ class _MobileProxiesPageState extends State<MobileProxiesPage> {
                         ),
                       ),
                     const Spacer(),
+                    if (groups.isNotEmpty && model.running) ...[
+                      _CircleActionBtn(
+                        icon: model.testingDelays
+                            ? Icons.stop_rounded
+                            : Icons.bolt_rounded,
+                        tooltip: model.testingDelays ? '停止测速' : '一键测速',
+                        accent: model.testingDelays,
+                        onTap: () {
+                          if (model.testingDelays) {
+                            model.cancelDelayTests();
+                          } else {
+                            final targetGroup = _expanded.isNotEmpty
+                                ? _expanded.first
+                                : groups.first.name;
+                            unawaited(model.testGroupDelays(targetGroup));
+                          }
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                    ],
                     _CircleActionBtn(
                       icon: _searching ? Icons.close_rounded : Icons.search_rounded,
                       tooltip: '搜索策略组或节点',
@@ -194,6 +214,60 @@ class _MobileProxiesPageState extends State<MobileProxiesPage> {
                     ),
                   ],
                 ),
+                if (model.testingDelays && model.proxyMessage != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.accent.withValues(
+                        alpha: colors.isDark ? 0.16 : 0.10,
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: colors.accent.withValues(alpha: 0.28),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: colors.accent,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            model.proxyMessage!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: colors.accent,
+                            ),
+                          ),
+                        ),
+                        GestureDetector(
+                          onTap: model.cancelDelayTests,
+                          child: Text(
+                            '停止',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: colors.bad,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 if (_searching) ...[
                   const SizedBox(height: 10),
                   TextField(
@@ -329,6 +403,20 @@ class _ProxyGroupDrawerCard extends StatelessWidget {
       });
     }
 
+    final selectedDelay =
+        model.liveDelays[selectedName] ?? model.proxies[selectedName]?.delayMs;
+    final selectedTesting = model.testingNodes.contains(selectedName);
+    final groupTesting =
+        model.testingDelays && model.testingGroupName == group.name;
+
+    Color delayTint(int? ms) {
+      if (ms == null) return colors.subtle;
+      if (ms <= 0) return colors.bad;
+      if (ms < 250) return colors.good;
+      if (ms < 600) return colors.warn;
+      return colors.bad;
+    }
+
     return AnimatedContainer(
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
@@ -391,15 +479,78 @@ class _ProxyGroupDrawerCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    typeLabel,
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: colors.muted,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        typeLabel,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                          color: colors.muted,
+                        ),
+                      ),
+                      if (selectedTesting) ...[
+                        const SizedBox(height: 3),
+                        SizedBox(
+                          width: 11,
+                          height: 11,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.7,
+                            color: colors.accent,
+                          ),
+                        ),
+                      ] else if (selectedDelay != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          selectedDelay <= 0 ? '超时' : '${selectedDelay}ms',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: delayTint(selectedDelay),
+                            fontFeatures: Desk.tabular,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(width: 6),
+                  GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {
+                      if (groupTesting) {
+                        model.cancelDelayTests();
+                      } else {
+                        unawaited(model.testGroupDelays(group.name));
+                      }
+                    },
+                    child: Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: groupTesting
+                            ? colors.accent.withValues(alpha: 0.18)
+                            : colors.panelSubtle,
+                      ),
+                      alignment: Alignment.center,
+                      child: groupTesting
+                          ? SizedBox(
+                              width: 12,
+                              height: 12,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.8,
+                                color: colors.accent,
+                              ),
+                            )
+                          : Icon(
+                              Icons.bolt_rounded,
+                              size: 15,
+                              color: colors.accent,
+                            ),
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   Container(
                     width: 28,
                     height: 28,
@@ -495,11 +646,14 @@ class _ProxyGroupDrawerCard extends StatelessWidget {
                                   name: member,
                                   protocol: model.proxies[member]?.type ?? '',
                                   selected: member == selectedName,
+                                  testing: model.testingNodes.contains(member),
                                   delayMs: model.liveDelays[member] ??
                                       model.proxies[member]?.delayMs,
                                   onTap: () => unawaited(
                                     model.selectProxy(group.name, member),
                                   ),
+                                  onTestDelay: () =>
+                                      unawaited(model.testDelay(member)),
                                 ),
                               ),
                           ],
@@ -521,21 +675,25 @@ class _NodePill extends StatelessWidget {
     required this.name,
     required this.protocol,
     required this.selected,
+    required this.testing,
     required this.delayMs,
     required this.onTap,
+    required this.onTestDelay,
   });
 
   final String name;
   final String protocol;
   final bool selected;
+  final bool testing;
   final int? delayMs;
   final VoidCallback onTap;
+  final VoidCallback onTestDelay;
 
   @override
   Widget build(BuildContext context) {
     final colors = Desk.of(context);
     final delayText = delayMs == null
-        ? ''
+        ? '测速'
         : delayMs! <= 0
         ? '超时'
         : '${delayMs}ms';
@@ -543,9 +701,9 @@ class _NodePill extends StatelessWidget {
         ? colors.subtle
         : delayMs! <= 0
         ? colors.bad
-        : delayMs! < 180
+        : delayMs! < 250
         ? colors.good
-        : delayMs! < 450
+        : delayMs! < 600
         ? colors.warn
         : colors.bad;
 
@@ -588,16 +746,31 @@ class _NodePill extends StatelessWidget {
                     style: TextStyle(fontSize: 10.5, color: colors.subtle),
                   ),
                 ),
-                if (delayText.isNotEmpty)
-                  Text(
-                    delayText,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: delayColor,
-                      fontFeatures: Desk.tabular,
-                    ),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: testing ? null : onTestDelay,
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 6, top: 1, bottom: 1),
+                    child: testing
+                        ? SizedBox(
+                            width: 11,
+                            height: 11,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.7,
+                              color: colors.accent,
+                            ),
+                          )
+                        : Text(
+                            delayText,
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: delayColor,
+                              fontFeatures: Desk.tabular,
+                            ),
+                          ),
                   ),
+                ),
               ],
             ),
           ],
@@ -713,11 +886,13 @@ class _CircleActionBtn extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onTap,
+    this.accent = false,
   });
 
   final IconData icon;
   final String tooltip;
   final VoidCallback onTap;
+  final bool accent;
 
   @override
   Widget build(BuildContext context) {
@@ -725,15 +900,23 @@ class _CircleActionBtn extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: colors.panelSolid,
-        shape: CircleBorder(side: BorderSide(color: colors.line)),
+        color: accent
+            ? colors.accent.withValues(alpha: colors.isDark ? 0.22 : 0.14)
+            : colors.panelSolid,
+        shape: CircleBorder(
+          side: BorderSide(color: accent ? colors.accent : colors.line),
+        ),
         child: InkWell(
           onTap: onTap,
           customBorder: const CircleBorder(),
           child: SizedBox(
             width: 38,
             height: 38,
-            child: Icon(icon, size: 19, color: colors.ink),
+            child: Icon(
+              icon,
+              size: 19,
+              color: accent ? colors.accent : colors.ink,
+            ),
           ),
         ),
       ),

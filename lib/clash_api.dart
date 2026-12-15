@@ -289,7 +289,7 @@ class ClashApiClient {
   Future<int?> testDelay(
     String name, {
     String? url,
-    int timeoutMs = 4000,
+    int timeoutMs = 5000,
   }) async {
     final effectiveUrl =
         url ??
