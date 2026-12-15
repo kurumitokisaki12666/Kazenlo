@@ -2,6 +2,13 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 
+class AndroidVpnStartResult {
+  const AndroidVpnStartResult({required this.ok, this.sockSpec, this.error});
+  final bool ok;
+  final String? sockSpec;
+  final String? error;
+}
+
 /// Platform bridge for Android-only capabilities (app paths, VpnService L3 TUN, SAF file picker).
 class AndroidBridge {
   static const _channel = MethodChannel('com.kazenlo.app/platform');
@@ -20,15 +27,40 @@ class AndroidBridge {
     };
   }
 
-  /// Request Android VPN permission (if needed) and start KazenloVpnService (L3 TUN + HTTP proxy).
-  static Future<bool> startVpn(
+  /// Request Android VPN permission (if needed), establish L3 TUN + unique SCM_RIGHTS socket,
+  /// and return the live `@kazenlo_tun_...` socket spec ONLY AFTER it is ready.
+  static Future<AndroidVpnStartResult> startVpn(
     int mixedPort, {
     List<String> disallowedApps = const [],
+    String appMode = 'exclude',
+    int mtu = 1500,
+    bool bypassLan = true,
+    bool ipv6 = false,
   }) async {
-    final ok = await _channel.invokeMethod<bool>('startVpn', {
+    final res = await _channel.invokeMapMethod<String, dynamic>('startVpn', {
       'mixedPort': mixedPort,
       'disallowedApps': disallowedApps,
+      'appMode': appMode,
+      'mtu': mtu,
+      'bypassLan': bypassLan,
+      'ipv6': ipv6,
     });
+    if (res == null) {
+      return const AndroidVpnStartResult(ok: false, error: '无法与 Android VPN 服务通信。');
+    }
+    return AndroidVpnStartResult(
+      ok: res['ok'] == true,
+      sockSpec: res['sock'] as String?,
+      error: res['error'] as String?,
+    );
+  }
+
+  static Future<void> stopVpn() async {
+    await _channel.invokeMethod<void>('stopVpn');
+  }
+
+  static Future<bool> isVpnRunning() async {
+    final ok = await _channel.invokeMethod<bool>('isVpnRunning');
     return ok == true;
   }
 
@@ -40,30 +72,29 @@ class AndroidBridge {
     return ok == true;
   }
 
-  /// List launchable installed apps on Android for per-app VPN bypass (e.g. games).
-  static Future<List<Map<String, String>>> getInstalledApps() async {
-    final raw = await _channel.invokeListMethod<dynamic>('getInstalledApps');
+  /// List installed apps on Android for per-app VPN bypass / whitelist.
+  static Future<List<Map<String, dynamic>>> getInstalledApps({
+    bool includeSystem = false,
+  }) async {
+    final raw = await _channel.invokeListMethod<dynamic>('getInstalledApps', {
+      'includeSystem': includeSystem,
+    });
     if (raw == null) return const [];
-    final out = <Map<String, String>>[];
+    final out = <Map<String, dynamic>>[];
     for (final item in raw) {
       if (item is Map) {
         final pkg = item['packageName']?.toString() ?? '';
         final name = item['name']?.toString() ?? pkg;
         if (pkg.isNotEmpty) {
-          out.add({'packageName': pkg, 'name': name});
+          out.add({
+            'packageName': pkg,
+            'name': name,
+            'system': item['system'] == true,
+          });
         }
       }
     }
     return out;
-  }
-
-  static Future<void> stopVpn() async {
-    await _channel.invokeMethod<void>('stopVpn');
-  }
-
-  static Future<bool> isVpnRunning() async {
-    final ok = await _channel.invokeMethod<bool>('isVpnRunning');
-    return ok == true;
   }
 
   /// Open a text config/backup file via Android Storage Access Framework.

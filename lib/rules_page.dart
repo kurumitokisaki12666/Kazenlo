@@ -312,7 +312,7 @@ class _RulesPageState extends State<RulesPage> {
         // Card 2: Active Rules Inspector (GET /rules)
         Expanded(
           child: Padding(
-            padding: const EdgeInsets.only(bottom: 86),
+            padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 104),
             child: Panel(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,

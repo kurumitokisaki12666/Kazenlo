@@ -95,7 +95,10 @@ class _StatsPageState extends State<StatsPage> {
     final totalBytes = totalUp + totalDown;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 16),
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 104),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

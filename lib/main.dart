@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app_model.dart';
@@ -17,7 +19,10 @@ import 'tools_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Cap Flutter's raster image cache to 8 MB (default 100 MB) for lean desktop RAM.
+  if (Platform.isAndroid) {
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+  // Cap Flutter's raster image cache to 8 MB (default 100 MB) for lean RAM.
   PaintingBinding.instance.imageCache.maximumSizeBytes = 8 << 20;
   PaintingBinding.instance.imageCache.maximumSize = 50;
   try {
@@ -172,8 +177,24 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       CorePhase.stopped => '已停止',
     };
 
-    return Scaffold(
-      body: LayoutBuilder(
+    final mediaPad = MediaQuery.paddingOf(context);
+    final overlayStyle = SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: isDark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: isDark ? Brightness.dark : Brightness.light,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarIconBrightness:
+          isDark ? Brightness.light : Brightness.dark,
+      systemNavigationBarContrastEnforced: false,
+    );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: Scaffold(
+        extendBody: true,
+        extendBodyBehindAppBar: true,
+        body: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= 780;
           final compact =
@@ -218,14 +239,13 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 stops: const [0.0, 0.28, 1.0],
               ),
             ),
-            child: SafeArea(
-              child: FocusTraversalGroup(
-                child: Stack(
+            child: FocusTraversalGroup(
+              child: Stack(
                 children: [
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Minimal native top bar (centered maxWidth 1040)
+                      // Edge-to-edge native top bar with status bar inset
                       Center(
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(
@@ -234,7 +254,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                           child: Padding(
                             padding: EdgeInsets.fromLTRB(
                               inset,
-                              compact ? 12 : 18,
+                              mediaPad.top + (compact ? 10 : 16),
                               inset,
                               compact ? 8 : 12,
                             ),
@@ -332,7 +352,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                               maxWidth: Desk.maxWidth,
                             ),
                             child: Padding(
-                              padding: EdgeInsets.fromLTRB(inset, 4, inset, 84),
+                              // Fullscreen unified flow: content scrolls cleanly UNDER
+                              // the floating Liquid Glass dock (no hard rectangular gap).
+                              padding: EdgeInsets.fromLTRB(inset, 4, inset, 0),
                               child: AnimatedSwitcher(
                                 duration: const Duration(milliseconds: 240),
                                 switchInCurve: Curves.easeOutCubic,
@@ -359,18 +381,19 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                       ),
                     ],
                   ),
-                  // Floating Apple Frosted Glass Sliding Bottom Dock (zero BackdropFilter RAM leak)
+                  // Floating Real Liquid Glass Bottom Dock (BackdropFilter + specular rim)
                   Positioned(
-                    left: 12,
-                    right: 12,
-                    bottom: 14,
+                    left: 14,
+                    right: 14,
+                    bottom: mediaPad.bottom + 12,
                     child: Center(
                       child: RepaintBoundary(
                         child: _LiquidGlassDock(
                           items: dockItems,
                           current: effectiveDest,
                           hasLogError: hasError,
-                          maxWidth: constraints.maxWidth - 24,
+                          useBlur: widget.model.liquidGlassBlur,
+                          maxWidth: constraints.maxWidth - 28,
                           onSelect: visit,
                         ),
                       ),
@@ -379,9 +402,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                 ],
               ),
             ),
-            ),
           );
         },
+      ),
       ),
     );
   }
@@ -507,6 +530,7 @@ class _LiquidGlassDock extends StatelessWidget {
     required this.items,
     required this.current,
     required this.hasLogError,
+    required this.useBlur,
     required this.maxWidth,
     required this.onSelect,
   });
@@ -514,6 +538,7 @@ class _LiquidGlassDock extends StatelessWidget {
   final List<Destination> items;
   final Destination current;
   final bool hasLogError;
+  final bool useBlur;
   final double maxWidth;
   final void Function(Destination) onSelect;
 
@@ -550,25 +575,38 @@ class _LiquidGlassDock extends StatelessWidget {
               width: slotWidth,
               height: dockHeight,
               decoration: BoxDecoration(
-                color: colors.dockPill,
                 borderRadius: BorderRadius.circular(999),
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: colors.isDark
+                      ? [
+                          Colors.white.withValues(alpha: 0.16),
+                          Colors.white.withValues(alpha: 0.08),
+                        ]
+                      : [
+                          Colors.white.withValues(alpha: 0.92),
+                          Colors.white.withValues(alpha: 0.68),
+                        ],
+                ),
                 border: Border.all(
                   color: colors.isDark
-                      ? const Color(0x1fffffff)
-                      : Colors.white,
+                      ? Colors.white.withValues(alpha: 0.22)
+                      : Colors.white.withValues(alpha: 0.95),
+                  width: 0.9,
                 ),
                 boxShadow: colors.isDark
                     ? const [
                         BoxShadow(
-                          color: Color(0x40000000),
-                          blurRadius: 8,
+                          color: Color(0x45000000),
+                          blurRadius: 10,
                           offset: Offset(0, 2),
                         ),
                       ]
                     : const [
                         BoxShadow(
-                          color: Color(0x140f172a),
-                          blurRadius: 8,
+                          color: Color(0x160f172a),
+                          blurRadius: 10,
                           offset: Offset(0, 2),
                         ),
                       ],
@@ -595,61 +633,73 @@ class _LiquidGlassDock extends StatelessWidget {
       ),
     );
 
+    final dockBody = Container(
+      width: dockWidth,
+      height: dockHeight + 10,
+      padding: const EdgeInsets.all(5),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(999),
+        // Real Liquid Glass translucent sheen + crisp specular rim
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: colors.isDark
+              ? [
+                  Color.fromRGBO(28, 36, 48, useBlur ? 0.68 : 0.92),
+                  Color.fromRGBO(16, 21, 30, useBlur ? 0.62 : 0.90),
+                ]
+              : [
+                  Color.fromRGBO(255, 255, 255, useBlur ? 0.72 : 0.94),
+                  Color.fromRGBO(244, 247, 252, useBlur ? 0.62 : 0.90),
+                ],
+        ),
+        border: Border.all(
+          color: colors.isDark
+              ? Colors.white.withValues(alpha: 0.16)
+              : Colors.white.withValues(alpha: 0.85),
+          width: 1.0,
+        ),
+      ),
+      child: scrollable
+          ? SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: stackContent,
+            )
+          : stackContent,
+    );
+
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(999),
         boxShadow: colors.isDark
             ? const [
                 BoxShadow(
-                  color: Color(0x80000000),
-                  blurRadius: 32,
+                  color: Color(0x75000000),
+                  blurRadius: 30,
                   offset: Offset(0, 12),
                 ),
               ]
             : const [
                 BoxShadow(
-                  color: Color(0x1a0f172a),
-                  blurRadius: 28,
+                  color: Color(0x1f0f172a),
+                  blurRadius: 26,
                   offset: Offset(0, 10),
                 ),
                 BoxShadow(
                   color: Color(0x0d0f172a),
-                  blurRadius: 3,
+                  blurRadius: 4,
                   offset: Offset(0, 1),
                 ),
               ],
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(999),
-        child: Container(
-          width: dockWidth,
-          height: dockHeight + 10,
-          padding: const EdgeInsets.all(5),
-          decoration: BoxDecoration(
-            color: colors.dockBg,
-            borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: colors.lineStrong),
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: colors.isDark
-                  ? [
-                      Color.lerp(colors.dockBg, Colors.white, 0.06)!,
-                      colors.dockBg,
-                    ]
-                  : [
-                      Color.lerp(colors.dockBg, Colors.white, 0.35)!,
-                      colors.dockBg,
-                    ],
-            ),
-          ),
-          child: scrollable
-              ? SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: stackContent,
-                )
-              : stackContent,
-        ),
+        child: useBlur
+            ? BackdropFilter(
+                filter: ImageFilter.blur(sigmaX: 26, sigmaY: 26),
+                child: dockBody,
+              )
+            : dockBody,
       ),
     );
   }

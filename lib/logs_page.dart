@@ -179,7 +179,7 @@ class _LogsPageState extends State<LogsPage> {
     if (widget.active && _frozen == null) _jumpToLatest();
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 84),
+      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 104),
       child: Panel(
         child: Padding(
           padding: const EdgeInsets.all(18),

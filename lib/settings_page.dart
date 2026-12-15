@@ -77,8 +77,12 @@ class _SettingsPageState extends State<SettingsPage> {
     final isErr =
         notice != null && (notice.contains('失败') || notice.contains('无法'));
 
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 92),
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      padding: EdgeInsets.only(bottom: bottomInset + 104),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -118,10 +122,13 @@ class _SettingsPageState extends State<SettingsPage> {
             const SizedBox(height: 14),
           ],
 
-          // Row 1: System & Takeover + Privacy / Backup / Diagnostics
+          // Row 1: System & Takeover + (Android: Appearance & Core) + Privacy / Backup / Diagnostics
           LayoutBuilder(
             builder: (context, constraints) {
               final sysCard = _buildSystemCard(colors, theme);
+              final mobileCard = Platform.isAndroid
+                  ? _buildAndroidAdvancedCard(colors, theme)
+                  : null;
               final privCard = _buildPrivacyBackupCard(colors, theme);
               if (constraints.maxWidth >= 740) {
                 return Row(
@@ -137,6 +144,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   sysCard,
+                  if (mobileCard != null) ...[
+                    const SizedBox(height: 14),
+                    mobileCard,
+                  ],
                   const SizedBox(height: 14),
                   privCard,
                 ],
@@ -180,10 +191,13 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _openBypassAppsPicker(BuildContext context) async {
-    final apps = await AndroidBridge.getInstalledApps();
+    var includeSystem = false;
+    var apps = await AndroidBridge.getInstalledApps(includeSystem: false);
     if (!context.mounted) return;
     final selected = model.bypassApps.toSet();
+    var mode = model.bypassAppMode;
     var query = '';
+    var loadingApps = false;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -194,17 +208,35 @@ class _SettingsPageState extends State<SettingsPage> {
               : apps
                     .where(
                       (a) =>
-                          (a['name'] ?? '').toLowerCase().contains(q) ||
-                          (a['packageName'] ?? '').toLowerCase().contains(q),
+                          (a['name']?.toString() ?? '').toLowerCase().contains(q) ||
+                          (a['packageName']?.toString() ?? '').toLowerCase().contains(q),
                     )
                     .toList();
           return AlertDialog(
-            title: const Text('分应用绕过 VPN（游戏直连）'),
+            title: const Text('分应用代理（游戏直连 / 白名单）'),
             content: SizedBox(
               width: 360,
-              height: 420,
+              height: 460,
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('排除所选（黑名单）'),
+                        selected: mode != 'include',
+                        onSelected: (_) => setDialogState(() => mode = 'exclude'),
+                      ),
+                      ChoiceChip(
+                        label: const Text('仅代理所选（白名单）'),
+                        selected: mode == 'include',
+                        onSelected: (_) => setDialogState(() => mode = 'include'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   TextField(
                     decoration: const InputDecoration(
                       hintText: '搜索应用名或包名（如 王者荣耀、原神）',
@@ -213,16 +245,38 @@ class _SettingsPageState extends State<SettingsPage> {
                     ),
                     onChanged: (v) => setDialogState(() => query = v),
                   ),
-                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('显示系统应用', style: TextStyle(fontSize: 12.5)),
+                    value: includeSystem,
+                    onChanged: (v) async {
+                      setDialogState(() {
+                        includeSystem = v;
+                        loadingApps = true;
+                      });
+                      final next = await AndroidBridge.getInstalledApps(
+                        includeSystem: v,
+                      );
+                      if (ctx.mounted) {
+                        setDialogState(() {
+                          apps = next;
+                          loadingApps = false;
+                        });
+                      }
+                    },
+                  ),
                   Expanded(
-                    child: filtered.isEmpty
+                    child: loadingApps
+                        ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
+                        : filtered.isEmpty
                         ? const Center(child: Text('未找到匹配的应用'))
                         : ListView.builder(
                             itemCount: filtered.length,
                             itemBuilder: (_, idx) {
                               final app = filtered[idx];
-                              final pkg = app['packageName']!;
-                              final name = app['name']!;
+                              final pkg = app['packageName']?.toString() ?? '';
+                              final name = app['name']?.toString() ?? pkg;
                               final checked = selected.contains(pkg);
                               return CheckboxListTile(
                                 dense: true,
@@ -254,12 +308,16 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             actions: [
               TextButton(
+                onPressed: () => setDialogState(selected.clear),
+                child: const Text('清空'),
+              ),
+              TextButton(
                 onPressed: () => Navigator.of(ctx).pop(false),
                 child: const Text('取消'),
               ),
               FilledButton(
                 onPressed: () => Navigator.of(ctx).pop(true),
-                child: Text('确定（${selected.length}）'),
+                child: Text('保存（${selected.length}）'),
               ),
             ],
           );
@@ -267,8 +325,130 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
     if (confirmed == true) {
-      await model.setBypassApps(selected.toList()..sort());
+      await model.setBypassApps(selected.toList()..sort(), mode: mode);
     }
+  }
+
+  Widget _buildAndroidAdvancedCard(Desk colors, TextTheme theme) {
+    const testPresets = [
+      ('Google', 'http://www.gstatic.com/generate_204'),
+      ('Cloudflare', 'http://cp.cloudflare.com/generate_204'),
+      ('GitHub', 'https://github.com/favicon.ico'),
+    ];
+    return Panel(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('内核、后台与外观', style: theme.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              '控制后台防误杀、液态玻璃特效、主题模式与节点测速行为。',
+              style: theme.bodySmall,
+            ),
+            const Divider(height: 24),
+            _SettingToggleRow(
+              title: '隐藏后台任务卡片（后台运行）',
+              subtitle: '从 Android 最近任务中隐藏 Kazenlo，防止一键清理或误划杀死常驻内核',
+              value: model.excludeFromRecents,
+              enabled: true,
+              onChanged: (v) => unawaited(model.setExcludeFromRecents(v)),
+            ),
+            const SizedBox(height: 12),
+            _SettingToggleRow(
+              title: '启动时自动运行常驻内核',
+              subtitle: '打开 App 自动拉起常驻 AvenRoute，开启 VPN 时零重启热挂载',
+              value: model.autoStartCore,
+              enabled: true,
+              onChanged: (v) => unawaited(model.setAutoStartCore(v)),
+            ),
+            const SizedBox(height: 12),
+            _SettingToggleRow(
+              title: '底部栏真液态玻璃磨砂',
+              subtitle: '启用实时 BackdropFilter 液态折射模糊效果（关闭可略微省电）',
+              value: model.liquidGlassBlur,
+              enabled: true,
+              onChanged: (v) => unawaited(model.setLiquidGlassBlur(v)),
+            ),
+            const Divider(height: 24),
+            Text(
+              '外观主题',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: colors.ink,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('深色'),
+                  selected: model.theme == ThemeMode.dark,
+                  onSelected: (_) => unawaited(model.setTheme(ThemeMode.dark)),
+                ),
+                ChoiceChip(
+                  label: const Text('浅色'),
+                  selected: model.theme == ThemeMode.light,
+                  onSelected: (_) => unawaited(model.setTheme(ThemeMode.light)),
+                ),
+                ChoiceChip(
+                  label: const Text('跟随系统'),
+                  selected: model.theme == ThemeMode.system,
+                  onSelected: (_) => unawaited(model.setTheme(ThemeMode.system)),
+                ),
+              ],
+            ),
+            const Divider(height: 24),
+            Text(
+              '节点测速地址',
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: colors.ink,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              model.delayTestUrl,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Desk.mono.copyWith(fontSize: 11, color: colors.subtle),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final (label, url) in testPresets)
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: model.delayTestUrl == url,
+                    onSelected: (_) => unawaited(model.setDelayTestUrl(url)),
+                  ),
+              ],
+            ),
+            const Divider(height: 24),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: model.busy
+                      ? null
+                      : () => unawaited(model.restartResidentCore()),
+                  icon: const Icon(Icons.restart_alt_rounded, size: 15),
+                  label: const Text('重启常驻内核'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildSystemCard(Desk colors, TextTheme theme) {
@@ -279,24 +459,19 @@ class _SettingsPageState extends State<SettingsPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('系统与流量接管', style: theme.titleMedium),
+            Text(
+              Platform.isAndroid ? 'VPN 与网络接管' : '系统与流量接管',
+              style: theme.titleMedium,
+            ),
             const SizedBox(height: 4),
             Text(
               Platform.isAndroid
-                  ? '控制局域网设备代理共享（Android 全流量由 L3 TUN VPN 接管）。'
+                  ? '控制分应用代理、局域网绕过、IPv6、MTU 与局域网共享。'
                   : '控制开机驻留、系统代理防篡改守卫与局域网共享。',
               style: theme.bodySmall,
             ),
             const Divider(height: 24),
             if (Platform.isAndroid) ...[
-              _SettingToggleRow(
-                title: '隐藏后台任务卡片（后台运行）',
-                subtitle: '从 Android 最近任务中隐藏 Kazenlo，防止一键清理或误划杀死内核',
-                value: model.excludeFromRecents,
-                enabled: true,
-                onChanged: (v) => unawaited(model.setExcludeFromRecents(v)),
-              ),
-              const SizedBox(height: 12),
               Row(
                 children: [
                   Expanded(
@@ -304,7 +479,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '分应用绕过 VPN（游戏直连）',
+                          '分应用代理（游戏直连 / 白名单）',
                           style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w600,
@@ -314,8 +489,10 @@ class _SettingsPageState extends State<SettingsPage> {
                         const SizedBox(height: 2),
                         Text(
                           model.bypassApps.isEmpty
-                              ? '未排除应用（勾选国服游戏可 0 延迟原生直连，不经 TUN）'
-                              : '已排除 ${model.bypassApps.length} 个应用直连绕过 VPN',
+                              ? '当前代理全部应用（勾选国服游戏可 0 延迟原生直连）'
+                              : model.bypassAppMode == 'include'
+                              ? '白名单模式：仅代理 ${model.bypassApps.length} 个应用'
+                              : '黑名单模式：已排除 ${model.bypassApps.length} 个应用直连',
                           style: theme.bodySmall,
                         ),
                       ],
@@ -324,8 +501,65 @@ class _SettingsPageState extends State<SettingsPage> {
                   const SizedBox(width: 10),
                   OutlinedButton(
                     onPressed: () => unawaited(_openBypassAppsPicker(context)),
-                    child: const Text('选择应用'),
+                    child: const Text('配置应用'),
                   ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              _SettingToggleRow(
+                title: '绕过局域网地址（Bypass LAN）',
+                subtitle: '内网路由器、NAS、打印机与局域网设备直接走本地网络，不进 TUN',
+                value: model.vpnBypassLan,
+                enabled: true,
+                onChanged: (v) =>
+                    unawaited(model.setVpnNetworkOptions(bypassLan: v)),
+              ),
+              const SizedBox(height: 12),
+              _SettingToggleRow(
+                title: 'VPN 启用 IPv6 路由',
+                subtitle: '同时接管 IPv6 流量（部分运营商网络若异常可保持关闭）',
+                value: model.vpnIpv6,
+                enabled: true,
+                onChanged: (v) =>
+                    unawaited(model.setVpnNetworkOptions(ipv6: v)),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'TUN MTU 大小',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.ink,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '移动网络丢包可尝试 1400；常规推荐 1500；高吞吐可选 9000',
+                          style: theme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final mtu in const [1400, 1500, 9000])
+                    ChoiceChip(
+                      label: Text('$mtu'),
+                      selected: model.vpnMtu == mtu,
+                      onSelected: (_) =>
+                          unawaited(model.setVpnNetworkOptions(mtu: mtu)),
+                    ),
                 ],
               ),
               const SizedBox(height: 12),

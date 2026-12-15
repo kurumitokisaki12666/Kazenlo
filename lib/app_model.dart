@@ -38,7 +38,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.3.7';
+  static const appVersion = '0.3.8';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -76,6 +76,13 @@ class AppModel extends ChangeNotifier {
   var proxyGuardEnabled = false;
   var excludeFromRecents = false;
   List<String> bypassApps = [];
+  var bypassAppMode = 'exclude'; // 'exclude' | 'include'
+  var vpnMtu = 1500;
+  var vpnBypassLan = true;
+  var vpnIpv6 = false;
+  var autoStartCore = true;
+  var liquidGlassBlur = true;
+  var delayTestUrl = 'http://www.gstatic.com/generate_204';
   Map<String, dynamic> rewriteConfig = {
     'enabled': false,
     'url_rewrites': <Map<String, dynamic>>[],
@@ -311,6 +318,28 @@ class AppModel extends ChangeNotifier {
               .where((e) => e.isNotEmpty)
               .toList();
         }
+        if (json['bypassAppMode'] is String) {
+          model.bypassAppMode = json['bypassAppMode'] as String;
+        }
+        if (json['vpnMtu'] is int) {
+          model.vpnMtu = (json['vpnMtu'] as int).clamp(1280, 9000);
+        }
+        if (json['vpnBypassLan'] is bool) {
+          model.vpnBypassLan = json['vpnBypassLan'] as bool;
+        }
+        if (json['vpnIpv6'] is bool) {
+          model.vpnIpv6 = json['vpnIpv6'] as bool;
+        }
+        if (json['autoStartCore'] is bool) {
+          model.autoStartCore = json['autoStartCore'] as bool;
+        }
+        if (json['liquidGlassBlur'] is bool) {
+          model.liquidGlassBlur = json['liquidGlassBlur'] as bool;
+        }
+        if (json['delayTestUrl'] is String &&
+            (json['delayTestUrl'] as String).trim().isNotEmpty) {
+          model.delayTestUrl = (json['delayTestUrl'] as String).trim();
+        }
         if (json['rewriteConfig'] is Map) {
           model.rewriteConfig = Map<String, dynamic>.from(
             json['rewriteConfig'] as Map,
@@ -461,10 +490,17 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> autoStartOnLaunch() async {
-    if (running || busy || applied.text.trim().isEmpty) return;
     if (Platform.isAndroid) {
-      // Keep AvenRoute resident from launch (no VPN/TUN yet) so toggling VPN
-      // or switching configs hot-attaches/hot-reloads with ZERO process restarts.
+      // If a stale VpnService was left behind after the OS killed our UI process,
+      // stop it first so the phone is never stuck in a dead TUN blackhole.
+      try {
+        if (await AndroidBridge.isVpnRunning() && !running) {
+          await AndroidBridge.stopVpn();
+        }
+      } catch (_) {}
+      if (!autoStartCore || running || busy || applied.text.trim().isEmpty) {
+        return;
+      }
       await _operation(() async {
         applyFailure = null;
         try {
@@ -476,6 +512,7 @@ class AppModel extends ChangeNotifier {
       });
       return;
     }
+    if (running || busy || applied.text.trim().isEmpty) return;
     await toggleCore();
   }
 
@@ -539,6 +576,13 @@ class AppModel extends ChangeNotifier {
     bool? proxyGuardEnabled,
     bool? excludeFromRecents,
     List<String>? bypassApps,
+    String? bypassAppMode,
+    int? vpnMtu,
+    bool? vpnBypassLan,
+    bool? vpnIpv6,
+    bool? autoStartCore,
+    bool? liquidGlassBlur,
+    String? delayTestUrl,
     Map<String, dynamic>? rewriteConfig,
     String? customBypass,
     String? globalOverrideYaml,
@@ -559,6 +603,13 @@ class AppModel extends ChangeNotifier {
         'proxyGuardEnabled': proxyGuardEnabled ?? this.proxyGuardEnabled,
         'excludeFromRecents': excludeFromRecents ?? this.excludeFromRecents,
         'bypassApps': bypassApps ?? this.bypassApps,
+        'bypassAppMode': bypassAppMode ?? this.bypassAppMode,
+        'vpnMtu': vpnMtu ?? this.vpnMtu,
+        'vpnBypassLan': vpnBypassLan ?? this.vpnBypassLan,
+        'vpnIpv6': vpnIpv6 ?? this.vpnIpv6,
+        'autoStartCore': autoStartCore ?? this.autoStartCore,
+        'liquidGlassBlur': liquidGlassBlur ?? this.liquidGlassBlur,
+        'delayTestUrl': delayTestUrl ?? this.delayTestUrl,
         'rewriteConfig': rewriteConfig ?? this.rewriteConfig,
         'customBypass': customBypass ?? this.customBypass,
         'globalOverrideYaml': globalOverrideYaml ?? this.globalOverrideYaml,
@@ -676,27 +727,31 @@ class AppModel extends ChangeNotifier {
           await refreshRuntimeState(restoreSelections: true);
         }
         final port = _parsePort(core.systemProxyAddress) ?? 7890;
-        final started = await AndroidBridge.startVpn(
+        final vpnRes = await AndroidBridge.startVpn(
           port,
           disallowedApps: bypassApps,
+          appMode: bypassAppMode,
+          mtu: vpnMtu,
+          bypassLan: vpnBypassLan,
+          ipv6: vpnIpv6,
         );
-        if (!started) {
+        if (!vpnRes.ok || vpnRes.sockSpec == null) {
           wantSystemProxy = false;
-          throw const FormatException('未授予 Android VPN 权限，已取消开启。');
+          throw FormatException(vpnRes.error ?? '未授予 Android VPN 权限，已取消开启。');
         }
         try {
-          // Dynamically attach the Android TUN fd inside the resident core (zero restart!).
+          // Synchronously verify SCM_RIGHTS TUN fd handoff inside the resident core!
           final api = _api;
           if (api == null) {
             throw const FormatException('内核控制接口未就绪。');
           }
-          await api.attachAndroidTun(sock: AndroidBridge.tunFdSocketSpec);
+          await api.attachAndroidTun(sock: vpnRes.sockSpec!, mtu: vpnMtu);
           core.tunDevice = 'android-vpn';
           core.tunError = null;
           systemProxy = true;
           _log(
             LogSource.system,
-            '已热挂载 Android 全流量 L3 TUN VPN（内核常驻零重启，本地端口 $port）',
+            '已热挂载 Android 全流量 L3 TUN VPN（MTU $vpnMtu，本地端口 $port，内核常驻零重启）',
           );
         } catch (err) {
           wantSystemProxy = false;
@@ -891,7 +946,10 @@ class AppModel extends ChangeNotifier {
     if (api == null || (busy && batch == null) || !running) return false;
     bool current() => batch != null ? batch == _batch : api == _controller;
     try {
-      final ms = await api.testDelay(proxyName);
+      final ms = await api.testDelay(
+        proxyName,
+        url: proxyName.trim().toUpperCase() == 'DIRECT' ? null : delayTestUrl,
+      );
       if (!current()) return false;
       liveDelays[proxyName] = ms;
       liveDelayErrors.remove(proxyName);
@@ -1941,31 +1999,125 @@ class AppModel extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> setBypassApps(List<String> packages) async {
-    if (_disposed) return;
-    bypassApps = [...packages];
-    settingsMessage = '已更新分应用绕过 VPN 列表（共 ${bypassApps.length} 个应用）。';
-    notifyListeners();
+  Future<void> _reapplyAndroidVpnIfActive(String reason) async {
+    if (!Platform.isAndroid || !systemProxy) return;
+    final port = _parsePort(core.systemProxyAddress) ?? 7890;
     try {
-      await _persist(bypassApps: bypassApps);
-    } catch (_) {}
-    // If Android VPN is currently running, seamlessly re-apply disallowed apps
-    // while keeping the resident AvenRoute core alive (zero core restart!).
-    if (Platform.isAndroid && systemProxy) {
-      final port = _parsePort(core.systemProxyAddress) ?? 7890;
-      try {
-        await _api?.detachAndroidTun();
-        await AndroidBridge.startVpn(port, disallowedApps: bypassApps);
-        await _api?.attachAndroidTun(sock: AndroidBridge.tunFdSocketSpec);
-        _log(
-          LogSource.system,
-          '已热更新分应用绕过规则（${bypassApps.length} 个应用直连，内核零重启）。',
-        );
-      } catch (err) {
-        _log(LogSource.system, '应用分应用绕过规则失败：${_message(err)}');
+      await _api?.detachAndroidTun();
+      final res = await AndroidBridge.startVpn(
+        port,
+        disallowedApps: bypassApps,
+        appMode: bypassAppMode,
+        mtu: vpnMtu,
+        bypassLan: vpnBypassLan,
+        ipv6: vpnIpv6,
+      );
+      if (res.ok && res.sockSpec != null) {
+        await _api?.attachAndroidTun(sock: res.sockSpec!, mtu: vpnMtu);
+        _log(LogSource.system, '已热更新 Android VPN（$reason，内核零重启）。');
       }
+    } catch (err) {
+      _log(LogSource.system, '更新 Android VPN 失败：${_message(err)}');
     }
   }
+
+  Future<void> setBypassApps(List<String> packages, {String? mode}) async {
+    if (_disposed) return;
+    bypassApps = [...packages];
+    if (mode != null) bypassAppMode = mode;
+    settingsMessage = bypassAppMode == 'include'
+        ? '已切换为白名单模式（仅代理 ${bypassApps.length} 个应用）。'
+        : '已更新分应用绕过 VPN 列表（共 ${bypassApps.length} 个应用直连）。';
+    notifyListeners();
+    try {
+      await _persist(bypassApps: bypassApps, bypassAppMode: bypassAppMode);
+    } catch (_) {}
+    await _reapplyAndroidVpnIfActive('分应用规则');
+  }
+
+  Future<void> setVpnNetworkOptions({
+    int? mtu,
+    bool? bypassLan,
+    bool? ipv6,
+  }) async {
+    if (_disposed) return;
+    if (mtu != null) vpnMtu = mtu.clamp(1280, 9000);
+    if (bypassLan != null) vpnBypassLan = bypassLan;
+    if (ipv6 != null) vpnIpv6 = ipv6;
+    settingsMessage =
+        '已更新 VPN 网络参数（MTU $vpnMtu · 绕过局域网 ${vpnBypassLan ? "开" : "关"} · IPv6 ${vpnIpv6 ? "开" : "关"}）。';
+    notifyListeners();
+    try {
+      await _persist(
+        vpnMtu: vpnMtu,
+        vpnBypassLan: vpnBypassLan,
+        vpnIpv6: vpnIpv6,
+      );
+    } catch (_) {}
+    await _reapplyAndroidVpnIfActive('VPN 网络参数');
+  }
+
+  Future<void> setAutoStartCore(bool enabled) async {
+    if (_disposed) return;
+    autoStartCore = enabled;
+    settingsMessage = enabled ? '已开启启动时自动运行常驻内核。' : '已关闭启动时自动运行内核。';
+    notifyListeners();
+    try {
+      await _persist(autoStartCore: enabled);
+    } catch (_) {}
+  }
+
+  Future<void> setLiquidGlassBlur(bool enabled) async {
+    if (_disposed) return;
+    liquidGlassBlur = enabled;
+    settingsMessage = enabled ? '已开启底部栏真液态玻璃磨砂。' : '已切换为省电半透明模式。';
+    notifyListeners();
+    try {
+      await _persist(liquidGlassBlur: enabled);
+    } catch (_) {}
+  }
+
+  Future<void> setDelayTestUrl(String url) async {
+    final trimmed = url.trim();
+    if (_disposed || trimmed.isEmpty) return;
+    delayTestUrl = trimmed;
+    settingsMessage = '已更新测速地址为 $trimmed。';
+    notifyListeners();
+    try {
+      await _persist(delayTestUrl: trimmed);
+    } catch (_) {}
+  }
+
+  Future<void> restartResidentCore() => _operation(() async {
+    final wasVpn = systemProxy;
+    if (Platform.isAndroid && wasVpn) {
+      try {
+        await _api?.detachAndroidTun();
+      } catch (_) {}
+      await AndroidBridge.stopVpn();
+      systemProxy = false;
+    }
+    if (core.hasProcess) await core.stop();
+    await _launch(applied, version, androidL3Tun: false);
+    await refreshRuntimeState(restoreSelections: true);
+    if (Platform.isAndroid && wasVpn) {
+      final port = _parsePort(core.systemProxyAddress) ?? 7890;
+      final res = await AndroidBridge.startVpn(
+        port,
+        disallowedApps: bypassApps,
+        appMode: bypassAppMode,
+        mtu: vpnMtu,
+        bypassLan: vpnBypassLan,
+        ipv6: vpnIpv6,
+      );
+      if (res.ok && res.sockSpec != null) {
+        await _api?.attachAndroidTun(sock: res.sockSpec!, mtu: vpnMtu);
+        core.tunDevice = 'android-vpn';
+        systemProxy = true;
+      }
+    }
+    settingsMessage = '常驻内核已重启就绪。';
+  });
 
   Future<void> setPrivacyMode(bool enabled) async {
     if (_disposed) return;

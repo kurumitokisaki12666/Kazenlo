@@ -4,11 +4,15 @@ import android.app.Activity
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.os.Bundle
 import android.provider.OpenableColumns
+import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -23,11 +27,24 @@ class MainActivity : FlutterActivity() {
     }
 
     private var pendingVpnResult: MethodChannel.Result? = null
-    private var pendingVpnPort: Int = 7890
-    private var pendingDisallowedApps: ArrayList<String> = arrayListOf()
+    private var pendingVpnConfig: Map<String, Any?> = emptyMap()
     private var pendingOpenResult: MethodChannel.Result? = null
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSaveText: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // True full-screen edge-to-edge rendering under transparent status & navigation bars
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -43,20 +60,33 @@ class MainActivity : FlutterActivity() {
                         )
                     }
                     "startVpn" -> {
-                        val port = call.argument<Int>("mixedPort") ?: 7890
-                        val rawList = call.argument<List<String>>("disallowedApps") ?: emptyList()
-                        val disallowed = ArrayList(rawList)
+                        val cfg = mapOf<String, Any?>(
+                            "mixedPort" to (call.argument<Int>("mixedPort") ?: 7890),
+                            "disallowedApps" to (call.argument<List<String>>("disallowedApps") ?: emptyList<String>()),
+                            "appMode" to (call.argument<String>("appMode") ?: "exclude"),
+                            "mtu" to (call.argument<Int>("mtu") ?: 1500),
+                            "bypassLan" to (call.argument<Boolean>("bypassLan") ?: true),
+                            "ipv6" to (call.argument<Boolean>("ipv6") ?: false),
+                        )
                         val prep = VpnService.prepare(this)
                         if (prep != null) {
                             pendingVpnResult = result
-                            pendingVpnPort = port
-                            pendingDisallowedApps = disallowed
+                            pendingVpnConfig = cfg
                             @Suppress("DEPRECATION")
                             startActivityForResult(prep, REQ_VPN)
                         } else {
-                            launchVpnService(port, disallowed)
-                            result.success(true)
+                            launchVpnServiceAsync(cfg, result)
                         }
+                    }
+                    "stopVpn" -> {
+                        val intent = Intent(this, KazenloVpnService::class.java).apply {
+                            action = KazenloVpnService.ACTION_STOP
+                        }
+                        startService(intent)
+                        result.success(null)
+                    }
+                    "isVpnRunning" -> {
+                        result.success(KazenloVpnService.isRunning)
                     }
                     "setExcludeFromRecents" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
@@ -71,48 +101,62 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "getInstalledApps" -> {
+                        val includeSystem = call.argument<Boolean>("includeSystem") ?: false
                         try {
                             val pm = packageManager
-                            val launchIntent = Intent(Intent.ACTION_MAIN, null).apply {
-                                addCategory(Intent.CATEGORY_LAUNCHER)
-                            }
-                            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                pm.queryIntentActivities(
-                                    launchIntent,
-                                    PackageManager.ResolveInfoFlags.of(0),
-                                )
+                            val apps = ArrayList<Map<String, Any>>()
+                            if (includeSystem) {
+                                val installed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0))
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    pm.getInstalledApplications(0)
+                                }
+                                for (ai in installed) {
+                                    val pkg = ai.packageName ?: continue
+                                    if (pkg == packageName) continue
+                                    val label = pm.getApplicationLabel(ai)?.toString()?.trim().orEmpty()
+                                    val isSys = (ai.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                                    apps.add(
+                                        mapOf(
+                                            "packageName" to pkg,
+                                            "name" to (if (label.isNotEmpty()) label else pkg),
+                                            "system" to isSys,
+                                        ),
+                                    )
+                                }
                             } else {
-                                @Suppress("DEPRECATION")
-                                pm.queryIntentActivities(launchIntent, 0)
+                                val launchIntent = Intent(Intent.ACTION_MAIN, null).apply {
+                                    addCategory(Intent.CATEGORY_LAUNCHER)
+                                }
+                                val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    pm.queryIntentActivities(
+                                        launchIntent,
+                                        PackageManager.ResolveInfoFlags.of(0),
+                                    )
+                                } else {
+                                    @Suppress("DEPRECATION")
+                                    pm.queryIntentActivities(launchIntent, 0)
+                                }
+                                val seen = HashSet<String>()
+                                for (ri in resolved) {
+                                    val pkg = ri.activityInfo?.packageName ?: continue
+                                    if (pkg == packageName || !seen.add(pkg)) continue
+                                    val label = ri.loadLabel(pm)?.toString()?.trim().orEmpty()
+                                    apps.add(
+                                        mapOf(
+                                            "packageName" to pkg,
+                                            "name" to (if (label.isNotEmpty()) label else pkg),
+                                            "system" to false,
+                                        ),
+                                    )
+                                }
                             }
-                            val seen = HashSet<String>()
-                            val apps = ArrayList<Map<String, String>>()
-                            for (ri in resolved) {
-                                val pkg = ri.activityInfo?.packageName ?: continue
-                                if (pkg == packageName || !seen.add(pkg)) continue
-                                val label = ri.loadLabel(pm)?.toString()?.trim().orEmpty()
-                                apps.add(
-                                    mapOf(
-                                        "packageName" to pkg,
-                                        "name" to (if (label.isNotEmpty()) label else pkg),
-                                    ),
-                                )
-                            }
-                            apps.sortBy { it["name"]?.lowercase() ?: "" }
+                            apps.sortBy { (it["name"] as? String)?.lowercase() ?: "" }
                             result.success(apps)
-                        } catch (e: Exception) {
-                            result.success(emptyList<Map<String, String>>())
+                        } catch (_: Exception) {
+                            result.success(emptyList<Map<String, Any>>())
                         }
-                    }
-                    "stopVpn" -> {
-                        val intent = Intent(this, KazenloVpnService::class.java).apply {
-                            action = KazenloVpnService.ACTION_STOP
-                        }
-                        startService(intent)
-                        result.success(null)
-                    }
-                    "isVpnRunning" -> {
-                        result.success(KazenloVpnService.isRunning)
                     }
                     "pickOpenFile" -> {
                         pendingOpenResult = result
@@ -141,17 +185,46 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun launchVpnService(mixedPort: Int, disallowedApps: ArrayList<String>) {
+    private fun launchVpnServiceAsync(cfg: Map<String, Any?>, result: MethodChannel.Result) {
+        val mixedPort = (cfg["mixedPort"] as? Int) ?: 7890
+        @Suppress("UNCHECKED_CAST")
+        val apps = ArrayList((cfg["disallowedApps"] as? List<String>) ?: emptyList())
+        val appMode = (cfg["appMode"] as? String) ?: "exclude"
+        val mtu = (cfg["mtu"] as? Int) ?: 1500
+        val bypassLan = (cfg["bypassLan"] as? Boolean) ?: true
+        val ipv6 = (cfg["ipv6"] as? Boolean) ?: false
+
+        val latch = KazenloVpnService.prepareStartLatch()
         val intent = Intent(this, KazenloVpnService::class.java).apply {
             action = KazenloVpnService.ACTION_START
             putExtra(KazenloVpnService.EXTRA_MIXED_PORT, mixedPort)
-            putStringArrayListExtra(KazenloVpnService.EXTRA_DISALLOWED_APPS, disallowedApps)
+            putStringArrayListExtra(KazenloVpnService.EXTRA_DISALLOWED_APPS, apps)
+            putExtra(KazenloVpnService.EXTRA_APP_MODE, appMode)
+            putExtra(KazenloVpnService.EXTRA_MTU, mtu)
+            putExtra(KazenloVpnService.EXTRA_BYPASS_LAN, bypassLan)
+            putExtra(KazenloVpnService.EXTRA_IPV6, ipv6)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
         } else {
             startService(intent)
         }
+        // Wait off the UI thread until VpnService actually binds the TUN fd + LocalServerSocket
+        Thread({
+            val sockSpec = KazenloVpnService.awaitStart(latch, 5000)
+            runOnUiThread {
+                if (sockSpec != null) {
+                    result.success(mapOf("ok" to true, "sock" to sockSpec))
+                } else {
+                    result.success(
+                        mapOf(
+                            "ok" to false,
+                            "error" to (KazenloVpnService.lastError ?: "启动 Android VPN 超时。"),
+                        ),
+                    )
+                }
+            }
+        }, "kazenlo-vpn-await").start()
     }
 
     @Deprecated("Deprecated in Java")
@@ -160,12 +233,14 @@ class MainActivity : FlutterActivity() {
         when (requestCode) {
             REQ_VPN -> {
                 val res = pendingVpnResult
+                val cfg = pendingVpnConfig
                 pendingVpnResult = null
+                pendingVpnConfig = emptyMap()
+                if (res == null) return
                 if (resultCode == Activity.RESULT_OK) {
-                    launchVpnService(pendingVpnPort, pendingDisallowedApps)
-                    res?.success(true)
+                    launchVpnServiceAsync(cfg, res)
                 } else {
-                    res?.success(false)
+                    res.success(mapOf("ok" to false, "error" to "未授予 Android VPN 权限。"))
                 }
             }
             REQ_OPEN_FILE -> {
@@ -224,6 +299,6 @@ class MainActivity : FlutterActivity() {
                 if (idx >= 0) return c.getString(idx)
             }
         }
-        return null
+        return uri.lastPathSegment
     }
 }

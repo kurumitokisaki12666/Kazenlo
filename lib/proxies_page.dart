@@ -57,7 +57,7 @@ class _ProxiesPageState extends State<ProxiesPage> {
     final errorBanner = model.applyFailure;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.only(bottom: 92),
+      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 104),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
