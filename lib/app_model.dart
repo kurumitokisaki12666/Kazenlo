@@ -38,7 +38,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.3.9';
+  static const appVersion = '0.4.0';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -726,7 +726,7 @@ class AppModel extends ChangeNotifier {
           await _launch(applied, version, androidL3Tun: false);
           await refreshRuntimeState(restoreSelections: true);
         }
-        final port = _parsePort(core.systemProxyAddress) ?? 7890;
+        final port = _parsePort(core.systemProxyAddress) ?? 17890;
         final vpnRes = await AndroidBridge.startVpn(
           port,
           disallowedApps: bypassApps,
@@ -769,7 +769,16 @@ class AppModel extends ChangeNotifier {
         } catch (_) {}
         core.tunDevice = null;
         await AndroidBridge.stopVpn();
-        _log(LogSource.system, '已热断开 Android VPN（AvenRoute 内核保持常驻运行）。');
+        if (!autoStartCore && core.hasProcess) {
+          await core.stop();
+          try {
+            final pf = File(p.join(data.path, 'core.pid'));
+            if (await pf.exists()) await pf.delete();
+          } catch (_) {}
+          _log(LogSource.system, '已断开 Android VPN 并停止内核，释放全部本地端口与系统路由。');
+        } else {
+          _log(LogSource.system, '已热断开 Android VPN（AvenRoute 内核保持常驻运行于隔离端口）。');
+        }
       }
       return;
     }
@@ -1327,7 +1336,23 @@ class AppModel extends ChangeNotifier {
         native.trimMemory();
         _sampleMemory();
       }
+      if (Platform.isAndroid && systemProxy) {
+        try {
+          final vpnAlive = await AndroidBridge.isVpnRunning();
+          if (!vpnAlive && systemProxy) {
+            systemProxy = false;
+            wantSystemProxy = false;
+            core.tunDevice = null;
+            try {
+              await api.detachAndroidTun();
+            } catch (_) {}
+            _log(LogSource.system, 'Android VPN 已断开或被其他代理应用接管，已自动释放 TUN 通道。');
+            notifyListeners();
+          }
+        } catch (_) {}
+      }
       if (proxyGuardEnabled &&
+          !Platform.isAndroid &&
           systemProxy &&
           running &&
           core.systemProxyAddress != null &&
@@ -1893,15 +1918,24 @@ class AppModel extends ChangeNotifier {
     }
   }
 
-  /// On Android, if another proxy app (e.g. FlClash) or stale socket occupies
-  /// 7890/7891/7892/9090, automatically reallocate free loopback ports so
-  /// AvenRoute NEVER fails with "端口 7890 已被占用".
+  /// On Android, keep Kazenlo on its own dedicated loopback ports (17890/19090+)
+  /// instead of Clash's default 7890/7891/7892/9090 so Kazenlo NEVER collides with
+  /// or blocks FlClash / Clash Meta / other proxy apps on the same phone!
   Future<String> _ensureFreeAndroidPorts(String yamlText) async {
     final used = <int>{};
     Future<int> pickFree(int desired, String label) async {
-      if (desired > 0 && !used.contains(desired) && await _isLoopbackPortFree(desired)) {
-        used.add(desired);
-        return desired;
+      // Shift standard Clash/FlClash ports (+10000) on Android to guarantee zero
+      // port contention with FlClash or other proxy clients.
+      var target = desired;
+      if (target == 7890 ||
+          target == 7891 ||
+          target == 7892 ||
+          target == 9090) {
+        target = desired + 10000;
+      }
+      if (target > 0 && !used.contains(target) && await _isLoopbackPortFree(target)) {
+        used.add(target);
+        return target;
       }
       var free = await _allocateFreePort();
       while (used.contains(free)) {
@@ -1910,7 +1944,7 @@ class AppModel extends ChangeNotifier {
       used.add(free);
       _log(
         LogSource.system,
-        '$label 端口 $desired 已被其他程序占用，已自动切换至空闲端口 $free。',
+        '$label 端口 $desired 已切换至独立空闲端口 $free（不与其他代理软件冲突）。',
       );
       return free;
     }
@@ -2061,11 +2095,34 @@ class AppModel extends ChangeNotifier {
   Future<void> setAutoStartCore(bool enabled) async {
     if (_disposed) return;
     autoStartCore = enabled;
-    settingsMessage = enabled ? '已开启启动时自动运行常驻内核。' : '已关闭启动时自动运行内核。';
+    settingsMessage = enabled
+        ? '已开启启动时自动运行常驻内核。'
+        : '已关闭启动时自动运行内核，并已释放本地常驻进程与 VPN。';
     notifyListeners();
     try {
       await _persist(autoStartCore: enabled);
     } catch (_) {}
+    // Clean rollback when user disables auto-start: stop VPN & resident core
+    // so zero sockets or VPN services linger when switching to other proxy apps.
+    if (Platform.isAndroid && !enabled) {
+      wantSystemProxy = false;
+      systemProxy = false;
+      try {
+        await _api?.detachAndroidTun();
+      } catch (_) {}
+      try {
+        await AndroidBridge.stopVpn();
+      } catch (_) {}
+      if (core.hasProcess) {
+        try {
+          await core.stop();
+        } catch (_) {}
+      }
+      try {
+        if (await _corePidFile.exists()) await _corePidFile.delete();
+      } catch (_) {}
+      notifyListeners();
+    }
   }
 
   Future<void> setLiquidGlassBlur(bool enabled) async {

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app_model.dart';
 import 'connections_page.dart';
 import 'logs_page.dart';
+import 'network_tools_page.dart';
 import 'rewrite_page.dart';
 import 'rules_page.dart';
 import 'stats_page.dart';
@@ -10,6 +11,7 @@ import 'theme.dart';
 
 enum ToolTab {
   stats('统计', Icons.bar_chart_rounded),
+  speed('测速', Icons.speed_rounded),
   connections('连接', Icons.show_chart_rounded),
   rules('规则', Icons.alt_route_rounded),
   rewrite('重写', Icons.auto_fix_high_rounded),
@@ -49,19 +51,20 @@ class ToolsPage extends StatelessWidget {
             borderRadius: BorderRadius.circular(14),
             border: Border.all(color: colors.line),
           ),
-          child: Row(
-            children: [
-              for (final tab in ToolTab.values)
-                Expanded(
-                  child: _ToolSegment(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (final tab in ToolTab.values)
+                  _ToolSegment(
                     label: tab.label,
                     icon: tab.icon,
                     selected: tab == activeTab,
                     showDot: tab == ToolTab.logs && hasLogError,
                     onTap: () => onSelectTab(tab),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
         const SizedBox(height: 12),
@@ -74,6 +77,7 @@ class ToolsPage extends StatelessWidget {
               key: ValueKey(activeTab),
               child: switch (activeTab) {
                 ToolTab.stats => StatsPage(model),
+                ToolTab.speed => NetworkToolsPage(model),
                 ToolTab.connections => ConnectionsPage(model),
                 ToolTab.rules => RulesPage(model),
                 ToolTab.rewrite => RewritePage(model),
@@ -115,23 +119,20 @@ class _ToolSegment extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(10),
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(icon, size: 15, color: fg),
-              const SizedBox(width: 4),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    color: fg,
-                  ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: fg,
                 ),
               ),
               if (showDot) ...[

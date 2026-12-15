@@ -48,6 +48,19 @@ class KazenloVpnService : VpnService() {
         @Volatile
         private var startLatch: CountDownLatch? = null
 
+        @Volatile
+        private var activeInstance: KazenloVpnService? = null
+
+        fun stopActiveSynchronously() {
+            val inst = activeInstance
+            if (inst != null) {
+                inst.stopVpn()
+            } else {
+                isRunning = false
+                activeSocketSpec = null
+            }
+        }
+
         fun prepareStartLatch(): CountDownLatch {
             val latch = CountDownLatch(1)
             lastError = null
@@ -67,18 +80,19 @@ class KazenloVpnService : VpnService() {
     private var acceptThread: Thread? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
+        if (intent == null || intent.action == ACTION_STOP) {
             stopVpn()
             return START_NOT_STICKY
         }
-        val mixedPort = intent?.getIntExtra(EXTRA_MIXED_PORT, 7890) ?: 7890
-        val apps = intent?.getStringArrayListExtra(EXTRA_DISALLOWED_APPS) ?: arrayListOf()
-        val appMode = intent?.getStringExtra(EXTRA_APP_MODE) ?: "exclude"
-        val mtu = (intent?.getIntExtra(EXTRA_MTU, 1500) ?: 1500).coerceIn(1280, 9000)
-        val bypassLan = intent?.getBooleanExtra(EXTRA_BYPASS_LAN, true) ?: true
-        val ipv6 = intent?.getBooleanExtra(EXTRA_IPV6, false) ?: false
+        activeInstance = this
+        val mixedPort = intent.getIntExtra(EXTRA_MIXED_PORT, 17890)
+        val apps = intent.getStringArrayListExtra(EXTRA_DISALLOWED_APPS) ?: arrayListOf()
+        val appMode = intent.getStringExtra(EXTRA_APP_MODE) ?: "exclude"
+        val mtu = intent.getIntExtra(EXTRA_MTU, 1500).coerceIn(1280, 9000)
+        val bypassLan = intent.getBooleanExtra(EXTRA_BYPASS_LAN, true)
+        val ipv6 = intent.getBooleanExtra(EXTRA_IPV6, false)
         startVpn(mixedPort, apps, appMode, mtu, bypassLan, ipv6)
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startVpn(
@@ -293,6 +307,9 @@ class KazenloVpnService : VpnService() {
 
     private fun stopVpn() {
         stopVpnInternal()
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -309,6 +326,9 @@ class KazenloVpnService : VpnService() {
 
     override fun onDestroy() {
         stopVpnInternal()
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         super.onDestroy()
     }
 }

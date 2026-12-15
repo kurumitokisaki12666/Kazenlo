@@ -61,7 +61,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "startVpn" -> {
                         val cfg = mapOf<String, Any?>(
-                            "mixedPort" to (call.argument<Int>("mixedPort") ?: 7890),
+                            "mixedPort" to (call.argument<Int>("mixedPort") ?: 17890),
                             "disallowedApps" to (call.argument<List<String>>("disallowedApps") ?: emptyList<String>()),
                             "appMode" to (call.argument<String>("appMode") ?: "exclude"),
                             "mtu" to (call.argument<Int>("mtu") ?: 1500),
@@ -79,10 +79,12 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "stopVpn" -> {
-                        val intent = Intent(this, KazenloVpnService::class.java).apply {
-                            action = KazenloVpnService.ACTION_STOP
+                        KazenloVpnService.stopActiveSynchronously()
+                        try {
+                            val intent = Intent(this, KazenloVpnService::class.java)
+                            stopService(intent)
+                        } catch (_: Exception) {
                         }
-                        startService(intent)
                         result.success(null)
                     }
                     "isVpnRunning" -> {
@@ -186,7 +188,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun launchVpnServiceAsync(cfg: Map<String, Any?>, result: MethodChannel.Result) {
-        val mixedPort = (cfg["mixedPort"] as? Int) ?: 7890
+        val mixedPort = (cfg["mixedPort"] as? Int) ?: 17890
         @Suppress("UNCHECKED_CAST")
         val apps = ArrayList((cfg["disallowedApps"] as? List<String>) ?: emptyList())
         val appMode = (cfg["appMode"] as? String) ?: "exclude"

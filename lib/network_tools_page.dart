@@ -1,0 +1,679 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'app_model.dart';
+import 'motion_widgets.dart';
+import 'theme.dart';
+
+class _ProbeTarget {
+  const _ProbeTarget(this.name, this.url);
+  final String name;
+  final String url;
+}
+
+class _ProbeResult {
+  const _ProbeResult({
+    required this.ok,
+    required this.statusCode,
+    required this.latencyMs,
+    this.error,
+  });
+  final bool ok;
+  final int statusCode;
+  final int latencyMs;
+  final String? error;
+}
+
+/// Surge / FlClash-inspired Network Toolbox:
+/// 1. Real streaming bandwidth speedtest through the active AvenRoute proxy
+/// 2. Concurrent 10-site connectivity & unlock matrix
+/// 3. Direct vs Proxied Exit IP & geolocation / ISP lookup
+class NetworkToolsPage extends StatefulWidget {
+  const NetworkToolsPage(this.model, {super.key});
+  final AppModel model;
+
+  @override
+  State<NetworkToolsPage> createState() => _NetworkToolsPageState();
+}
+
+class _NetworkToolsPageState extends State<NetworkToolsPage> {
+  static const _sites = [
+    _ProbeTarget('Google', 'https://www.google.com/generate_204'),
+    _ProbeTarget('YouTube', 'https://www.youtube.com/generate_204'),
+    _ProbeTarget('ChatGPT', 'https://chatgpt.com/'),
+    _ProbeTarget('Gemini', 'https://gemini.google.com/'),
+    _ProbeTarget('GitHub', 'https://github.com/'),
+    _ProbeTarget('Telegram', 'https://api.telegram.org/'),
+    _ProbeTarget('Netflix', 'https://www.netflix.com/title/80018499'),
+    _ProbeTarget('Disney+', 'https://www.disneyplus.com/'),
+    _ProbeTarget('BiliBili', 'https://api.bilibili.com/x/web-interface/nav'),
+    _ProbeTarget('Apple', 'http://captive.apple.com/hotspot-detect.html'),
+  ];
+
+  // Speedtest state
+  var _speedTesting = false;
+  var _speedCancel = false;
+  double _currentBps = 0;
+  double _peakBps = 0;
+  double _avgBps = 0;
+  double _progress = 0;
+  int? _ttfbMs;
+  String? _speedNote;
+  HttpClient? _speedClient;
+
+  // Connectivity matrix state
+  var _probingSites = false;
+  final Map<String, _ProbeResult> _siteResults = {};
+
+  // Exit IP state
+  var _checkingIp = false;
+  Map<String, String>? _proxyIpInfo;
+  Map<String, String>? _directIpInfo;
+  String? _ipError;
+
+  AppModel get model => widget.model;
+
+  @override
+  void dispose() {
+    _speedCancel = true;
+    _speedClient?.close(force: true);
+    super.dispose();
+  }
+
+  String? get _proxyAddr => model.running ? model.core.systemProxyAddress : null;
+
+  HttpClient _buildClient({required bool viaProxy, Duration timeout = const Duration(seconds: 8)}) {
+    final client = HttpClient()
+      ..connectionTimeout = timeout
+      ..badCertificateCallback = (_, _, _) => true;
+    final addr = _proxyAddr;
+    if (viaProxy && addr != null && addr.isNotEmpty) {
+      client.findProxy = (_) => 'PROXY $addr';
+    } else {
+      client.findProxy = (_) => 'DIRECT';
+    }
+    return client;
+  }
+
+  static String _fmtSpeed(double bps) {
+    if (bps < 1024) return '${bps.toStringAsFixed(0)} B/s';
+    if (bps < 1024 * 1024) return '${(bps / 1024).toStringAsFixed(1)} KB/s';
+    return '${(bps / (1024 * 1024)).toStringAsFixed(2)} MB/s';
+  }
+
+  static String _fmtMbps(double bps) =>
+      '${((bps * 8) / (1000 * 1000)).toStringAsFixed(1)} Mbps';
+
+  Future<void> _runSpeedtest() async {
+    if (_speedTesting) {
+      _speedCancel = true;
+      _speedClient?.close(force: true);
+      return;
+    }
+    final viaProxy = _proxyAddr != null;
+    setState(() {
+      _speedTesting = true;
+      _speedCancel = false;
+      _currentBps = 0;
+      _peakBps = 0;
+      _avgBps = 0;
+      _progress = 0;
+      _ttfbMs = null;
+      _speedNote = viaProxy
+          ? '正在通过当前代理（$_proxyAddr）测速…'
+          : '内核未运行，正在测试直连带宽…';
+    });
+
+    const totalTarget = 12 * 1024 * 1024; // 12 MB
+    final client = _buildClient(
+      viaProxy: viaProxy,
+      timeout: const Duration(seconds: 12),
+    );
+    _speedClient = client;
+
+    try {
+      final sw = Stopwatch()..start();
+      final req = await client
+          .getUrl(Uri.parse('https://speed.cloudflare.com/__down?bytes=$totalTarget'))
+          .timeout(const Duration(seconds: 12));
+      req.headers.set('User-Agent', 'Kazenlo/${AppModel.appVersion}');
+      final resp = await req.close().timeout(const Duration(seconds: 12));
+      if (resp.statusCode < 200 || resp.statusCode >= 300) {
+        throw FormatException('测速服务器返回 HTTP ${resp.statusCode}');
+      }
+      if (mounted) {
+        setState(() => _ttfbMs = sw.elapsedMilliseconds);
+      }
+      final dlSw = Stopwatch()..start();
+      var totalRead = 0;
+      var windowRead = 0;
+      var lastSampleMs = 0;
+
+      await for (final chunk in resp.timeout(const Duration(seconds: 12))) {
+        if (_speedCancel || !mounted) break;
+        totalRead += chunk.length;
+        windowRead += chunk.length;
+        final elapsedMs = dlSw.elapsedMilliseconds;
+        if (elapsedMs - lastSampleMs >= 200) {
+          final dt = (elapsedMs - lastSampleMs) / 1000.0;
+          final inst = dt > 0 ? windowRead / dt : 0.0;
+          final avg = elapsedMs > 0 ? totalRead / (elapsedMs / 1000.0) : 0.0;
+          windowRead = 0;
+          lastSampleMs = elapsedMs;
+          setState(() {
+            _currentBps = inst;
+            if (inst > _peakBps) _peakBps = inst;
+            _avgBps = avg;
+            _progress = (totalRead / totalTarget).clamp(0.0, 1.0);
+          });
+        }
+        if (dlSw.elapsed.inSeconds >= 10) break;
+      }
+
+      final secs = dlSw.elapsedMilliseconds / 1000.0;
+      final finalAvg = secs > 0 ? totalRead / secs : 0.0;
+      if (mounted) {
+        setState(() {
+          _avgBps = finalAvg;
+          if (finalAvg > _peakBps) _peakBps = finalAvg;
+          _currentBps = finalAvg;
+          _progress = _speedCancel ? _progress : 1.0;
+          _speedNote = _speedCancel
+              ? '已手动停止测速'
+              : '测速完成 · 共下载 ${(totalRead / (1024 * 1024)).toStringAsFixed(1)} MB（${_fmtMbps(finalAvg)}）';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _speedNote = _speedCancel ? '已停止测速' : '测速失败：$e';
+        });
+      }
+    } finally {
+      client.close(force: true);
+      _speedClient = null;
+      if (mounted) {
+        setState(() => _speedTesting = false);
+      }
+    }
+  }
+
+  Future<void> _runSiteMatrix() async {
+    if (_probingSites) return;
+    setState(() {
+      _probingSites = true;
+      _siteResults.clear();
+    });
+    final viaProxy = _proxyAddr != null;
+    await Future.wait(
+      _sites.map((site) async {
+        final client = _buildClient(
+          viaProxy: viaProxy,
+          timeout: const Duration(seconds: 6),
+        );
+        final sw = Stopwatch()..start();
+        try {
+          final req = await client
+              .getUrl(Uri.parse(site.url))
+              .timeout(const Duration(seconds: 6));
+          req.followRedirects = false;
+          req.headers.set('User-Agent', 'Mozilla/5.0 Kazenlo');
+          final resp = await req.close().timeout(const Duration(seconds: 6));
+          await resp.drain<void>().timeout(const Duration(seconds: 2)).catchError((_) {});
+          final ms = sw.elapsedMilliseconds;
+          if (mounted) {
+            setState(() {
+              _siteResults[site.name] = _ProbeResult(
+                ok: resp.statusCode < 500,
+                statusCode: resp.statusCode,
+                latencyMs: ms,
+              );
+            });
+          }
+        } catch (e) {
+          if (mounted) {
+            setState(() {
+              _siteResults[site.name] = _ProbeResult(
+                ok: false,
+                statusCode: 0,
+                latencyMs: sw.elapsedMilliseconds,
+                error: e.toString(),
+              );
+            });
+          }
+        } finally {
+          client.close(force: true);
+        }
+      }),
+    );
+    if (mounted) {
+      setState(() => _probingSites = false);
+    }
+  }
+
+  Future<Map<String, String>?> _fetchIpInfo({required bool viaProxy}) async {
+    final client = _buildClient(
+      viaProxy: viaProxy,
+      timeout: const Duration(seconds: 7),
+    );
+    final sw = Stopwatch()..start();
+    try {
+      final req = await client
+          .getUrl(Uri.parse('http://ip-api.com/json/?lang=zh-CN'))
+          .timeout(const Duration(seconds: 7));
+      final resp = await req.close().timeout(const Duration(seconds: 7));
+      final body = await resp.transform(utf8.decoder).join().timeout(const Duration(seconds: 5));
+      final data = jsonDecode(body) as Map<String, dynamic>;
+      final ip = (data['query'] ?? '').toString();
+      final loc = [
+        data['country'],
+        data['regionName'],
+        data['city'],
+      ].where((e) => e != null && e.toString().isNotEmpty).join(' · ');
+      final isp = (data['isp'] ?? data['org'] ?? '').toString();
+      return {
+        'ip': ip,
+        'loc': loc.isEmpty ? '未知地区' : loc,
+        'isp': isp,
+        'ms': '${sw.elapsedMilliseconds} ms',
+      };
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<void> _runIpCheck() async {
+    if (_checkingIp) return;
+    setState(() {
+      _checkingIp = true;
+      _ipError = null;
+    });
+    final results = await Future.wait([
+      _fetchIpInfo(viaProxy: _proxyAddr != null),
+      _fetchIpInfo(viaProxy: false),
+    ]);
+    if (!mounted) return;
+    setState(() {
+      _proxyIpInfo = results[0];
+      _directIpInfo = results[1];
+      if (_proxyIpInfo == null && _directIpInfo == null) {
+        _ipError = '无法获取出口 IP 信息，请检查网络连接。';
+      }
+      _checkingIp = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Desk.of(context);
+    final theme = Theme.of(context).textTheme;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+
+    return SingleChildScrollView(
+      physics: const BouncingScrollPhysics(
+        parent: AlwaysScrollableScrollPhysics(),
+      ),
+      padding: EdgeInsets.only(bottom: bottomInset + 108),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 1. Bandwidth Speedtest Card
+          MotionEntrance(
+            child: Panel(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.speed_rounded, size: 18, color: colors.accent),
+                        const SizedBox(width: 8),
+                        Text('代理带宽测速', style: theme.titleMedium),
+                        const Spacer(),
+                        FilledButton.icon(
+                          onPressed: _runSpeedtest,
+                          icon: Icon(
+                            _speedTesting
+                                ? Icons.stop_rounded
+                                : Icons.play_arrow_rounded,
+                            size: 16,
+                          ),
+                          label: Text(_speedTesting ? '停止' : '开始测速'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Text(
+                          _fmtSpeed(_currentBps),
+                          style: TextStyle(
+                            fontSize: 28,
+                            fontWeight: FontWeight.w700,
+                            color: colors.ink,
+                            fontFeatures: Desk.tabular,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          _fmtMbps(_currentBps),
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: colors.accent,
+                            fontFeatures: Desk.tabular,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(999),
+                      child: LinearProgressIndicator(
+                        value: _speedTesting
+                            ? (_progress > 0 ? _progress : null)
+                            : _progress,
+                        minHeight: 6,
+                        backgroundColor: colors.panelSubtle,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _TinyMetric(
+                            label: '峰值速度',
+                            value: _fmtSpeed(_peakBps),
+                          ),
+                        ),
+                        Expanded(
+                          child: _TinyMetric(
+                            label: '平均速度',
+                            value: _fmtSpeed(_avgBps),
+                          ),
+                        ),
+                        Expanded(
+                          child: _TinyMetric(
+                            label: '首包延迟',
+                            value: _ttfbMs == null ? '—' : '$_ttfbMs ms',
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_speedNote != null) ...[
+                      const SizedBox(height: 8),
+                      Text(_speedNote!, style: theme.bodySmall),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // 2. Site Connectivity & Unlock Matrix
+          MotionEntrance(
+            delay: const Duration(milliseconds: 60),
+            child: Panel(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.language_rounded, size: 18, color: colors.good),
+                        const SizedBox(width: 8),
+                        Text('网站连通性矩阵', style: theme.titleMedium),
+                        const Spacer(),
+                        OutlinedButton.icon(
+                          onPressed: _probingSites ? null : _runSiteMatrix,
+                          icon: _probingSites
+                              ? const SizedBox(
+                                  width: 13,
+                                  height: 13,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Icon(Icons.radar_rounded, size: 15),
+                          label: Text(_probingSites ? '检测中…' : '一键检测'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final site in _sites)
+                          _SiteChip(
+                            name: site.name,
+                            result: _siteResults[site.name],
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // 3. Exit IP & Geolocation Lookup
+          MotionEntrance(
+            delay: const Duration(milliseconds: 110),
+            child: Panel(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.travel_explore_rounded, size: 18, color: colors.warn),
+                        const SizedBox(width: 8),
+                        Text('出口 IP 与归属地检测', style: theme.titleMedium),
+                        const Spacer(),
+                        OutlinedButton(
+                          onPressed: _checkingIp ? null : _runIpCheck,
+                          child: Text(_checkingIp ? '查询中…' : '查询 IP'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (_ipError != null)
+                      Text(
+                        _ipError!,
+                        style: theme.bodySmall?.copyWith(color: colors.bad),
+                      )
+                    else if (_proxyIpInfo == null && _directIpInfo == null)
+                      Text(
+                        '一键对比当前代理落地 IP 与本机直连 IP，检查分流与伪装效果。',
+                        style: theme.bodySmall,
+                      )
+                    else ...[
+                      if (_proxyIpInfo != null)
+                        _IpInfoRow(
+                          badge: _proxyAddr != null ? '代理落地' : '当前出口',
+                          badgeColor: colors.accent,
+                          ip: model.maskSensitive(_proxyIpInfo!['ip']!),
+                          loc: _proxyIpInfo!['loc']!,
+                          isp: _proxyIpInfo!['isp']!,
+                          ms: _proxyIpInfo!['ms']!,
+                        ),
+                      if (_directIpInfo != null) ...[
+                        const Divider(height: 18),
+                        _IpInfoRow(
+                          badge: '本机直连',
+                          badgeColor: colors.good,
+                          ip: model.maskSensitive(_directIpInfo!['ip']!),
+                          loc: _directIpInfo!['loc']!,
+                          isp: _directIpInfo!['isp']!,
+                          ms: _directIpInfo!['ms']!,
+                        ),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TinyMetric extends StatelessWidget {
+  const _TinyMetric({required this.label, required this.value});
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Desk.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: TextStyle(fontSize: 11, color: colors.muted)),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: colors.ink,
+            fontFeatures: Desk.tabular,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SiteChip extends StatelessWidget {
+  const _SiteChip({required this.name, this.result});
+  final String name;
+  final _ProbeResult? result;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Desk.of(context);
+    final res = result;
+    final dotColor = res == null
+        ? colors.subtle
+        : res.ok
+        ? (res.latencyMs < 500 ? colors.good : colors.warn)
+        : colors.bad;
+    final tail = res == null
+        ? '待测'
+        : res.ok
+        ? '${res.latencyMs}ms'
+        : '超时';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+      decoration: BoxDecoration(
+        color: colors.panelSubtle,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: res == null ? colors.line : dotColor.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            name,
+            style: TextStyle(
+              fontSize: 12.5,
+              fontWeight: FontWeight.w600,
+              color: colors.ink,
+            ),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            tail,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: dotColor,
+              fontFeatures: Desk.tabular,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _IpInfoRow extends StatelessWidget {
+  const _IpInfoRow({
+    required this.badge,
+    required this.badgeColor,
+    required this.ip,
+    required this.loc,
+    required this.isp,
+    required this.ms,
+  });
+
+  final String badge;
+  final Color badgeColor;
+  final String ip;
+  final String loc;
+  final String isp;
+  final String ms;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Desk.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            BadgeChip(badge, color: badgeColor),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                ip,
+                style: Desk.mono.copyWith(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: colors.ink,
+                ),
+              ),
+            ),
+            Text(
+              ms,
+              style: TextStyle(
+                fontSize: 11.5,
+                color: colors.subtle,
+                fontFeatures: Desk.tabular,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 5),
+        Text(
+          isp.isEmpty ? loc : '$loc · $isp',
+          style: TextStyle(fontSize: 12, color: colors.muted),
+        ),
+      ],
+    );
+  }
+}

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:prism_ui/prism_ui.dart' as prism;
 
 import 'app_model.dart';
 import 'main.dart' show Destination;
@@ -565,7 +566,7 @@ class _MobileOverviewState extends State<MobileOverview>
                     const SizedBox(height: 4),
                     Text(
                       connected
-                          ? '全流量 TCP / UDP / DNS · 本地 ${model.core.systemProxyAddress ?? "127.0.0.1:7890"}'
+                          ? '全流量 TCP / UDP / DNS · 本地 ${model.core.systemProxyAddress ?? "127.0.0.1:17890"}'
                           : '支持热挂载 TUN，开关 VPN 零重启',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -658,54 +659,84 @@ class _MobileOverviewState extends State<MobileOverview>
       ('global', '全局代理', Icons.public_rounded),
       ('direct', '全局直连', Icons.near_me_outlined),
     ];
+    final activeIdx = modes
+        .indexWhere((m) => m.$1 == model.routeMode)
+        .clamp(0, modes.length - 1);
+    final alignX = -1.0 + 2.0 * activeIdx / (modes.length - 1);
     return Container(
+      height: 44,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
         color: colors.panelSolid,
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: colors.line),
       ),
-      child: Row(
-        children: [
-          for (final (value, label, icon) in modes)
-            Expanded(
-              child: GestureDetector(
-                onTap: () => unawaited(model.setRouteMode(value)),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutCubic,
-                  padding: const EdgeInsets.symmetric(vertical: 9),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final slotW = constraints.maxWidth / modes.length;
+          return Stack(
+            children: [
+              AnimatedAlign(
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOutBack,
+                alignment: Alignment(alignX, 0),
+                child: Container(
+                  width: slotW,
+                  height: double.infinity,
                   decoration: BoxDecoration(
-                    color: model.routeMode == value
-                        ? colors.accent.withValues(alpha: 0.15)
-                        : Colors.transparent,
+                    color: colors.accent.withValues(
+                      alpha: colors.isDark ? 0.22 : 0.14,
+                    ),
                     borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        icon,
-                        size: 14,
-                        color: model.routeMode == value ? colors.accent : colors.muted,
+                    border: Border.all(
+                      color: colors.accent.withValues(
+                        alpha: colors.isDark ? 0.36 : 0.26,
                       ),
-                      const SizedBox(width: 5),
-                      Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: model.routeMode == value
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: model.routeMode == value ? colors.accent : colors.muted,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+              Row(
+                children: [
+                  for (final (value, label, icon) in modes)
+                    Expanded(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () => unawaited(model.setRouteMode(value)),
+                        child: Center(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                icon,
+                                size: 14,
+                                color: model.routeMode == value
+                                    ? colors.accent
+                                    : colors.muted,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                label,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: model.routeMode == value
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: model.routeMode == value
+                                      ? colors.accent
+                                      : colors.muted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -913,30 +944,44 @@ class _QuickChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Desk.of(context);
-    return SpringPress(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
-        decoration: BoxDecoration(
-          color: colors.panelSolid,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: colors.line),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, size: 18, color: colors.accent),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w600,
-                color: colors.inkSecondary,
+    return prism.ElasticPress(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
+          decoration: BoxDecoration(
+            color: colors.panelSolid,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: colors.line),
+          ),
+          child: Column(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                decoration: BoxDecoration(
+                  color: colors.accent.withValues(
+                    alpha: colors.isDark ? 0.16 : 0.10,
+                  ),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                alignment: Alignment.center,
+                child: Icon(icon, size: 17, color: colors.accent),
               ),
-            ),
-          ],
+              const SizedBox(height: 6),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: colors.inkSecondary,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
