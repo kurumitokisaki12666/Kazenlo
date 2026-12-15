@@ -38,7 +38,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.4.1';
+  static const appVersion = '0.4.2';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -168,6 +168,96 @@ class AppModel extends ChangeNotifier {
   Profile get example => exampleYaml;
   File get _settings => File(p.join(data.path, 'settings.json'));
   File get _corePidFile => File(p.join(data.path, 'core.pid'));
+  File get _coreSessionFile => File(p.join(data.path, 'core_session.json'));
+
+  Future<void> _saveAndroidCoreSession() async {
+    if (!Platform.isAndroid || core.pid == null || core.apiUrl == null) return;
+    try {
+      await _corePidFile.writeAsString('${core.pid}', flush: true);
+      await _coreSessionFile.writeAsString(
+        jsonEncode({
+          'pid': core.pid,
+          'apiUrl': core.apiUrl,
+          'mixed': core.mixed,
+          'socks': core.socks,
+          'http': core.http,
+          'secret': _activeSecret,
+          'version': version,
+        }),
+        flush: true,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _clearAndroidCoreSession() async {
+    if (!Platform.isAndroid) return;
+    try {
+      if (await _corePidFile.exists()) await _corePidFile.delete();
+    } catch (_) {}
+    try {
+      if (await _coreSessionFile.exists()) await _coreSessionFile.delete();
+    } catch (_) {}
+  }
+
+  /// Attempt to seamlessly re-attach to an already-running resident AvenRoute
+  /// core on Android after the OS destroyed and recreated our Flutter Activity.
+  Future<bool> _tryReattachExistingAndroidCore() async {
+    if (!Platform.isAndroid || running) return false;
+    try {
+      if (!await _coreSessionFile.exists()) return false;
+      final raw = jsonDecode(await _coreSessionFile.readAsString());
+      if (raw is! Map) return false;
+      final savedPid = raw['pid'] is int ? raw['pid'] as int : null;
+      final savedApiUrl = raw['apiUrl']?.toString().trim() ?? '';
+      if (savedPid == null || savedPid <= 1 || savedApiUrl.isEmpty) {
+        return false;
+      }
+      if (!native.alive(savedPid)) return false;
+
+      final savedSecret = raw['secret']?.toString();
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(milliseconds: 1200)
+        ..findProxy = (_) => 'DIRECT';
+      try {
+        final uri = Uri.parse(savedApiUrl).resolve('/version');
+        final req = await client.getUrl(uri).timeout(
+          const Duration(milliseconds: 1500),
+        );
+        if (savedSecret != null && savedSecret.isNotEmpty) {
+          req.headers.set('Authorization', 'Bearer $savedSecret');
+        }
+        final resp = await req.close().timeout(
+          const Duration(milliseconds: 1500),
+        );
+        await resp.drain<void>();
+        if (resp.statusCode != 200) return false;
+      } finally {
+        client.close(force: true);
+      }
+
+      final vpnAlive = await AndroidBridge.isVpnRunning();
+      _activeSecret = savedSecret;
+      core.attachExisting(
+        pid: savedPid,
+        apiUrl: savedApiUrl,
+        mixed: raw['mixed']?.toString(),
+        socks: raw['socks']?.toString(),
+        http: raw['http']?.toString(),
+        tunDevice: vpnAlive ? 'android-vpn' : null,
+      );
+      systemProxy = vpnAlive;
+      wantSystemProxy = vpnAlive;
+      await refreshRuntimeState(restoreSelections: false);
+      _log(
+        LogSource.system,
+        '已无缝接管后台常驻内核（PID $savedPid，零重启，VPN ${vpnAlive ? "保持连接" : "待机"}）。',
+      );
+      notifyListeners();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
   String get _sysProxyBackupPath => p.join(data.path, 'sysproxy-backup.json');
 
   List<ProxyNodeInfo> get proxyGroups {
@@ -491,8 +581,14 @@ class AppModel extends ChangeNotifier {
 
   Future<void> autoStartOnLaunch() async {
     if (Platform.isAndroid) {
-      // If a stale VpnService was left behind after the OS killed our UI process,
-      // stop it first so the phone is never stuck in a dead TUN blackhole.
+      // First, seamlessly re-attach if the resident AvenRoute core is ALREADY
+      // alive in the background (e.g. Android recreated the UI Activity while
+      // KazenloVpnService + libavenroute.so kept running) — ZERO restart!
+      if (await _tryReattachExistingAndroidCore()) {
+        return;
+      }
+      // Only if the background core is genuinely dead, clean up any orphaned
+      // VpnService so the phone is never stuck in a dead TUN blackhole.
       try {
         if (await AndroidBridge.isVpnRunning() && !running) {
           await AndroidBridge.stopVpn();
@@ -771,10 +867,7 @@ class AppModel extends ChangeNotifier {
         await AndroidBridge.stopVpn();
         if (!autoStartCore && core.hasProcess) {
           await core.stop();
-          try {
-            final pf = File(p.join(data.path, 'core.pid'));
-            if (await pf.exists()) await pf.delete();
-          } catch (_) {}
+          await _clearAndroidCoreSession();
           _log(LogSource.system, '已断开 Android VPN 并停止内核，释放全部本地端口与系统路由。');
         } else {
           _log(LogSource.system, '已热断开 Android VPN（AvenRoute 内核保持常驻运行于隔离端口）。');
@@ -1301,6 +1394,9 @@ class AppModel extends ChangeNotifier {
 
   Future<void> _pollRuntime() async {
     if (_polling || _pollingPaused || _disposed || _restartingCore) return;
+    if (Platform.isAndroid && !core.checkAttachedAlive()) {
+      return;
+    }
     final prevAppMem = appMemoryBytes;
     final prevCoreMem = coreMemoryBytes;
     _sampleMemory();
@@ -1545,9 +1641,7 @@ class AppModel extends ChangeNotifier {
         effectiveParsed,
       );
       if (Platform.isAndroid && core.pid != null) {
-        try {
-          await _corePidFile.writeAsString('${core.pid}', flush: true);
-        } catch (_) {}
+        await _saveAndroidCoreSession();
       }
       if (rewriteConfig['enabled'] == true) {
         unawaited(_api?.updateRewriteConfig(rewriteConfig));
@@ -2123,9 +2217,7 @@ class AppModel extends ChangeNotifier {
           await core.stop();
         } catch (_) {}
       }
-      try {
-        if (await _corePidFile.exists()) await _corePidFile.delete();
-      } catch (_) {}
+      await _clearAndroidCoreSession();
       notifyListeners();
     }
   }

@@ -50,8 +50,51 @@ class CoreProcess {
   String? tunError;
   String? error;
   _CoreRun? _current;
-  bool get hasProcess => _current != null;
-  int? get pid => _current?.process.pid;
+  int? _attachedPid;
+  bool get hasProcess => _current != null || _attachedPid != null;
+  int? get pid => _current?.process.pid ?? _attachedPid;
+
+  /// Re-attach to a resident AvenRoute core that stayed alive in the background
+  /// after Android reclaimed the Flutter UI Activity (zero restart, zero drop).
+  void attachExisting({
+    required int pid,
+    required String apiUrl,
+    String? mixed,
+    String? socks,
+    String? http,
+    String? tunDevice,
+  }) {
+    _current = null;
+    _attachedPid = pid;
+    this.apiUrl = apiUrl;
+    this.mixed = mixed;
+    this.socks = socks;
+    this.http = http;
+    this.tunDevice = tunDevice;
+    tunError = null;
+    error = null;
+    phase = CorePhase.running;
+    changed();
+  }
+
+  /// Verify an externally re-attached core PID is still alive; if it exited,
+  /// cleanly transition back to stopped so the UI stays in sync.
+  bool checkAttachedAlive() {
+    final extPid = _attachedPid;
+    if (extPid == null) return true;
+    if (native.alive(extPid)) return true;
+    _attachedPid = null;
+    mixed = null;
+    socks = null;
+    http = null;
+    apiUrl = null;
+    tunDevice = null;
+    tunError = null;
+    phase = CorePhase.stopped;
+    log(LogSource.system, '后台接管的内核进程（PID $extPid）已退出。');
+    changed();
+    return false;
+  }
 
   /// Best local HTTP/Mixed proxy endpoint for Windows System Proxy.
   String? get systemProxyAddress {
@@ -93,7 +136,9 @@ class CoreProcess {
     ParsedConfig config, {
     Map<String, String>? extraEnvironment,
   }) async {
-    if (_current != null) throw StateError('上一个内核尚未退出。');
+    if (_current != null || _attachedPid != null) {
+      throw StateError('上一个内核尚未退出。');
+    }
     phase = CorePhase.starting;
     tunDevice = null;
     tunError = null;
@@ -310,6 +355,23 @@ class CoreProcess {
         changed();
         rethrow;
       }
+    } else if (_attachedPid != null) {
+      final extPid = _attachedPid!;
+      _attachedPid = null;
+      phase = CorePhase.stopping;
+      changed();
+      if (native.alive(extPid)) {
+        Process.killPid(extPid, ProcessSignal.sigterm);
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+        if (native.alive(extPid)) {
+          Process.killPid(extPid, ProcessSignal.sigkill);
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
+      mixed = null;
+      socks = null;
+      http = null;
+      apiUrl = null;
     }
     tunDevice = null;
     tunError = null;
