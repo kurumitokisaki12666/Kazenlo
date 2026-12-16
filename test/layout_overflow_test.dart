@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kazenlo/app_model.dart';
 import 'package:kazenlo/main.dart';
+import 'package:prism_ui/navigation_dock.dart' show NavigationDock;
 
 void main() {
   final bundle = Platform.environment['KAZENLO_TEST_BUNDLE'];
@@ -39,10 +40,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      for (final label in ['配置', '代理', '规则', '连接', '日志', '设置', '概览']) {
-        await tester.tap(find.byTooltip(label));
+      // The glass dock creates tooltips only for truncated labels. Its
+      // accessibility buttons exist at every text scale.
+      Finder tab(String label) => find.descendant(
+        of: find.byType(NavigationDock),
+        matching: find.bySemanticsLabel(label),
+      );
+      for (final page in [...Destination.values.skip(1), Destination.overview]) {
+        expect(tab(page.label), findsOneWidget);
+        await tester.tap(tab(page.label));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+        expect(find.byKey(ValueKey(page)), findsOneWidget);
       }
 
       // No elevated adapter needed for navigation, focus and text scaling.
@@ -53,7 +62,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(
-        tester.getBottomLeft(find.byTooltip('概览')).dy,
+        tester.getBottomLeft(tab('概览')).dy,
         lessThanOrEqualTo(760 / 1.5),
       );
       tester.platformDispatcher.clearTextScaleFactorTestValue();
