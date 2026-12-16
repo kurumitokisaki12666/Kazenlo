@@ -53,7 +53,7 @@ class MainActivity : FlutterActivity() {
         // terminate any resident libavenroute.so so it never lingers as an orphan
         // or interferes with other proxy apps.
         if (isFinishing && !KazenloVpnService.isRunning) {
-            KazenloVpnService.killOrphanCore(filesDir)
+            KazenloVpnService.killOrphanCore()
         }
         super.onDestroy()
     }
@@ -67,6 +67,13 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "registerCore" -> result.success(runCatching {
+                        CoreSession.register(this, call.arguments as String)
+                    }.getOrDefault(false))
+                    "currentCore" -> result.success(CoreSession.snapshot())
+                    "stopOwnedCore" -> result.success(runCatching {
+                        CoreSession.stop(call.arguments as? Int)
+                    }.getOrDefault(false))
                     "getPaths" -> {
                         result.success(
                             mapOf(
@@ -80,7 +87,7 @@ class MainActivity : FlutterActivity() {
                             "mixedPort" to (call.argument<Int>("mixedPort") ?: 17890),
                             "disallowedApps" to (call.argument<List<String>>("disallowedApps") ?: emptyList<String>()),
                             "appMode" to (call.argument<String>("appMode") ?: "exclude"),
-                            "mtu" to (call.argument<Int>("mtu") ?: 1500),
+                            "mtu" to (call.argument<Int>("mtu") ?: 1400),
                             "bypassLan" to (call.argument<Boolean>("bypassLan") ?: true),
                             "ipv6" to (call.argument<Boolean>("ipv6") ?: false),
                         )
@@ -232,7 +239,7 @@ class MainActivity : FlutterActivity() {
         @Suppress("UNCHECKED_CAST")
         val apps = ArrayList((cfg["disallowedApps"] as? List<String>) ?: emptyList())
         val appMode = (cfg["appMode"] as? String) ?: "exclude"
-        val mtu = (cfg["mtu"] as? Int) ?: 1500
+        val mtu = (cfg["mtu"] as? Int) ?: 1400
         val bypassLan = (cfg["bypassLan"] as? Boolean) ?: true
         val ipv6 = (cfg["ipv6"] as? Boolean) ?: false
 

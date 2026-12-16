@@ -1,0 +1,83 @@
+name: Android arm64 candidate
+on:
+  push:
+    branches: ['codex/051-review']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: arm64-review-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Kazenlo
+          persist-credentials: false
+      - id: pin
+        run: |
+          rev="$(cat Kazenlo/avenroute.rev)"
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: kurumitokisaki12666/AvenRoute
+          ref: ${{ steps.pin.outputs.rev }}
+          path: AvenRoute
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            AvenRoute
+            Kazenlo/native
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.5.0'
+      - name: Client tests
+        working-directory: Kazenlo
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze --no-pub
+          flutter test --no-pub --reporter expanded
+          cargo test --locked --manifest-path native/Cargo.toml
+      - name: Locked NDK build
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" "platforms;android-35" "build-tools;35.0.0"
+          bin="$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_aarch64_linux_android="$bin/aarch64-linux-android24-clang"
+          export AR_aarch64_linux_android="$bin/llvm-ar"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          for repo in AvenRoute Kazenlo/native; do
+            (cd "$repo" && cargo fetch --locked && cargo build --release --target aarch64-linux-android --locked --offline)
+          done
+          dest=Kazenlo/android/app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$dest"
+          cp AvenRoute/target/aarch64-linux-android/release/AvenRoute "$dest/libavenroute.so"
+          cp Kazenlo/native/target/aarch64-linux-android/release/libkazenlo_native.so "$dest/"
+          "$bin/llvm-strip" "$dest"/*.so
+      - name: Assemble unsigned APK and verify embedded core
+        working-directory: Kazenlo
+        run: |
+          version="$(awk '/^version:/ {print $2}' pubspec.yaml)"
+          printf 'sdk.dir=%s\nflutter.sdk=%s\nflutter.versionName=%s\nflutter.versionCode=%s\nflutter.buildMode=release\n' "$ANDROID_HOME" "$FLUTTER_ROOT" "${version%+*}" "${version#*+}" > android/local.properties
+          gradle -p android :app:assembleRelease -Ptarget-platform=android-arm64 --no-daemon
+          apk="$(find build/app/outputs/apk/release -name '*unsigned.apk' -print -quit)"
+          test -s "$apk"
+          unzip -p "$apk" lib/arm64-v8a/libavenroute.so | cmp - android/app/src/main/jniLibs/arm64-v8a/libavenroute.so
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -E '^(package:|native-code:)'
+          sha256sum "$apk" android/app/src/main/jniLibs/arm64-v8a/*.so

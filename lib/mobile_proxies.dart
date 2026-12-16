@@ -207,8 +207,8 @@ class _MobileProxiesPageState extends State<MobileProxiesPage> {
                           value: 'sort_health',
                           child: Text(
                             _sortMode == _ProxySortMode.health
-                                ? '✓ 按健康度排序（Bettbox）'
-                                : '按健康度排序（Bettbox）',
+                                ? '✓ 按健康度排序（近 10 次，显示 5 次）'
+                                : '按健康度排序（近 10 次，显示 5 次）',
                           ),
                         ),
                         const PopupMenuDivider(),

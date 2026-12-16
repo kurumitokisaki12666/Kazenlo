@@ -14,6 +14,20 @@ class AndroidBridge {
   static const _channel = MethodChannel('com.kazenlo.app/platform');
   static const tunFdSocketSpec = '@kazenlo_tun_fd';
 
+  static Future<void> registerCore(String session) async {
+    if (await _channel.invokeMethod<bool>('registerCore', session) != true) {
+      throw StateError('无法确认内核进程身份。');
+    }
+  }
+
+  static Future<String?> currentCore() => _channel.invokeMethod<String>('currentCore');
+
+  static Future<void> stopOwnedCore([int? pid]) async {
+    if (await _channel.invokeMethod<bool>('stopOwnedCore', pid) != true) {
+      throw StateError('内核身份已变化或未能退出。');
+    }
+  }
+
   static bool get isAndroid => Platform.isAndroid;
 
   static Future<Map<String, String>> getPaths() async {
@@ -33,7 +47,7 @@ class AndroidBridge {
     int mixedPort, {
     List<String> disallowedApps = const [],
     String appMode = 'exclude',
-    int mtu = 1500,
+    int mtu = 1400,
     bool bypassLan = true,
     bool ipv6 = false,
   }) async {

@@ -32,10 +32,20 @@ android {
         }
     }
 
+    // No fallback to the debug keystore. Local unsigned builds can be
+    // inspected, but distribution requires an independently pinned certificate.
+    val releaseStore = System.getenv("KAZENLO_KEYSTORE")
+    if (!releaseStore.isNullOrBlank()) {
+        signingConfigs.create("production") {
+            storeFile = file(releaseStore)
+            storePassword = requireNotNull(System.getenv("KAZENLO_STORE_PASSWORD"))
+            keyAlias = requireNotNull(System.getenv("KAZENLO_KEY_ALIAS"))
+            keyPassword = requireNotNull(System.getenv("KAZENLO_KEY_PASSWORD"))
+        }
+    }
     buildTypes {
         release {
-            // Signed with debug key for local sideloading; replace with release keystore for publishing.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("production")
         }
     }
 }

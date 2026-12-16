@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -287,8 +288,8 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
       if (model.activeProfileId != item.id) {
         await model.switchProfile(item.id);
       }
-      if (mounted) {
-        await _openRawEditor(item.toProfile());
+      if (mounted && !model.busy && model.activeProfileId == item.id && model.applyFailure == null) {
+        await _openRawEditor(item.toProfile(), id: item.id);
       }
     }
   }
@@ -297,18 +298,33 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
     final shareText = (item.sourceUrl != null && item.sourceUrl!.isNotEmpty)
         ? item.sourceUrl!
         : item.text;
-    final tooLong = shareText.length > 2200;
+    final tooLong = !canShareQr(shareText);
+    if (!tooLong) {
+      final allow = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('显示完整配置二维码？'),
+          content: const Text('二维码及复制内容可能包含订阅凭据。仅在私密环境向可信设备展示。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认显示')),
+          ],
+        ),
+      );
+      if (allow != true || !mounted) return;
+    }
     final colors = Desk.of(context);
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             if (tooLong)
               Text(
-                '本地 YAML 内容过长（${shareText.length} 字符），无法生成二维码；仅远程订阅链接支持快捷二维码分享。',
+                '内容超出二维码容量或编码失败，请改用私密文件导出。',
                 style: TextStyle(fontSize: 13, color: colors.muted),
               )
             else ...[
@@ -321,13 +337,14 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
                 child: QrImageView(
                   data: shareText,
                   version: QrVersions.auto,
+                  errorStateBuilder: (_, _) => const Text('二维码编码失败'),
                   size: 210,
                   backgroundColor: Colors.white,
                 ),
               ),
               const SizedBox(height: 10),
               Text(
-                model.maskSensitive(shareText),
+                '敏感内容已隐藏',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
@@ -355,7 +372,7 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
     );
   }
 
-  Future<void> _openRawEditor(Profile profile) async {
+  Future<void> _openRawEditor(Profile profile, {String? id}) async {
     final ctrl = TextEditingController(text: profile.text);
     final colors = Desk.of(context);
     final saved = await showDialog<bool>(
@@ -416,8 +433,12 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
     final text = ctrl.text;
     ctrl.dispose();
     if (saved == true) {
-      model.edit(text);
-      await model.apply();
+      if (id != null) {
+        await model.saveEditor(id, profile, text);
+      } else {
+        model.edit(text);
+        await model.apply();
+      }
     }
   }
 
@@ -800,5 +821,14 @@ class _CardMiniBtn extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+bool canShareQr(String text) {
+  if (text.isEmpty || text.length > 2200 || utf8.encode(text).length > 2200) return false;
+  try {
+    return QrValidator.validate(data: text).status == QrValidationStatus.valid;
+  } catch (_) {
+    return false;
   }
 }

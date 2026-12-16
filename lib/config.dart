@@ -145,13 +145,14 @@ class StoredProfile {
     String? name,
     String? text,
     String? sourceUrl,
+    bool clearSourceUrl = false,
     String? updatedAt,
     SubscriptionUserinfo? userinfo,
   }) => StoredProfile(
     id: id,
     name: name ?? this.name,
     text: text ?? this.text,
-    sourceUrl: sourceUrl ?? this.sourceUrl,
+    sourceUrl: clearSourceUrl ? null : sourceUrl ?? this.sourceUrl,
     updatedAt: updatedAt ?? this.updatedAt,
     userinfo: userinfo ?? this.userinfo,
   );

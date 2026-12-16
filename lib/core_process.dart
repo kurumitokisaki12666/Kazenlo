@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'android_bridge.dart';
 import 'config.dart';
 import 'native.dart';
 
@@ -34,6 +35,8 @@ class CoreLog {
   String get clock => time.toIso8601String().substring(11, 23);
   String get line => '$clock  [${source.label}]  $text';
 }
+
+int get appPid => pid;
 
 class CoreProcess {
   CoreProcess(this.native, this.changed, this.log);
@@ -159,6 +162,7 @@ class CoreProcess {
             : executable.parent.path,
         environment: {
           'AVENROUTE_STOP_FILE': stopFile.path,
+          if (Platform.isAndroid) 'KAZENLO_OWNER_PID': '$appPid',
           ...?extraEnvironment,
         },
       );
@@ -357,16 +361,16 @@ class CoreProcess {
       }
     } else if (_attachedPid != null) {
       final extPid = _attachedPid!;
-      _attachedPid = null;
       phase = CorePhase.stopping;
       changed();
-      if (native.alive(extPid)) {
-        Process.killPid(extPid, ProcessSignal.sigterm);
-        await Future<void>.delayed(const Duration(milliseconds: 180));
-        if (native.alive(extPid)) {
-          Process.killPid(extPid, ProcessSignal.sigkill);
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
+      try {
+        await AndroidBridge.stopOwnedCore(extPid);
+        if (native.alive(extPid)) throw StateError('内核退出未确认。');
+        _attachedPid = null;
+      } catch (_) {
+        phase = CorePhase.failed;
+        changed();
+        rethrow;
       }
       mixed = null;
       socks = null;

@@ -6,6 +6,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:yaml/yaml.dart';
 
 import 'android_bridge.dart';
 import 'clash_api.dart';
@@ -56,8 +57,8 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.5.1';
-  static const baseline = '0.3.4';
+  static const appVersion = '0.5.2';
+  static const baseline = '0.3.5';
   static const logLimit = 1500;
   static const defaultBypass =
       'localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;'
@@ -95,7 +96,7 @@ class AppModel extends ChangeNotifier {
   var excludeFromRecents = false;
   List<String> bypassApps = [];
   var bypassAppMode = 'exclude'; // 'exclude' | 'include'
-  var vpnMtu = 9000;
+  var vpnMtu = 1400;
   var vpnBypassLan = true;
   var vpnIpv6 = false;
   var smartTakeover = false;
@@ -194,36 +195,27 @@ class AppModel extends ChangeNotifier {
   bool get tunEnabled => running && core.tunDevice != null;
   Profile get example => exampleYaml;
   File get _settings => File(p.join(data.path, 'settings.json'));
-  File get _corePidFile => File(p.join(data.path, 'core.pid'));
-  File get _coreSessionFile => File(p.join(data.path, 'core_session.json'));
-
   Future<void> _saveAndroidCoreSession() async {
-    if (!Platform.isAndroid || core.pid == null || core.apiUrl == null) return;
+    if (!Platform.isAndroid || core.pid == null) return;
     try {
-      await _corePidFile.writeAsString('${core.pid}', flush: true);
-      await _coreSessionFile.writeAsString(
-        jsonEncode({
-          'pid': core.pid,
-          'apiUrl': core.apiUrl,
-          'mixed': core.mixed,
-          'socks': core.socks,
-          'http': core.http,
-          'secret': _activeSecret,
-          'version': version,
-        }),
-        flush: true,
-      );
-    } catch (_) {}
+      await AndroidBridge.registerCore(jsonEncode({
+        'pid': core.pid, 'apiUrl': core.apiUrl,
+        'mixed': core.mixed, 'socks': core.socks, 'http': core.http,
+        'secret': _activeSecret, 'version': version,
+      }));
+    } catch (_) {
+      await core.stop();
+      rethrow;
+    }
   }
 
   Future<void> _clearAndroidCoreSession() async {
     if (!Platform.isAndroid) return;
-    try {
-      if (await _corePidFile.exists()) await _corePidFile.delete();
-    } catch (_) {}
-    try {
-      if (await _coreSessionFile.exists()) await _coreSessionFile.delete();
-    } catch (_) {}
+    // Only remove legacy metadata. A PID from disk is never authority to signal.
+    for (final name in ['core.pid', 'core_session.json']) {
+      final file = File(p.join(data.path, name));
+      if (await file.exists()) await file.delete();
+    }
   }
 
   /// Attempt to seamlessly re-attach to an already-running resident AvenRoute
@@ -231,8 +223,10 @@ class AppModel extends ChangeNotifier {
   Future<bool> _tryReattachExistingAndroidCore() async {
     if (!Platform.isAndroid || running) return false;
     try {
-      if (!await _coreSessionFile.exists()) return false;
-      final raw = jsonDecode(await _coreSessionFile.readAsString());
+      await _clearAndroidCoreSession();
+      final snapshot = await AndroidBridge.currentCore();
+      if (snapshot == null) return false;
+      final raw = jsonDecode(snapshot);
       if (raw is! Map) return false;
       final savedPid = raw['pid'] is int ? raw['pid'] as int : null;
       final savedApiUrl = raw['apiUrl']?.toString().trim() ?? '';
@@ -242,6 +236,12 @@ class AppModel extends ChangeNotifier {
       if (!native.alive(savedPid)) return false;
 
       final savedSecret = raw['secret']?.toString();
+      final base = Uri.tryParse(savedApiUrl);
+      if (base == null || base.scheme != 'http' || !base.hasPort ||
+          !const {'127.0.0.1', '::1'}.contains(base.host) ||
+          base.userInfo.isNotEmpty || base.path.isNotEmpty || base.hasQuery ||
+          base.hasFragment || savedSecret == null || savedSecret.isEmpty ||
+          raw['version'] != version) { return false; }
       final client = HttpClient()
         ..connectionTimeout = const Duration(milliseconds: 1200)
         ..findProxy = (_) => 'DIRECT';
@@ -250,14 +250,16 @@ class AppModel extends ChangeNotifier {
         final req = await client.getUrl(uri).timeout(
           const Duration(milliseconds: 1500),
         );
-        if (savedSecret != null && savedSecret.isNotEmpty) {
-          req.headers.set('Authorization', 'Bearer $savedSecret');
-        }
+        req.followRedirects = false;
+        req.headers.set('Authorization', 'Bearer $savedSecret');
         final resp = await req.close().timeout(
           const Duration(milliseconds: 1500),
         );
-        await resp.drain<void>();
-        if (resp.statusCode != 200) return false;
+        if (resp.statusCode != 200 || resp.contentLength > 4096) return false;
+        final body = await resp.transform(utf8.decoder).join().timeout(const Duration(seconds: 2));
+        final info = jsonDecode(body);
+        if (info is! Map || info['core'] != 'AvenRoute' || info['version'] != version ||
+            await AndroidBridge.currentCore() != snapshot) { return false; }
       } finally {
         client.close(force: true);
       }
@@ -903,7 +905,7 @@ class AppModel extends ChangeNotifier {
           if (api == null) {
             throw const FormatException('内核控制接口未就绪。');
           }
-          await api.attachAndroidTun(sock: vpnRes.sockSpec!, mtu: vpnMtu);
+          await api.attachAndroidTun(sock: vpnRes.sockSpec!, mtu: vpnMtu, ipv6: vpnIpv6);
           core.tunDevice = 'android-vpn';
           core.tunError = null;
           systemProxy = true;
@@ -1240,7 +1242,7 @@ class AppModel extends ChangeNotifier {
     String id, {
     required String name,
     String? sourceUrl,
-  }) async {
+  }) => _operation(() async {
     final idx = profiles.indexWhere((item) => item.id == id);
     if (idx < 0) return;
     final cleanName = name.trim().isEmpty ? profiles[idx].name : name.trim();
@@ -1250,10 +1252,16 @@ class AppModel extends ChangeNotifier {
     final updated = profiles[idx].copyWith(
       name: cleanName,
       sourceUrl: cleanUrl,
+      clearSourceUrl: cleanUrl == null,
       updatedAt: DateTime.now().toIso8601String(),
     );
     final nextList = [...profiles];
     nextList[idx] = updated;
+    await _persist(
+      profiles: nextList,
+      saved: activeProfileId == id ? Profile(cleanName, saved.text) : null,
+      applied: activeProfileId == id ? Profile(cleanName, applied.text) : null,
+    );
     profiles = nextList;
     if (activeProfileId == id) {
       draft = Profile(cleanName, draft.text);
@@ -1261,13 +1269,16 @@ class AppModel extends ChangeNotifier {
       applied = Profile(cleanName, applied.text);
     }
     configurationMessage = '已保存订阅信息「$cleanName」。';
-    notifyListeners();
-    await _persist(
-      profiles: nextList,
-      saved: activeProfileId == id ? saved : null,
-      applied: activeProfileId == id ? applied : null,
-    );
-  }
+  });
+
+  Future<void> saveEditor(String? id, Profile original, String text) => _operation(() async {
+    if (activeProfileId != id || (id != null && !profiles.any((p) => p.id == id && p.toProfile() == original))) {
+      throw const FormatException('配置已变化，请重新打开编辑器。');
+    }
+    final candidate = Profile(original.name, text);
+    native.parse(text);
+    await _applyProfileInternal(candidate, library: _syncActiveProfileText(candidate), targetId: id);
+  });
 
   Future<void> switchProfile(String id) => _operation(() async {
     final target = profiles.firstWhere(
@@ -1762,7 +1773,7 @@ class AppModel extends ChangeNotifier {
         );
       }
       // Enforce loopback-only + per-session random secret if config omits one
-      if (parsed.secret == null || parsed.secret!.isEmpty) {
+      if (Platform.isAndroid || parsed.secret == null || parsed.secret!.isEmpty) {
         final generated = reload
             ? (_activeSecret ?? _generateApiSecret())
             : _generateApiSecret();
@@ -1796,7 +1807,7 @@ class AppModel extends ChangeNotifier {
     // with KazenloVpnService's unique per-session abstract socket, so never
     // enable static startup TUN or legacy @kazenlo_tun_fd during _launch().
     if (Platform.isAndroid && parsed.isYaml) {
-      launchText = _prepareAndroidRuntimeYaml(
+      launchText = prepareAndroidRuntimeYaml(
         launchText,
         enableTun: false,
       );
@@ -1851,7 +1862,7 @@ class AppModel extends ChangeNotifier {
       reload: true,
     );
     if (Platform.isAndroid) {
-      text = _prepareAndroidRuntimeYaml(text, enableTun: false);
+      text = prepareAndroidRuntimeYaml(text, enableTun: false);
     }
     try {
       await snapshot.writeAsString(text, flush: true);
@@ -1860,6 +1871,7 @@ class AppModel extends ChangeNotifier {
         // (ignores port/redir differences instead of killing/restarting the core).
         try {
           await api.reloadHot(snapshot.path);
+          await api.patchSmartTakeover(smartTakeover);
           if (api != _controller) throw StateError('切换期间内核已退出。');
           return true;
         } catch (err) {
@@ -2275,149 +2287,63 @@ class AppModel extends ChangeNotifier {
   /// - When VPN is on (`enableTun == true`), forces `tun.enable: true`,
   ///   `auto-route: false`, `dns-hijack: ['any:53']`, and ensures `dns.enable: true`
   ///   so Android games and raw TCP/UDP apps resolve DNS reliably through AvenRoute.
-  static String _prepareAndroidRuntimeYaml(
+  static String prepareAndroidRuntimeYaml(
     String yamlText, {
     required bool enableTun,
   }) {
     // Strip Linux-only transparent proxy ports that are unsupported on Android,
     // and ensure DNS is enabled so dynamically-attached Android TUN resolves DNS reliably.
-    var out = _setYamlTunEnable(yamlText, enableTun);
-    final lines = const LineSplitter().convert(out);
-    final result = <String>[];
-    var inTun = false;
-    var tunIndent = '  ';
-    var sawTunChild = false;
-    var hasDnsHijack = false;
-    var hasAutoRoute = false;
-    var hasDnsSection = false;
-    var inDns = false;
-    var dnsIndent = '  ';
-    var sawDnsChild = false;
-    var hasDnsEnable = false;
-
-    void flushTunDefaults() {
-      if (!enableTun) return;
-      if (!hasAutoRoute) result.add('${tunIndent}auto-route: false');
-      if (!hasDnsHijack) result.add('${tunIndent}dns-hijack: ["any:53"]');
+    final root = loadYaml(yamlText);
+    if (root is! YamlMap) throw const FormatException('配置必须为 YAML 映射。');
+    Map<String, dynamic> section(String name) {
+      final raw = root[name];
+      if (raw == null) return {};
+      if (raw is! Map) throw FormatException('$name 必须为映射。');
+      return Map<String, dynamic>.from(raw);
     }
-
-    void flushDnsDefaults() {
-      if (!hasDnsEnable) result.add('${dnsIndent}enable: true');
+    final tun = section('tun')..['enable'] = enableTun;
+    if (enableTun) {
+      tun['auto-route'] = false;
+      tun.putIfAbsent('dns-hijack', () => ['any:53']);
     }
-
-    for (final line in lines) {
-      final trimmed = line.trim();
-      final isTopLevel =
-          !line.startsWith(' ') &&
-          !line.startsWith('\t') &&
-          trimmed.isNotEmpty &&
-          !trimmed.startsWith('#');
-      if (isTopLevel) {
-        if (inTun) flushTunDefaults();
-        if (inDns) flushDnsDefaults();
-        if (trimmed.startsWith('redir-port:') ||
-            trimmed.startsWith('tproxy-port:')) {
-          inTun = false;
-          inDns = false;
-          continue;
-        }
-        if (trimmed.startsWith('external-controller:')) {
-          final rewritten = line
-              .replaceAll('0.0.0.0:', '127.0.0.1:')
-              .replaceAll('[::]:', '127.0.0.1:');
-          result.add(rewritten);
-          inTun = false;
-          inDns = false;
-          continue;
-        }
-        inTun = trimmed == 'tun:';
-        if (inTun) {
-          tunIndent = '  ';
-          sawTunChild = false;
-        }
-        inDns = trimmed == 'dns:';
-        if (inDns) {
-          hasDnsSection = true;
-          dnsIndent = '  ';
-          sawDnsChild = false;
-        }
-        result.add(line);
-        continue;
-      }
-      if (inTun && trimmed.isNotEmpty && !trimmed.startsWith('#')) {
-        final ind = _leadingIndent(line);
-        if (!sawTunChild && ind.isNotEmpty) {
-          tunIndent = ind;
-          sawTunChild = true;
-        }
-        if (enableTun && ind == tunIndent) {
-          if (trimmed.startsWith('auto-route:')) {
-            result.add('${ind}auto-route: false');
-            hasAutoRoute = true;
-            continue;
-          }
-          if (trimmed.startsWith('dns-hijack:')) {
-            hasDnsHijack = true;
-          }
-        }
-      }
-      if (inDns && trimmed.isNotEmpty && !trimmed.startsWith('#')) {
-        final ind = _leadingIndent(line);
-        if (!sawDnsChild && ind.isNotEmpty) {
-          dnsIndent = ind;
-          sawDnsChild = true;
-        }
-        if (ind == dnsIndent && trimmed.startsWith('enable:')) {
-          result.add('${ind}enable: true');
-          hasDnsEnable = true;
-          continue;
-        }
-        if (ind == dnsIndent && trimmed.startsWith('listen:')) {
-          final rewritten = line
-              .replaceAll('0.0.0.0:', '127.0.0.1:')
-              .replaceAll('[::]:', '127.0.0.1:');
-          result.add(rewritten);
-          continue;
-        }
-      }
-      result.add(line);
+    final dns = section('dns')..['enable'] = true;
+    if (!root.containsKey('dns')) {
+      dns.addAll({
+        'enhanced-mode': 'fake-ip',
+        'nameserver': ['223.5.5.5','119.29.29.29'],
+        'fallback': ['1.1.1.1','8.8.8.8'],
+      });
     }
-    if (inTun) flushTunDefaults();
-    if (inDns) flushDnsDefaults();
-
-    if (!hasDnsSection) {
-      result
-        ..add('')
-        ..add('dns:')
-        ..add('  enable: true')
-        ..add('  enhanced-mode: fake-ip')
-        ..add('  fake-ip-filter:')
-        ..add('    - "*.lan"')
-        ..add('    - "*.local"')
-        ..add('    - "localhost.ptlogin2.qq.com"')
-        ..add('    - "+.stun.*.*"')
-        ..add('    - "+.stun.*.*.*"')
-        ..add('    - "+.stun.*.*.*.*"')
-        ..add('    - "stun.*.*"')
-        ..add('    - "stun.*.*.*"')
-        ..add('    - "time.*.com"')
-        ..add('    - "ntp.*.com"')
-        ..add('    - "+.ntp.org.cn"')
-        ..add('    - "*.msftconnecttest.com"')
-        ..add('    - "*.msftncsi.com"')
-        ..add('    - "+.srv.nintendo.net"')
-        ..add('    - "+.stun.playstation.net"')
-        ..add('    - "xbox.*.microsoft.com"')
-        ..add('    - "+.battlenet.com.cn"')
-        ..add('    - "*.mcdn.bilivideo.cn"')
-        ..add('  nameserver:')
-        ..add('    - 223.5.5.5')
-        ..add('    - 119.29.29.29')
-        ..add('  fallback:')
-        ..add('    - 1.1.1.1')
-        ..add('    - 8.8.8.8');
+    // An explicit filter (even an empty one) belongs to the profile author.
+    dns.putIfAbsent('fake-ip-filter', () => [
+      '*.lan','*.local','localhost.ptlogin2.qq.com','+.stun.*.*','+.stun.*.*.*',
+      '+.stun.*.*.*.*','time.*.com','ntp.*.com','+.ntp.org.cn',
+      '*.msftconnecttest.com','*.msftncsi.com','+.srv.nintendo.net',
+      '+.stun.playstation.net','xbox.*.microsoft.com','+.battlenet.com.cn','*.mcdn.bilivideo.cn',
+    ]);
+    String local(Object? addr) {
+      final port = int.tryParse('$addr'.split(':').last);
+      if (port == null || port < 0 || port > 65535) throw const FormatException('监听端口无效。');
+      return '127.0.0.1:$port';
     }
-    return result.join('\n');
+    if (dns['listen'] != null) dns['listen'] = local(dns['listen']);
+    final out = StringBuffer();
+    void emit(String key, dynamic value) {
+      final field = RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(key) ? key : jsonEncode(key);
+      out.writeln('$field: ${jsonEncode(value)}');
+    }
+    for (final entry in root.entries) {
+      final key = entry.key as String;
+      if (const {'dns','tun','redir-port','tproxy-port'}.contains(key)) continue;
+      emit(key,key == 'external-controller' ? local(entry.value) : entry.value);
+    }
+    emit('tun',tun);
+    out.writeln('dns:');
+    for (final entry in dns.entries) {
+      out.write('  ');
+      emit(entry.key,entry.value);
+    }
+    return out.toString();
   }
 
   static Future<bool> _isLoopbackPortFree(int port, {bool checkUdp = false}) async {
@@ -2531,23 +2457,8 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> _cleanupStaleAndroidCore() async {
-    try {
-      if (!await _corePidFile.exists()) return;
-      final raw = (await _corePidFile.readAsString()).trim();
-      final oldPid = int.tryParse(raw);
-      if (oldPid == null || oldPid <= 1 || oldPid == pid || oldPid == core.pid) {
-        return;
-      }
-      if (native.alive(oldPid)) {
-        Process.killPid(oldPid, ProcessSignal.sigterm);
-        await Future<void>.delayed(const Duration(milliseconds: 140));
-        if (native.alive(oldPid)) {
-          Process.killPid(oldPid, ProcessSignal.sigkill);
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-        _log(LogSource.system, '已清理残留内核进程 PID $oldPid，释放本地代理端口。');
-      }
-    } catch (_) {}
+    await _clearAndroidCoreSession();
+    await AndroidBridge.stopOwnedCore();
   }
 
   Future<void> updateRewriteConfig(Map<String, dynamic> next) async {
@@ -2591,7 +2502,7 @@ class AppModel extends ChangeNotifier {
         ipv6: vpnIpv6,
       );
       if (res.ok && res.sockSpec != null) {
-        await _api?.attachAndroidTun(sock: res.sockSpec!, mtu: vpnMtu);
+        await _api?.attachAndroidTun(sock: res.sockSpec!, mtu: vpnMtu, ipv6: vpnIpv6);
         _log(LogSource.system, '已热更新 Android VPN（$reason，内核零重启）。');
       }
     } catch (err) {
@@ -2710,7 +2621,7 @@ class AppModel extends ChangeNotifier {
         ipv6: vpnIpv6,
       );
       if (res.ok && res.sockSpec != null) {
-        await _api?.attachAndroidTun(sock: res.sockSpec!, mtu: vpnMtu);
+        await _api?.attachAndroidTun(sock: res.sockSpec!, mtu: vpnMtu, ipv6: vpnIpv6);
         core.tunDevice = 'android-vpn';
         systemProxy = true;
       }

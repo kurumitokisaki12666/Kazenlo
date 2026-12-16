@@ -12,7 +12,6 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
-import java.io.File
 import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -52,33 +51,8 @@ class KazenloVpnService : VpnService() {
         @Volatile
         private var activeInstance: KazenloVpnService? = null
 
-        fun killOrphanCore(filesDir: File) {
-            try {
-                val pidFile = File(filesDir, "core.pid")
-                if (pidFile.exists()) {
-                    val corePid = pidFile.readText().trim().toIntOrNull()
-                    if (corePid != null && corePid > 1 && corePid != Process.myPid()) {
-                        try {
-                            Process.sendSignal(corePid, 15) // SIGTERM
-                        } catch (_: Exception) {
-                        }
-                        try {
-                            Thread.sleep(140)
-                        } catch (_: Exception) {
-                        }
-                        try {
-                            Process.sendSignal(corePid, 9) // SIGKILL fallback
-                        } catch (_: Exception) {
-                        }
-                    }
-                    pidFile.delete()
-                }
-                val sessionFile = File(filesDir, "core_session.json")
-                if (sessionFile.exists()) {
-                    sessionFile.delete()
-                }
-            } catch (_: Exception) {
-            }
+        fun killOrphanCore() {
+            if (!CoreSession.stop()) lastError = "内核退出尚未确认"
         }
 
         fun stopActiveSynchronously() {
@@ -118,7 +92,7 @@ class KazenloVpnService : VpnService() {
         val mixedPort = intent.getIntExtra(EXTRA_MIXED_PORT, 17890)
         val apps = intent.getStringArrayListExtra(EXTRA_DISALLOWED_APPS) ?: arrayListOf()
         val appMode = intent.getStringExtra(EXTRA_APP_MODE) ?: "exclude"
-        val mtu = intent.getIntExtra(EXTRA_MTU, 1500).coerceIn(1280, 9000)
+        val mtu = intent.getIntExtra(EXTRA_MTU, 1400).coerceIn(1280, 9000)
         val bypassLan = intent.getBooleanExtra(EXTRA_BYPASS_LAN, true)
         val ipv6 = intent.getBooleanExtra(EXTRA_IPV6, false)
         startVpn(mixedPort, apps, appMode, mtu, bypassLan, ipv6)
@@ -340,14 +314,14 @@ class KazenloVpnService : VpnService() {
         acceptThread = null
     }
 
-    private fun killCoreProcessFromPidFile() {
-        killOrphanCore(filesDir)
+    private fun stopOwnedCore() {
+        killOrphanCore()
     }
 
     private fun stopVpn(killCore: Boolean = false) {
         stopVpnInternal()
         if (killCore) {
-            killCoreProcessFromPidFile()
+            stopOwnedCore()
         }
         if (activeInstance === this) {
             activeInstance = null
@@ -365,7 +339,7 @@ class KazenloVpnService : VpnService() {
         // If user swipes Kazenlo away while VPN is not actively running,
         // clean up any background libavenroute.so so zero ports linger.
         if (!isRunning) {
-            killCoreProcessFromPidFile()
+            stopOwnedCore()
             stopSelf()
         }
         super.onTaskRemoved(rootIntent)
@@ -379,7 +353,9 @@ class KazenloVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        val unexpected = activeInstance === this && isRunning
         stopVpnInternal()
+        if (unexpected) stopOwnedCore()
         if (activeInstance === this) {
             activeInstance = null
         }

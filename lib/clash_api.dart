@@ -220,12 +220,13 @@ class ClashApiClient {
 
   Future<void> attachAndroidTun({
     String sock = '@kazenlo_tun_fd',
-    int mtu = 1500,
+    int mtu = 1400,
+    bool ipv6 = false,
   }) async {
     await _request(
       'POST',
       '/tun/attach',
-      body: {'sock': sock, 'mtu': mtu},
+      body: {'sock': sock, 'mtu': mtu, 'ipv6': ipv6},
       timeout: const Duration(seconds: 10),
     );
   }
