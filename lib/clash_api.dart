@@ -9,6 +9,8 @@ class ProxyNodeInfo {
     this.now,
     this.icon,
     this.all = const [],
+    this.delayHistory = const [],
+    this.health,
   });
 
   final String name;
@@ -17,6 +19,8 @@ class ProxyNodeInfo {
   final String? now;
   final String? icon;
   final List<String> all;
+  final List<int> delayHistory;
+  final int? health;
 
   bool get isGroup => all.isNotEmpty;
 }
@@ -252,6 +256,33 @@ class ClashApiClient {
     await _request('PATCH', '/configs', body: {'mode': mode});
   }
 
+  Future<void> patchSmartTakeover(bool enabled) async {
+    await _request('PATCH', '/configs', body: {'smart-takeover': enabled});
+  }
+
+  Future<Map<String, int>> testGroupDelay(
+    String groupName, {
+    String? url,
+    int timeoutMs = 5000,
+  }) async {
+    final effectiveUrl = url ?? 'http://www.gstatic.com/generate_204';
+    final encoded = Uri.encodeComponent(groupName);
+    final qUrl = Uri.encodeQueryComponent(effectiveUrl);
+    final res = await _request(
+      'GET',
+      '/group/$encoded/delay?url=$qUrl&timeout=$timeoutMs',
+      timeout: Duration(milliseconds: timeoutMs + 15000),
+    );
+    final out = <String, int>{};
+    if (res is Map<String, dynamic>) {
+      for (final entry in res.entries) {
+        final v = entry.value;
+        if (v is int) out[entry.key] = v;
+      }
+    }
+    return out;
+  }
+
   Future<ProxiesPayload> getProxies() async {
     final res = await _request('GET', '/proxies') as Map<String, dynamic>?;
     final raw = (res?['proxies'] as Map<String, dynamic>?) ?? {};
@@ -261,11 +292,15 @@ class ClashApiClient {
     final out = <String, ProxyNodeInfo>{};
     for (final entry in raw.entries) {
       final map = entry.value as Map<String, dynamic>;
-      final history = (map['history'] as List<dynamic>?) ?? const [];
-      int? delay;
-      if (history.isNotEmpty && history.last is Map) {
-        delay = (history.last as Map)['delay'] as int?;
+      final historyRaw = (map['history'] as List<dynamic>?) ?? const [];
+      final delayHistory = <int>[];
+      for (final item in historyRaw) {
+        if (item is Map && item['delay'] is int) {
+          delayHistory.add(item['delay'] as int);
+        }
       }
+      final delay = delayHistory.isNotEmpty ? delayHistory.last : null;
+      final health = map['health'] is int ? map['health'] as int : null;
       final all = ((map['all'] as List<dynamic>?) ?? const [])
           .map((e) => e.toString())
           .toList();
@@ -276,6 +311,8 @@ class ClashApiClient {
         now: map['now']?.toString(),
         icon: map['icon']?.toString(),
         all: all,
+        delayHistory: delayHistory,
+        health: health,
       );
     }
     return ProxiesPayload(out, order);

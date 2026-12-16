@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'app_model.dart';
 import 'clash_api.dart';
 import 'main.dart' show Destination;
-import 'motion_widgets.dart';
 import 'theme.dart';
 
 /// FlClash-inspired collapsible accordion proxy-group drawer list:
@@ -22,11 +21,13 @@ class MobileProxiesPage extends StatefulWidget {
   State<MobileProxiesPage> createState() => _MobileProxiesPageState();
 }
 
+enum _ProxySortMode { original, delay, health }
+
 class _MobileProxiesPageState extends State<MobileProxiesPage> {
   final Set<String> _expanded = {};
   var _searching = false;
   var _search = '';
-  var _sortByDelay = false;
+  var _sortMode = _ProxySortMode.original;
   late final TextEditingController _searchCtrl;
 
   AppModel get model => widget.model;
@@ -166,8 +167,15 @@ class _MobileProxiesPageState extends State<MobileProxiesPage> {
                     const SizedBox(width: 8),
                     PopupMenuButton<String>(
                       onSelected: (cmd) {
-                        if (cmd == 'sort') {
-                          setState(() => _sortByDelay = !_sortByDelay);
+                        if (cmd == 'sort_original') {
+                          setState(() => _sortMode = _ProxySortMode.original);
+                        } else if (cmd == 'sort_delay') {
+                          setState(() => _sortMode = _ProxySortMode.delay);
+                        } else if (cmd == 'sort_health') {
+                          if (!model.showHealthScore) {
+                            unawaited(model.setShowHealthScore(true));
+                          }
+                          setState(() => _sortMode = _ProxySortMode.health);
                         } else if (cmd == 'expand_all') {
                           setState(() {
                             _expanded.addAll(groups.map((g) => g.name));
@@ -180,9 +188,30 @@ class _MobileProxiesPageState extends State<MobileProxiesPage> {
                       },
                       itemBuilder: (_) => [
                         PopupMenuItem(
-                          value: 'sort',
-                          child: Text(_sortByDelay ? '✓ 按延迟排序' : '按延迟排序'),
+                          value: 'sort_original',
+                          child: Text(
+                            _sortMode == _ProxySortMode.original
+                                ? '✓ 默认顺序'
+                                : '默认顺序',
+                          ),
                         ),
+                        PopupMenuItem(
+                          value: 'sort_delay',
+                          child: Text(
+                            _sortMode == _ProxySortMode.delay
+                                ? '✓ 按延迟排序'
+                                : '按延迟排序',
+                          ),
+                        ),
+                        PopupMenuItem(
+                          value: 'sort_health',
+                          child: Text(
+                            _sortMode == _ProxySortMode.health
+                                ? '✓ 按健康度排序（Bettbox）'
+                                : '按健康度排序（Bettbox）',
+                          ),
+                        ),
+                        const PopupMenuDivider(),
                         const PopupMenuItem(
                           value: 'expand_all',
                           child: Text('展开全部策略组'),
@@ -348,8 +377,12 @@ class _MobileProxiesPageState extends State<MobileProxiesPage> {
                 group: group,
                 expanded: isOpen,
                 searchQuery: q,
-                sortByDelay: _sortByDelay,
-                typeLabel: _prettyType(group.type),
+                sortMode: _sortMode,
+                typeLabel:
+                    model.smartTakeover &&
+                        _prettyType(group.type) == 'URLTest'
+                    ? 'Smart'
+                    : _prettyType(group.type),
                 onToggle: () => _toggleGroup(group.name),
               );
             },
@@ -369,7 +402,7 @@ class _ProxyGroupDrawerCard extends StatelessWidget {
     required this.group,
     required this.expanded,
     required this.searchQuery,
-    required this.sortByDelay,
+    required this.sortMode,
     required this.typeLabel,
     required this.onToggle,
   });
@@ -378,7 +411,7 @@ class _ProxyGroupDrawerCard extends StatelessWidget {
   final ProxyNodeInfo group;
   final bool expanded;
   final String searchQuery;
-  final bool sortByDelay;
+  final _ProxySortMode sortMode;
   final String typeLabel;
   final VoidCallback onToggle;
 
@@ -393,8 +426,19 @@ class _ProxyGroupDrawerCard extends StatelessWidget {
               group.name.toLowerCase().contains(searchQuery),
         )
         .toList();
-    if (sortByDelay) {
+    if (sortMode == _ProxySortMode.delay) {
       members.sort((a, b) {
+        final da = model.liveDelays[a] ?? model.proxies[a]?.delayMs;
+        final db = model.liveDelays[b] ?? model.proxies[b]?.delayMs;
+        final va = (da == null || da <= 0) ? 999999 : da;
+        final vb = (db == null || db <= 0) ? 999999 : db;
+        return va.compareTo(vb);
+      });
+    } else if (sortMode == _ProxySortMode.health) {
+      members.sort((a, b) {
+        final ha = model.proxies[a]?.health ?? -1;
+        final hb = model.proxies[b]?.health ?? -1;
+        if (ha != hb) return hb.compareTo(ha); // highest health first
         final da = model.liveDelays[a] ?? model.proxies[a]?.delayMs;
         final db = model.liveDelays[b] ?? model.proxies[b]?.delayMs;
         final va = (da == null || da <= 0) ? 999999 : da;
@@ -649,6 +693,10 @@ class _ProxyGroupDrawerCard extends StatelessWidget {
                                   testing: model.testingNodes.contains(member),
                                   delayMs: model.liveDelays[member] ??
                                       model.proxies[member]?.delayMs,
+                                  showHealth: model.showHealthScore,
+                                  healthScore: model.proxies[member]?.health,
+                                  history: model.proxies[member]?.delayHistory ??
+                                      const [],
                                   onTap: () => unawaited(
                                     model.selectProxy(group.name, member),
                                   ),
@@ -677,6 +725,9 @@ class _NodePill extends StatelessWidget {
     required this.selected,
     required this.testing,
     required this.delayMs,
+    required this.showHealth,
+    required this.healthScore,
+    required this.history,
     required this.onTap,
     required this.onTestDelay,
   });
@@ -686,6 +737,9 @@ class _NodePill extends StatelessWidget {
   final bool selected;
   final bool testing;
   final int? delayMs;
+  final bool showHealth;
+  final int? healthScore;
+  final List<int> history;
   final VoidCallback onTap;
   final VoidCallback onTestDelay;
 
@@ -706,15 +760,25 @@ class _NodePill extends StatelessWidget {
         : delayMs! < 600
         ? colors.warn
         : colors.bad;
+    final healthColor = healthScore == null
+        ? colors.subtle
+        : healthScore! >= 80
+        ? colors.good
+        : healthScore! >= 55
+        ? colors.warn
+        : colors.bad;
+    final recentDots = history.length > 5
+        ? history.sublist(history.length - 5)
+        : history;
 
-    return SpringPress(
+    return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 10),
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
         decoration: BoxDecoration(
           color: selected
-              ? colors.accent.withValues(alpha: colors.isDark ? 0.22 : 0.12)
+              ? colors.accent.withValues(alpha: colors.isDark ? 0.20 : 0.12)
               : colors.panelSubtle,
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
@@ -773,6 +837,39 @@ class _NodePill extends StatelessWidget {
                 ),
               ],
             ),
+            if (showHealth && healthScore != null) ...[
+              const SizedBox(height: 5),
+              Row(
+                children: [
+                  Text(
+                    '健康 $healthScore',
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: healthColor,
+                      fontFeatures: Desk.tabular,
+                    ),
+                  ),
+                  const Spacer(),
+                  for (final sample in recentDots)
+                    Container(
+                      width: 5,
+                      height: 5,
+                      margin: const EdgeInsets.only(left: 2.5),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: sample <= 0
+                            ? colors.bad
+                            : sample < 250
+                            ? colors.good
+                            : sample < 600
+                            ? colors.warn
+                            : colors.bad,
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

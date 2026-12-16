@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'android_bridge.dart';
 import 'app_model.dart';
+import 'mobile_settings_page.dart';
 import 'theme.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -71,6 +72,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (Platform.isAndroid) {
+      return MobileSettingsPage(model);
+    }
     final colors = Desk.of(context);
     final theme = Theme.of(context).textTheme;
     final notice = _copyHint ?? model.settingsMessage;

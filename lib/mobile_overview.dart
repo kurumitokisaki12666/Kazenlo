@@ -24,27 +24,10 @@ class MobileOverview extends StatefulWidget {
   State<MobileOverview> createState() => _MobileOverviewState();
 }
 
-class _MobileOverviewState extends State<MobileOverview>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _pulseCtrl;
+class _MobileOverviewState extends State<MobileOverview> {
   var _showRawError = false;
 
   AppModel get model => widget.model;
-
-  @override
-  void initState() {
-    super.initState();
-    _pulseCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 3200),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _pulseCtrl.dispose();
-    super.dispose();
-  }
 
   static (String num, String unit) _splitRate(double bytesPerSec) {
     if (bytesPerSec < 1024) return (bytesPerSec.toStringAsFixed(0), 'B/s');
@@ -446,207 +429,137 @@ class _MobileOverviewState extends State<MobileOverview>
     required String primaryNode,
   }) {
     final accent = connected ? colors.good : colors.accent;
-    return AnimatedBuilder(
-      animation: _pulseCtrl,
-      builder: (context, _) {
-        final t = _pulseCtrl.value;
-        final wave = 0.5 + 0.5 * math.sin(t * 2 * math.pi);
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            gradient: LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: connected
-                  ? [
-                      colors.good.withValues(alpha: colors.isDark ? 0.18 : 0.12),
-                      colors.accent.withValues(alpha: colors.isDark ? 0.10 : 0.06),
-                      colors.panelSolid,
-                    ]
-                  : [
-                      colors.accent.withValues(alpha: colors.isDark ? 0.10 : 0.06),
-                      colors.panelSolid,
-                      colors.panelSolid,
-                    ],
-            ),
-            border: Border.all(
-              color: connected
-                  ? colors.good.withValues(alpha: 0.34 + 0.14 * wave)
-                  : colors.lineStrong,
-              width: 1.1,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: accent.withValues(alpha: connected ? 0.14 : 0.04),
-                blurRadius: 22,
-                offset: const Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+      decoration: BoxDecoration(
+        color: colors.panelSolid,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: connected
+              ? colors.good.withValues(alpha: colors.isDark ? 0.34 : 0.26)
+              : colors.line,
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 8,
-                          height: 8,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: connected
-                                ? colors.good
-                                : running
-                                ? colors.accent
-                                : colors.subtle,
-                            boxShadow: connected
-                                ? [
-                                    BoxShadow(
-                                      color: colors.good.withValues(
-                                        alpha: 0.5 + 0.3 * wave,
-                                      ),
-                                      blurRadius: 8,
-                                    ),
-                                  ]
-                                : null,
-                          ),
-                        ),
-                        const SizedBox(width: 7),
-                        Flexible(
-                          child: Text(
-                            connected
-                                ? 'L3 TUN 运行中 · ${_fmtUptime(model.policyStats.startedAtMs)}'
-                                : running
-                                ? 'AvenRoute 内核常驻就绪'
-                                : '轻触右侧按钮开启全流量代理',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: connected ? colors.good : colors.muted,
-                              fontFeatures: Desk.tabular,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 8),
-                    InkWell(
-                      onTap: () => widget.visit(Destination.proxies),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              primaryNode,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w700,
-                                color: colors.ink,
-                                letterSpacing: -0.3,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 2),
-                          Icon(
-                            Icons.chevron_right_rounded,
-                            size: 19,
-                            color: colors.subtle,
-                          ),
-                        ],
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: connected
+                            ? colors.good
+                            : running
+                            ? colors.accent
+                            : colors.subtle,
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    Text(
-                      connected
-                          ? '全流量 TCP / UDP / DNS · 本地 ${model.core.systemProxyAddress ?? "127.0.0.1:17890"}'
-                          : '支持热挂载 TUN，开关 VPN 零重启',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: colors.subtle),
+                    const SizedBox(width: 7),
+                    Flexible(
+                      child: Text(
+                        connected
+                            ? 'L3 TUN 运行中 · ${_fmtUptime(model.policyStats.startedAtMs)}'
+                            : running
+                            ? 'AvenRoute 内核常驻就绪'
+                            : '轻触右侧按钮开启全流量代理',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: connected ? colors.good : colors.muted,
+                          fontFeatures: Desk.tabular,
+                        ),
+                      ),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(width: 12),
-              SpringPress(
-                onTap: model.busy
-                    ? null
-                    : () => unawaited(model.setSystemProxy(!connected)),
-                child: SizedBox(
-                  width: 74,
-                  height: 74,
-                  child: Stack(
-                    alignment: Alignment.center,
+                const SizedBox(height: 8),
+                InkWell(
+                  onTap: () => widget.visit(Destination.proxies),
+                  borderRadius: BorderRadius.circular(8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      // Kinetic precision orbital ring (Manim / Motion Canvas inspired)
-                      CustomPaint(
-                        size: const Size(74, 74),
-                        painter: _KineticOrbPainter(
-                          progress: t,
-                          active: connected,
-                          color: connected ? colors.good : colors.accent,
+                      Flexible(
+                        child: Text(
+                          primaryNode,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            color: colors.ink,
+                            letterSpacing: -0.3,
+                          ),
                         ),
                       ),
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 260),
-                        curve: Curves.easeOutCubic,
-                        width: 56,
-                        height: 56,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: connected
-                                ? [colors.good, colors.tealLine]
-                                : [
-                                    colors.accent,
-                                    colors.accent.withValues(alpha: 0.78),
-                                  ],
-                          ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: accent.withValues(alpha: 0.34),
-                              blurRadius: 14,
-                              offset: const Offset(0, 4),
-                            ),
-                          ],
-                        ),
-                        child: Center(
-                          child: model.busy
-                              ? const SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.4,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : Icon(
-                                  connected
-                                      ? Icons.power_settings_new_rounded
-                                      : Icons.bolt_rounded,
-                                  size: 27,
-                                  color: Colors.white,
-                                ),
-                        ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 19,
+                        color: colors.subtle,
                       ),
                     ],
                   ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 4),
+                Text(
+                  connected
+                      ? '全流量 TCP / Full-Cone UDP / DNS · ${model.core.systemProxyAddress ?? "127.0.0.1:17890"}'
+                      : '支持热挂载 TUN，开关 VPN 零重启',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 11.5, color: colors.subtle),
+                ),
+              ],
+            ),
           ),
-        );
-      },
+          const SizedBox(width: 12),
+          prism.ElasticPress(
+            enabled: !model.busy,
+            child: GestureDetector(
+              onTap: model.busy
+                  ? null
+                  : () => unawaited(model.setSystemProxy(!connected)),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: accent,
+                ),
+                child: Center(
+                  child: model.busy
+                      ? const SizedBox(
+                          width: 22,
+                          height: 22,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.4,
+                            color: Colors.white,
+                          ),
+                        )
+                      : Icon(
+                          connected
+                              ? Icons.power_settings_new_rounded
+                              : Icons.bolt_rounded,
+                          size: 26,
+                          color: Colors.white,
+                        ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -983,52 +896,6 @@ class _QuickChip extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Precision vector orbital ring around the Hero connect orb (Manim / Motion Canvas style).
-class _KineticOrbPainter extends CustomPainter {
-  const _KineticOrbPainter({
-    required this.progress,
-    required this.active,
-    required this.color,
-  });
-
-  final double progress;
-  final bool active;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-    final outerR = size.width / 2 - 2.5;
-    final basePaint = Paint()
-      ..color = color.withValues(alpha: active ? 0.16 : 0.10)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    canvas.drawCircle(center, outerR, basePaint);
-
-    if (!active) return;
-
-    final angle = progress * math.pi * 2;
-    final arcPaint = Paint()
-      ..color = color.withValues(alpha: 0.72)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0
-      ..strokeCap = StrokeCap.round;
-    final rect = Rect.fromCircle(center: center, radius: outerR);
-    canvas.drawArc(rect, angle, math.pi * 0.42, false, arcPaint);
-    canvas.drawArc(
-      rect,
-      angle + math.pi,
-      math.pi * 0.28,
-      false,
-      arcPaint..color = color.withValues(alpha: 0.40),
-    );
-  }
-
-  @override
-  bool shouldRepaint(_KineticOrbPainter old) =>
-      old.progress != progress || old.active != active || old.color != color;
 }
 
 /// Restored Surge-style 64-column bidirectional vertical micro-dot stripe matrix.

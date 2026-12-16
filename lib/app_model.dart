@@ -56,7 +56,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.4.6';
+  static const appVersion = '0.5.0';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -98,6 +98,8 @@ class AppModel extends ChangeNotifier {
   var vpnMtu = 1500;
   var vpnBypassLan = true;
   var vpnIpv6 = false;
+  var smartTakeover = false;
+  var showHealthScore = false;
   var autoStartCore = true;
   var liquidGlassBlur = true;
   var delayTestUrl = 'http://www.gstatic.com/generate_204';
@@ -451,6 +453,12 @@ class AppModel extends ChangeNotifier {
         if (json['liquidGlassBlur'] is bool) {
           model.liquidGlassBlur = json['liquidGlassBlur'] as bool;
         }
+        if (json['smartTakeover'] is bool) {
+          model.smartTakeover = json['smartTakeover'] as bool;
+        }
+        if (json['showHealthScore'] is bool) {
+          model.showHealthScore = json['showHealthScore'] as bool;
+        }
         if (json['delayTestUrl'] is String &&
             (json['delayTestUrl'] as String).trim().isNotEmpty) {
           model.delayTestUrl = (json['delayTestUrl'] as String).trim();
@@ -703,6 +711,8 @@ class AppModel extends ChangeNotifier {
     bool? vpnIpv6,
     bool? autoStartCore,
     bool? liquidGlassBlur,
+    bool? smartTakeover,
+    bool? showHealthScore,
     String? delayTestUrl,
     Map<String, dynamic>? rewriteConfig,
     String? customBypass,
@@ -730,6 +740,8 @@ class AppModel extends ChangeNotifier {
         'vpnIpv6': vpnIpv6 ?? this.vpnIpv6,
         'autoStartCore': autoStartCore ?? this.autoStartCore,
         'liquidGlassBlur': liquidGlassBlur ?? this.liquidGlassBlur,
+        'smartTakeover': smartTakeover ?? this.smartTakeover,
+        'showHealthScore': showHealthScore ?? this.showHealthScore,
         'delayTestUrl': delayTestUrl ?? this.delayTestUrl,
         'rewriteConfig': rewriteConfig ?? this.rewriteConfig,
         'customBypass': customBypass ?? this.customBypass,
@@ -1139,7 +1151,12 @@ class AppModel extends ChangeNotifier {
       return false;
     } finally {
       testingNodes.remove(proxyName);
-      if (notify && current()) notifyListeners();
+      if (notify && current()) {
+        notifyListeners();
+        if (showHealthScore) {
+          unawaited(refreshRuntimeState(restoreSelections: false));
+        }
+      }
     }
   }
 
@@ -1152,44 +1169,104 @@ class AppModel extends ChangeNotifier {
     final batch = _batch = ClashApiClient(api.baseUrl, secret: api.secret);
     testingDelays = true;
     testingGroupName = groupName;
-    proxyMessage = '测速 0 / ${targets.length}';
+    testingNodes.addAll(targets);
+    proxyMessage = '正在并发测速「$groupName」（共 ${targets.length} 节点）…';
     notifyListeners();
-    var done = 0, ok = 0, cursor = 0;
-    final sinceUpdate = Stopwatch()..start();
-    // Cap concurrency to 8 on mobile (FlClash / Clash Verge standard) so radio
-    // & NAT tables are never saturated into false timeouts or inflated RTT.
-    final concurrency = Platform.isAndroid ? 8 : 16;
-    Future<void> worker() async {
-      while (batch == _batch && cursor < targets.length) {
-        final target = targets[cursor++];
-        testingNodes.add(target);
-        if (sinceUpdate.elapsedMilliseconds >= 120) {
-          sinceUpdate.reset();
-          notifyListeners();
-        }
-        final success = await testDelay(target, notify: false, batch: batch);
-        if (batch != _batch) return;
-        done++;
-        if (success) ok++;
-        if (sinceUpdate.elapsedMilliseconds >= 120) {
-          sinceUpdate.reset();
-          proxyMessage = '测速 $done / ${targets.length} · 已连通 $ok';
-          notifyListeners();
-        }
-      }
-    }
 
     try {
-      await Future.wait(
-        List.generate(min(concurrency, targets.length), (_) => worker()),
+      // Use AvenRoute's native 16-way Tokio concurrent group delay endpoint
+      // (completes 50 nodes in ~1-2s and updates 10-sample health history & Smart selection!).
+      final results = await batch.testGroupDelay(
+        groupName,
+        url: delayTestUrl,
+        timeoutMs: 5000,
       );
+      if (batch != _batch) return;
+      var ok = 0;
+      for (final target in targets) {
+        final ms = results[target];
+        if (ms != null && ms > 0) {
+          liveDelays[target] = ms;
+          liveDelayErrors.remove(target);
+          ok++;
+        } else {
+          liveDelays[target] = -1;
+        }
+      }
+      await refreshRuntimeState(restoreSelections: false);
+      if (batch == _batch) {
+        proxyMessage = '「$groupName」测速完成，连通 $ok / ${targets.length}。';
+      }
+    } catch (err) {
+      if (batch == _batch) {
+        proxyMessage = '测速失败：${_message(err)}';
+      }
     } finally {
       if (_batch == batch) {
         _stopBatch();
-        proxyMessage = '「$groupName」测速完成，成功 $ok，失败 ${done - ok}。';
         notifyListeners();
       }
     }
+  }
+
+  Future<void> setSmartTakeover(bool enabled) async {
+    if (_disposed) return;
+    smartTakeover = enabled;
+    settingsMessage = enabled
+        ? '已开启 Smart 智能接管模式（稳定与可用率优先，减少频繁切换）。'
+        : '已关闭 Smart 智能接管模式（恢复常规最低延迟策略）。';
+    notifyListeners();
+    try {
+      await _persist(smartTakeover: enabled);
+    } catch (_) {}
+    try {
+      await _api?.patchSmartTakeover(enabled);
+    } catch (_) {}
+  }
+
+  Future<void> setShowHealthScore(bool enabled) async {
+    if (_disposed) return;
+    showHealthScore = enabled;
+    settingsMessage = enabled
+        ? '已开启节点历史健康度（基于近 10 次测速记录评估稳定度，支持按健康度排序）。'
+        : '已关闭节点历史健康度显示。';
+    notifyListeners();
+    try {
+      await _persist(showHealthScore: enabled);
+    } catch (_) {}
+  }
+
+  Future<void> updateProfileMetadata(
+    String id, {
+    required String name,
+    String? sourceUrl,
+  }) async {
+    final idx = profiles.indexWhere((item) => item.id == id);
+    if (idx < 0) return;
+    final cleanName = name.trim().isEmpty ? profiles[idx].name : name.trim();
+    final cleanUrl = (sourceUrl ?? '').trim().isEmpty
+        ? null
+        : SubscriptionFetcher.normalizeSubscriptionUrl(sourceUrl!);
+    final updated = profiles[idx].copyWith(
+      name: cleanName,
+      sourceUrl: cleanUrl,
+      updatedAt: DateTime.now().toIso8601String(),
+    );
+    final nextList = [...profiles];
+    nextList[idx] = updated;
+    profiles = nextList;
+    if (activeProfileId == id) {
+      draft = Profile(cleanName, draft.text);
+      saved = Profile(cleanName, saved.text);
+      applied = Profile(cleanName, applied.text);
+    }
+    configurationMessage = '已保存订阅信息「$cleanName」。';
+    notifyListeners();
+    await _persist(
+      profiles: nextList,
+      saved: activeProfileId == id ? saved : null,
+      applied: activeProfileId == id ? applied : null,
+    );
   }
 
   Future<void> switchProfile(String id) => _operation(() async {
@@ -1746,6 +1823,9 @@ class AppModel extends ChangeNotifier {
       }
       if (rewriteConfig['enabled'] == true) {
         unawaited(_api?.updateRewriteConfig(rewriteConfig));
+      }
+      if (smartTakeover) {
+        unawaited(_api?.patchSmartTakeover(true));
       }
     } finally {
       try {

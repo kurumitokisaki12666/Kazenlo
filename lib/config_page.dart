@@ -8,6 +8,7 @@ import 'android_bridge.dart';
 import 'app_model.dart';
 import 'config.dart';
 import 'main.dart' show Destination;
+import 'mobile_config_page.dart';
 import 'native.dart';
 import 'theme.dart';
 
@@ -268,6 +269,9 @@ class _ConfigPageState extends State<ConfigPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (Platform.isAndroid) {
+      return MobileConfigPage(model, widget.visit);
+    }
     final theme = Theme.of(context).textTheme;
     final colors = Desk.of(context);
     final config = _table;
