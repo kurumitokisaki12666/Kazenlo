@@ -48,6 +48,16 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onDestroy() {
+        // When user explicitly finishes/exits Kazenlo while VPN is OFF,
+        // terminate any resident libavenroute.so so it never lingers as an orphan
+        // or interferes with other proxy apps.
+        if (isFinishing && !KazenloVpnService.isRunning) {
+            KazenloVpnService.killOrphanCore(filesDir)
+        }
+        super.onDestroy()
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         flutterEngine.platformViewsController.registry.registerViewFactory(

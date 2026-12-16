@@ -82,6 +82,14 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
   Map<String, String>? _directIpInfo;
   String? _ipError;
 
+  // DNS lookup & rule diagnose state
+  final _dnsCtrl = TextEditingController(text: 'openai.com');
+  var _dnsQuerying = false;
+  String? _dnsResult;
+  final _ruleHostCtrl = TextEditingController(text: 'youtube.com');
+  var _ruleChecking = false;
+  String? _ruleResult;
+
   AppModel get model => widget.model;
 
   @override
@@ -91,6 +99,8 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
       c.close(force: true);
     }
     _speedClients.clear();
+    _dnsCtrl.dispose();
+    _ruleHostCtrl.dispose();
     super.dispose();
   }
 
@@ -368,6 +378,88 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
       }
       _checkingIp = false;
     });
+  }
+
+  Future<void> _runDnsLookup() async {
+    final host = _dnsCtrl.text.trim();
+    if (_dnsQuerying || host.isEmpty) return;
+    setState(() {
+      _dnsQuerying = true;
+      _dnsResult = '正在查询 $host 的 DoH DNS 记录…';
+    });
+    final client = _buildClient(
+      viaProxy: _proxyAddr != null,
+      timeout: const Duration(seconds: 7),
+    );
+    final sw = Stopwatch()..start();
+    try {
+      final uri = Uri.parse(
+        'https://cloudflare-dns.com/dns-query?name=${Uri.encodeQueryComponent(host)}&type=A',
+      );
+      final req = await client.getUrl(uri).timeout(const Duration(seconds: 7));
+      req.headers.set('Accept', 'application/dns-json');
+      final resp = await req.close().timeout(const Duration(seconds: 7));
+      final body = await resp.transform(utf8.decoder).join();
+      final json = jsonDecode(body) as Map<String, dynamic>;
+      final answers = (json['Answer'] as List?) ?? const [];
+      final ips = answers
+          .whereType<Map>()
+          .map((a) => '${a['data']} (TTL ${a['TTL']}s)')
+          .toList();
+      if (mounted) {
+        setState(() {
+          _dnsResult = ips.isEmpty
+              ? '未查到 A 记录（耗时 ${sw.elapsedMilliseconds} ms）'
+              : '耗时 ${sw.elapsedMilliseconds} ms · 命中 ${ips.length} 条：\n${ips.join('\n')}';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _dnsResult = 'DNS 查询失败：$e');
+      }
+    } finally {
+      client.close(force: true);
+      if (mounted) setState(() => _dnsQuerying = false);
+    }
+  }
+
+  Future<void> _runRuleDiagnose() async {
+    final raw = _ruleHostCtrl.text.trim();
+    if (_ruleChecking || raw.isEmpty) return;
+    if (!model.running) {
+      setState(() => _ruleResult = '请先启动 AvenRoute 内核后再测试规则分流。');
+      return;
+    }
+    setState(() {
+      _ruleChecking = true;
+      _ruleResult = '正在诊断分流策略…';
+    });
+    var host = raw;
+    var port = 443;
+    final colon = raw.lastIndexOf(':');
+    if (colon > 0) {
+      final p = int.tryParse(raw.substring(colon + 1));
+      if (p != null && p > 0 && p <= 65535) {
+        host = raw.substring(0, colon);
+        port = p;
+      }
+    }
+    try {
+      final res = await model.diagnoseRule(host, port: port);
+      if (mounted) {
+        setState(() {
+          _ruleResult = res == null
+              ? '内核未返回诊断结果。'
+              : '模式：${res.mode} · 命中规则 #${res.index + 1}\n目标出站：${res.target}（${res.host}:${res.port}/${res.network}）';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _ruleResult = '诊断失败：$e');
+      }
+    } finally {
+      if (mounted) setState(() => _ruleChecking = false);
+    }
   }
 
   @override
@@ -659,6 +751,134 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
                           ms: _directIpInfo!['ms']!,
                         ),
                       ],
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // 4. DNS DoH Query Tool
+          MotionEntrance(
+            delay: const Duration(milliseconds: 110),
+            child: Panel(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.dns_rounded, size: 18, color: colors.accent),
+                        const SizedBox(width: 8),
+                        Text('DNS 解析查询（DoH）', style: theme.titleMedium),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _dnsCtrl,
+                            decoration: const InputDecoration(
+                              hintText: '输入域名，如 openai.com',
+                              isDense: true,
+                            ),
+                            onSubmitted: (_) => unawaited(_runDnsLookup()),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: _dnsQuerying ? null : _runDnsLookup,
+                          child: Text(_dnsQuerying ? '查询中' : '查询'),
+                        ),
+                      ],
+                    ),
+                    if (_dnsResult != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: colors.panelSubtle,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: colors.line),
+                        ),
+                        child: SelectableText(
+                          _dnsResult!,
+                          style: Desk.mono.copyWith(
+                            fontSize: 12,
+                            color: colors.ink,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 12),
+
+          // 5. Rule Routing Diagnose Tool
+          MotionEntrance(
+            delay: const Duration(milliseconds: 140),
+            child: Panel(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.alt_route_rounded,
+                          size: 18,
+                          color: colors.good,
+                        ),
+                        const SizedBox(width: 8),
+                        Text('规则分流命中诊断', style: theme.titleMedium),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: _ruleHostCtrl,
+                            decoration: const InputDecoration(
+                              hintText: '输入域名或 host:port，如 youtube.com',
+                              isDense: true,
+                            ),
+                            onSubmitted: (_) => unawaited(_runRuleDiagnose()),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: _ruleChecking ? null : _runRuleDiagnose,
+                          child: Text(_ruleChecking ? '诊断中' : '测试'),
+                        ),
+                      ],
+                    ),
+                    if (_ruleResult != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: colors.panelSubtle,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: colors.line),
+                        ),
+                        child: SelectableText(
+                          _ruleResult!,
+                          style: Desk.mono.copyWith(
+                            fontSize: 12,
+                            color: colors.ink,
+                          ),
+                        ),
+                      ),
                     ],
                   ],
                 ),

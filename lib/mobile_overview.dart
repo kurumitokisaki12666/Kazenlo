@@ -581,23 +581,20 @@ class _MobileOverviewState extends State<MobileOverview>
                     ? null
                     : () => unawaited(model.setSystemProxy(!connected)),
                 child: SizedBox(
-                  width: 68,
-                  height: 68,
+                  width: 74,
+                  height: 74,
                   child: Stack(
                     alignment: Alignment.center,
                     children: [
-                      if (connected)
-                        Container(
-                          width: 56 + 14 * t,
-                          height: 56 + 14 * t,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(
-                              color: colors.good.withValues(alpha: (1 - t) * 0.5),
-                              width: 1.8,
-                            ),
-                          ),
+                      // Kinetic precision orbital ring (Manim / Motion Canvas inspired)
+                      CustomPaint(
+                        size: const Size(74, 74),
+                        painter: _KineticOrbPainter(
+                          progress: t,
+                          active: connected,
+                          color: connected ? colors.good : colors.accent,
                         ),
+                      ),
                       AnimatedContainer(
                         duration: const Duration(milliseconds: 260),
                         curve: Curves.easeOutCubic,
@@ -986,6 +983,52 @@ class _QuickChip extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Precision vector orbital ring around the Hero connect orb (Manim / Motion Canvas style).
+class _KineticOrbPainter extends CustomPainter {
+  const _KineticOrbPainter({
+    required this.progress,
+    required this.active,
+    required this.color,
+  });
+
+  final double progress;
+  final bool active;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final outerR = size.width / 2 - 2.5;
+    final basePaint = Paint()
+      ..color = color.withValues(alpha: active ? 0.16 : 0.10)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.2;
+    canvas.drawCircle(center, outerR, basePaint);
+
+    if (!active) return;
+
+    final angle = progress * math.pi * 2;
+    final arcPaint = Paint()
+      ..color = color.withValues(alpha: 0.72)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.0
+      ..strokeCap = StrokeCap.round;
+    final rect = Rect.fromCircle(center: center, radius: outerR);
+    canvas.drawArc(rect, angle, math.pi * 0.42, false, arcPaint);
+    canvas.drawArc(
+      rect,
+      angle + math.pi,
+      math.pi * 0.28,
+      false,
+      arcPaint..color = color.withValues(alpha: 0.40),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_KineticOrbPainter old) =>
+      old.progress != progress || old.active != active || old.color != color;
 }
 
 /// Restored Surge-style 64-column bidirectional vertical micro-dot stripe matrix.

@@ -19,18 +19,36 @@ class SubscriptionFetcher {
   static Future<String> fetch(String rawUrl, {int? localProxyPort}) async =>
       (await fetchWithMeta(rawUrl, localProxyPort: localProxyPort)).text;
 
+  static String normalizeSubscriptionUrl(String rawUrl) {
+    var s = rawUrl.trim();
+    // Strip accidental quotes, whitespace, or trailing Chinese/ASCII punctuation
+    s = s.replaceFirst(RegExp(r'''^[\s"'「『《【(]+'''), '');
+    s = s.replaceFirst(RegExp(r'''[；;。，,、\s"'」』》】)]+$'''), '');
+    // If pasted text contains an explicit http(s):// URL anywhere, extract it
+    final embedded = RegExp(r'https?://[^\s；;。，,、]+').firstMatch(s);
+    if (embedded != null) {
+      return embedded.group(0)!;
+    }
+    // If user pasted a bare domain+path like `xn--9kqs1lo79d.cc/api/v1/...`,
+    // automatically prepend `https://`!
+    if (s.isNotEmpty &&
+        !s.contains('://') &&
+        RegExp(r'^[A-Za-z0-9.-]+\.[A-Za-z]{2,}(/|$|\?)').hasMatch(s)) {
+      return 'https://$s';
+    }
+    return s;
+  }
+
   static Future<FetchedSubscription> fetchWithMeta(
     String rawUrl, {
     int? localProxyPort,
   }) async {
-    var trimmed = rawUrl.trim();
-    // Strip accidental trailing Chinese/ASCII punctuation when users paste from chat
-    trimmed = trimmed.replaceFirst(RegExp(r'[；;。，,、\s]+$'), '');
+    final trimmed = normalizeSubscriptionUrl(rawUrl);
     final uri = Uri.tryParse(trimmed);
     if (uri == null ||
         (uri.scheme != 'http' && uri.scheme != 'https') ||
         uri.host.isEmpty) {
-      throw const FormatException('订阅链接无效，必须以 http:// 或 https:// 开头。');
+      throw const FormatException('订阅链接无效，请检查网址格式（支持直接粘贴域名或 https:// 链接）。');
     }
 
     // Try running local AvenRoute proxy first (if available, essential for GitHub/raw URLs
@@ -74,10 +92,7 @@ class SubscriptionFetcher {
       final req = await client.getUrl(uri).timeout(_timeout);
       req.followRedirects = true;
       req.maxRedirects = 8;
-      req.headers.set(
-        'User-Agent',
-        'clash-verge/v2.0.0 mihomo/1.19 Kazenlo/0.3.0',
-      );
+      req.headers.set('User-Agent', 'clash-verge/v2.0.0');
       req.headers.set('Accept', '*/*');
 
       final resp = await req.close().timeout(_timeout);

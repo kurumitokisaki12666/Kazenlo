@@ -52,6 +52,35 @@ class KazenloVpnService : VpnService() {
         @Volatile
         private var activeInstance: KazenloVpnService? = null
 
+        fun killOrphanCore(filesDir: File) {
+            try {
+                val pidFile = File(filesDir, "core.pid")
+                if (pidFile.exists()) {
+                    val corePid = pidFile.readText().trim().toIntOrNull()
+                    if (corePid != null && corePid > 1 && corePid != Process.myPid()) {
+                        try {
+                            Process.sendSignal(corePid, 15) // SIGTERM
+                        } catch (_: Exception) {
+                        }
+                        try {
+                            Thread.sleep(140)
+                        } catch (_: Exception) {
+                        }
+                        try {
+                            Process.sendSignal(corePid, 9) // SIGKILL fallback
+                        } catch (_: Exception) {
+                        }
+                    }
+                    pidFile.delete()
+                }
+                val sessionFile = File(filesDir, "core_session.json")
+                if (sessionFile.exists()) {
+                    sessionFile.delete()
+                }
+            } catch (_: Exception) {
+            }
+        }
+
         fun stopActiveSynchronously() {
             val inst = activeInstance
             if (inst != null) {
@@ -307,25 +336,7 @@ class KazenloVpnService : VpnService() {
     }
 
     private fun killCoreProcessFromPidFile() {
-        try {
-            val pidFile = File(filesDir, "core.pid")
-            if (pidFile.exists()) {
-                val raw = pidFile.readText().trim()
-                val corePid = raw.toIntOrNull()
-                if (corePid != null && corePid > 1 && corePid != Process.myPid()) {
-                    try {
-                        Process.sendSignal(corePid, 15) // SIGTERM
-                    } catch (_: Exception) {
-                    }
-                }
-                pidFile.delete()
-            }
-            val sessionFile = File(filesDir, "core_session.json")
-            if (sessionFile.exists()) {
-                sessionFile.delete()
-            }
-        } catch (_: Exception) {
-        }
+        killOrphanCore(filesDir)
     }
 
     private fun stopVpn(killCore: Boolean = false) {
@@ -345,9 +356,19 @@ class KazenloVpnService : VpnService() {
         stopSelf()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // If user swipes Kazenlo away while VPN is not actively running,
+        // clean up any background libavenroute.so so zero ports linger.
+        if (!isRunning) {
+            killCoreProcessFromPidFile()
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onRevoke() {
         // Another VPN app (e.g. FlClash) took over: immediately release TUN AND
-        // stop libavenroute.so so zero sockets or DNS ports linger.
+        // forcefully stop libavenroute.so so zero sockets or DNS ports linger.
         stopVpn(killCore = true)
         super.onRevoke()
     }

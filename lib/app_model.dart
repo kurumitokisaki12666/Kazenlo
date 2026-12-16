@@ -56,7 +56,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.4.5';
+  static const appVersion = '0.4.6';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -1343,7 +1343,7 @@ class AppModel extends ChangeNotifier {
     String? customName,
     bool applyNow = true,
   }) => _operation(() async {
-    final trimmed = url.trim().replaceFirst(RegExp(r'[；;。，,、\s]+$'), '');
+    final trimmed = SubscriptionFetcher.normalizeSubscriptionUrl(url);
     configurationMessage = '正在拉取订阅…';
     proxyMessage = configurationMessage;
     notifyListeners();
