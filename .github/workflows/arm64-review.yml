@@ -81,3 +81,49 @@ jobs:
           unzip -p "$apk" lib/arm64-v8a/libavenroute.so | cmp - android/app/src/main/jniLibs/arm64-v8a/libavenroute.so
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -E '^(package:|native-code:)'
           sha256sum "$apk" android/app/src/main/jniLibs/arm64-v8a/*.so
+  bundle-tests:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: Kazenlo
+          persist-credentials: false
+      - id: pin
+        shell: bash
+        run: |
+          rev="$(tr -d '\r\n' < Kazenlo/avenroute.rev)"
+          [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
+          echo "rev=$rev" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        with:
+          repository: kurumitokisaki12666/AvenRoute
+          ref: ${{ steps.pin.outputs.rev }}
+          path: AvenRoute
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            AvenRoute
+            Kazenlo/native
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+      - name: Run all client tests including the desktop bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:KAZENLO_TEST_BUNDLE = (New-Item -ItemType Directory bundle).FullName
+          cargo build --locked --manifest-path AvenRoute/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --locked --manifest-path Kazenlo/native/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item AvenRoute/target/debug/AvenRoute.exe bundle
+          Copy-Item Kazenlo/native/target/debug/kazenlo_native.dll bundle
+          Set-Location Kazenlo
+          flutter pub get --enforce-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          flutter test --no-pub --concurrency=1 --reporter expanded

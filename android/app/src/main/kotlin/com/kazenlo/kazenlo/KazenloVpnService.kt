@@ -155,6 +155,10 @@ class KazenloVpnService : VpnService() {
                 builder.addRoute("::", 0)
                 builder.addDnsServer("fd00:a7e0:726f::1")
             } catch (_: Exception) {
+                lastError = "无法配置 IPv6 路由。"
+                startLatch?.countDown()
+                stopVpn()
+                return
             }
         }
 
@@ -230,6 +234,8 @@ class KazenloVpnService : VpnService() {
                     break
                 }
                 try {
+                    val peer = client.peerCredentials
+                    if (peer.uid != Process.myUid() || !CoreSession.owns(peer.pid)) continue
                     client.setFileDescriptorsForSend(arrayOf(pfd.fileDescriptor))
                     client.outputStream.write(byteArrayOf(0x42))
                     client.outputStream.flush()

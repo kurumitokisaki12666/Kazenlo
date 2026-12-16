@@ -58,7 +58,8 @@ class TrafficSnapshot {
 }
 
 class ProxiesPayload {
-  const ProxiesPayload(this.proxies, this.groupOrder);
+  const ProxiesPayload(this.proxies, this.groupOrder, this.smartTakeover);
+  final bool? smartTakeover;
   final Map<String, ProxyNodeInfo> proxies;
   final List<String> groupOrder;
 }
@@ -316,7 +317,7 @@ class ClashApiClient {
         health: health,
       );
     }
-    return ProxiesPayload(out, order);
+    return ProxiesPayload(out, order, res?['smartTakeover'] as bool?);
   }
 
   Future<void> selectProxy(String groupName, String memberName) async {

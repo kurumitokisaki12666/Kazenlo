@@ -192,9 +192,7 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
           autofocus: true,
           maxLines: 7,
           style: Desk.mono.copyWith(fontSize: 12),
-          decoration: const InputDecoration(
-            hintText: '一行一条节点链接或整段 Base64…',
-          ),
+          decoration: const InputDecoration(hintText: '一行一条节点链接或整段 Base64…'),
         ),
         actions: [
           TextButton(
@@ -231,6 +229,7 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('编辑订阅'),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -288,7 +287,10 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
       if (model.activeProfileId != item.id) {
         await model.switchProfile(item.id);
       }
-      if (mounted && !model.busy && model.activeProfileId == item.id && model.applyFailure == null) {
+      if (mounted &&
+          !model.busy &&
+          model.activeProfileId == item.id &&
+          model.applyFailure == null) {
         await _openRawEditor(item.toProfile(), id: item.id);
       }
     }
@@ -306,8 +308,14 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
           title: const Text('显示完整配置二维码？'),
           content: const Text('二维码及复制内容可能包含订阅凭据。仅在私密环境向可信设备展示。'),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认显示')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('确认显示'),
+            ),
           ],
         ),
       );
@@ -344,7 +352,7 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
               ),
               const SizedBox(height: 10),
               Text(
-                '敏感内容已隐藏',
+                '二维码含完整内容，请勿公开',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
@@ -354,6 +362,25 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
           ],
         ),
         actions: [
+          if (tooLong)
+            TextButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                try {
+                  await AndroidBridge.saveFileText(
+                    'private-config.txt',
+                    shareText,
+                  );
+                } catch (_) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(
+                      context,
+                    ).showSnackBar(const SnackBar(content: Text('导出失败')));
+                  }
+                }
+              },
+              child: const Text('导出含凭据的私密文件'),
+            ),
           if (!tooLong)
             TextButton.icon(
               onPressed: () {
@@ -383,7 +410,10 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
           child: Column(
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 8,
+                ),
                 child: Row(
                   children: [
                     IconButton(
@@ -471,7 +501,10 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
                   decoration: BoxDecoration(
                     color: colors.panelSolid,
                     borderRadius: BorderRadius.circular(999),
@@ -508,7 +541,10 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
             child: Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: colors.panelSolid,
                   borderRadius: BorderRadius.circular(14),
@@ -532,14 +568,13 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
           SliverToBoxAdapter(
             child: Panel(
               child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 34, horizontal: 20),
+                padding: const EdgeInsets.symmetric(
+                  vertical: 34,
+                  horizontal: 20,
+                ),
                 child: Column(
                   children: [
-                    Icon(
-                      Icons.layers_outlined,
-                      size: 38,
-                      color: colors.subtle,
-                    ),
+                    Icon(Icons.layers_outlined, size: 38, color: colors.subtle),
                     const SizedBox(height: 10),
                     Text(
                       '暂无配置',
@@ -687,7 +722,8 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
                             _CardMiniBtn(
                               icon: Icons.edit_outlined,
                               label: '编辑',
-                              onTap: () => unawaited(_showEditProfileDialog(item)),
+                              onTap: () =>
+                                  unawaited(_showEditProfileDialog(item)),
                             ),
                             _CardMiniBtn(
                               icon: Icons.qr_code_2_rounded,
@@ -700,7 +736,9 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
                                 label: '更新',
                                 onTap: model.busy
                                     ? null
-                                    : () => unawaited(model.refreshProfile(item.id)),
+                                    : () => unawaited(
+                                        model.refreshProfile(item.id),
+                                      ),
                               ),
                             _CardMiniBtn(
                               icon: Icons.delete_outline_rounded,
@@ -708,7 +746,8 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
                               danger: true,
                               onTap: model.busy
                                   ? null
-                                  : () => unawaited(model.deleteProfile(item.id)),
+                                  : () =>
+                                        unawaited(model.deleteProfile(item.id)),
                             ),
                           ],
                         ),
@@ -825,7 +864,9 @@ class _CardMiniBtn extends StatelessWidget {
 }
 
 bool canShareQr(String text) {
-  if (text.isEmpty || text.length > 2200 || utf8.encode(text).length > 2200) return false;
+  if (text.isEmpty || text.length > 2200 || utf8.encode(text).length > 2200) {
+    return false;
+  }
   try {
     return QrValidator.validate(data: text).status == QrValidationStatus.valid;
   } catch (_) {

@@ -20,7 +20,8 @@ class AndroidBridge {
     }
   }
 
-  static Future<String?> currentCore() => _channel.invokeMethod<String>('currentCore');
+  static Future<String?> currentCore() =>
+      _channel.invokeMethod<String>('currentCore');
 
   static Future<void> stopOwnedCore([int? pid]) async {
     if (await _channel.invokeMethod<bool>('stopOwnedCore', pid) != true) {
@@ -60,7 +61,10 @@ class AndroidBridge {
       'ipv6': ipv6,
     });
     if (res == null) {
-      return const AndroidVpnStartResult(ok: false, error: '无法与 Android VPN 服务通信。');
+      return const AndroidVpnStartResult(
+        ok: false,
+        error: '无法与 Android VPN 服务通信。',
+      );
     }
     return AndroidVpnStartResult(
       ok: res['ok'] == true,
@@ -125,10 +129,7 @@ class AndroidBridge {
     if (res == null) return null;
     final text = res['text'] as String?;
     if (text == null) return null;
-    return {
-      'name': (res['name'] as String?) ?? 'imported.yaml',
-      'text': text,
-    };
+    return {'name': (res['name'] as String?) ?? 'imported.yaml', 'text': text};
   }
 
   /// Save text config/backup/diagnostics via Android Storage Access Framework.

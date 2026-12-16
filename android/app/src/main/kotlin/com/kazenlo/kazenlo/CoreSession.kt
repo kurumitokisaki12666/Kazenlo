@@ -32,6 +32,8 @@ internal object CoreSession {
         return true
     }
 
+    @Synchronized fun owns(pid: Int): Boolean = owner?.let { it.pid == pid && it.live() } == true
+
     @Synchronized fun snapshot(): String? = owner?.takeIf { it.live() }?.json
 
     @Synchronized fun stop(expectedPid: Int? = null): Boolean {

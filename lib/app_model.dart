@@ -309,6 +309,7 @@ class AppModel extends ChangeNotifier {
   ClashApiClient? _controller;
   ClashApiClient? _batch;
   bool _compatibleReload = false;
+  bool _nativeDelayGroups = false;
   bool _polling = false;
   bool _pollingPaused = false;
   bool _disposed = false;
@@ -322,6 +323,7 @@ class AppModel extends ChangeNotifier {
     _controller?.dispose();
     _controller = null;
     _compatibleReload = false;
+    _nativeDelayGroups = false;
     _stopBatch();
     proxies = const {};
     groupOrder = const [];
@@ -629,6 +631,7 @@ class AppModel extends ChangeNotifier {
           await AndroidBridge.stopVpn();
         }
       } catch (_) {}
+      if (!running && !busy) await AndroidBridge.stopOwnedCore();
       if (!autoStartCore || running || busy || applied.text.trim().isEmpty) {
         return;
       }
@@ -656,14 +659,11 @@ class AppModel extends ChangeNotifier {
     _updateTimer?.cancel();
     _pollTimer?.cancel();
     themeNotifier.dispose();
-    if (systemProxy) {
-      if (Platform.isAndroid) {
-        unawaited(AndroidBridge.stopVpn());
-      } else {
-        try {
-          native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
-        } catch (_) {}
-      }
+    // The Android service owns the VPN across Activity recreation.
+    if (systemProxy && !Platform.isAndroid) {
+      try {
+        native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
+      } catch (_) {}
     }
     unawaited(_instance.close());
     super.dispose();
@@ -1176,6 +1176,24 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
 
     try {
+      // Older controllers only support individual probes. Keep them bounded
+      // and stop issuing requests as soon as this batch is superseded.
+      if (!_nativeDelayGroups) {
+        var cursor = 0;
+        var successes = 0;
+        final deadline = Stopwatch()..start();
+        Future<void> worker() async {
+          while (batch == _batch && cursor < targets.length && deadline.elapsed.inSeconds < 15) {
+            final name = targets[cursor++];
+            if (await testDelay(name, notify: false, batch: batch)) successes++;
+          }
+        }
+        await Future.wait(List.generate(min(16, targets.length), (_) => worker()));
+        if (batch == _batch) {
+          proxyMessage = '「$groupName」测速完成，连通 $successes / ${targets.length}。';
+        }
+        return;
+      }
       // Use AvenRoute's native 16-way Tokio concurrent group delay endpoint
       // (completes 50 nodes in ~1-2s and updates 10-sample health history & Smart selection!).
       final results = await batch.testGroupDelay(
@@ -1187,7 +1205,10 @@ class AppModel extends ChangeNotifier {
       var ok = 0;
       for (final target in targets) {
         final ms = results[target];
-        if (ms != null && ms > 0) {
+        if (ms == null) {
+          liveDelays.remove(target);
+          liveDelayErrors[target] = '本批次已到时，未完成测试';
+        } else if (ms > 0) {
           liveDelays[target] = ms;
           liveDelayErrors.remove(target);
           ok++;
@@ -1211,20 +1232,24 @@ class AppModel extends ChangeNotifier {
     }
   }
 
-  Future<void> setSmartTakeover(bool enabled) async {
-    if (_disposed) return;
-    smartTakeover = enabled;
-    settingsMessage = enabled
-        ? '已开启 Smart 智能接管模式（稳定与可用率优先，减少频繁切换）。'
-        : '已关闭 Smart 智能接管模式（恢复常规最低延迟策略）。';
-    notifyListeners();
+  Future<void> setSmartTakeover(bool enabled) => _operation(() async {
+    final api = _api;
+    final previous = smartTakeover;
     try {
+      if (api != null) {
+        await api.patchSmartTakeover(enabled);
+        if ((await api.getProxies()).smartTakeover != enabled || api != _controller) {
+          throw StateError('无法确认内核 Smart 状态。');
+        }
+      }
       await _persist(smartTakeover: enabled);
-    } catch (_) {}
-    try {
-      await _api?.patchSmartTakeover(enabled);
-    } catch (_) {}
-  }
+      smartTakeover = enabled;
+      settingsMessage = enabled ? '已开启 Smart 智能接管。' : '已关闭 Smart 智能接管。';
+    } catch (_) {
+      if (api != null && api == _controller) await api.patchSmartTakeover(previous);
+      rethrow;
+    }
+  });
 
   Future<void> setShowHealthScore(bool enabled) async {
     if (_disposed) return;
@@ -1509,6 +1534,7 @@ class AppModel extends ChangeNotifier {
       final (cfg, payload) = await (api.getConfigs(), api.getProxies()).wait;
       if (_controller != api) return;
       _compatibleReload = cfg['compatible-reload'] == true;
+      _nativeDelayGroups = payload.smartTakeover != null;
       if (cfg['mode'] is String) {
         routeMode = cfg['mode'] as String;
       }
@@ -1836,7 +1862,7 @@ class AppModel extends ChangeNotifier {
         unawaited(_api?.updateRewriteConfig(rewriteConfig));
       }
       if (smartTakeover) {
-        unawaited(_api?.patchSmartTakeover(true));
+        await _api?.patchSmartTakeover(true);
       }
     } finally {
       try {
@@ -1872,6 +1898,9 @@ class AppModel extends ChangeNotifier {
         try {
           await api.reloadHot(snapshot.path);
           await api.patchSmartTakeover(smartTakeover);
+          if ((await api.getProxies()).smartTakeover != smartTakeover) {
+            throw const FormatException('重载后 Smart 状态不一致。');
+          }
           if (api != _controller) throw StateError('切换期间内核已退出。');
           return true;
         } catch (err) {
