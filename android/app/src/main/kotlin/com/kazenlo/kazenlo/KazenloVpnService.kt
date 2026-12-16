@@ -154,6 +154,10 @@ class KazenloVpnService : VpnService() {
             .addDnsServer("198.19.254.1")
             .addDnsServer("223.5.5.5")
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            builder.setMetered(false)
+        }
+
         if (bypassLan && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val lanCidrs = listOf(
                 Pair("10.0.0.0", 8),
@@ -175,6 +179,7 @@ class KazenloVpnService : VpnService() {
             try {
                 builder.addAddress("fd00:a7e0:726f::2", 126)
                 builder.addRoute("::", 0)
+                builder.addDnsServer("fd00:a7e0:726f::1")
             } catch (_: Exception) {
             }
         }

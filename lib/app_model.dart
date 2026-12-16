@@ -56,7 +56,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.5.0';
+  static const appVersion = '0.5.1';
   static const baseline = '0.3.4';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -95,7 +95,7 @@ class AppModel extends ChangeNotifier {
   var excludeFromRecents = false;
   List<String> bypassApps = [];
   var bypassAppMode = 'exclude'; // 'exclude' | 'include'
-  var vpnMtu = 1500;
+  var vpnMtu = 9000;
   var vpnBypassLan = true;
   var vpnIpv6 = false;
   var smartTakeover = false;
@@ -2391,6 +2391,25 @@ class AppModel extends ChangeNotifier {
         ..add('dns:')
         ..add('  enable: true')
         ..add('  enhanced-mode: fake-ip')
+        ..add('  fake-ip-filter:')
+        ..add('    - "*.lan"')
+        ..add('    - "*.local"')
+        ..add('    - "localhost.ptlogin2.qq.com"')
+        ..add('    - "+.stun.*.*"')
+        ..add('    - "+.stun.*.*.*"')
+        ..add('    - "+.stun.*.*.*.*"')
+        ..add('    - "stun.*.*"')
+        ..add('    - "stun.*.*.*"')
+        ..add('    - "time.*.com"')
+        ..add('    - "ntp.*.com"')
+        ..add('    - "+.ntp.org.cn"')
+        ..add('    - "*.msftconnecttest.com"')
+        ..add('    - "*.msftncsi.com"')
+        ..add('    - "+.srv.nintendo.net"')
+        ..add('    - "+.stun.playstation.net"')
+        ..add('    - "xbox.*.microsoft.com"')
+        ..add('    - "+.battlenet.com.cn"')
+        ..add('    - "*.mcdn.bilivideo.cn"')
         ..add('  nameserver:')
         ..add('    - 223.5.5.5')
         ..add('    - 119.29.29.29')
