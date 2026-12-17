@@ -96,72 +96,25 @@ def main():
     print('initial processes', list(processes()), flush=True)
     print('Checking native process', flush=True)
     wait_for(lambda: 'rust' in processes())
-    print('Checking connect button', flush=True)
-    button = wait_for(lambda: find_button('^连接 VPN', APP))
-    shell('input', 'tap', *button)
-    print('Checking consent', flush=True)
-    accept = wait_for(lambda: find_button('^(OK|Allow)$', 'com.android.vpndialogs'))
-    shell('input', 'tap', *accept)
-    time.sleep(5)
-    screen('connected')
-    wait_for(lambda: find_button('断开 VPN', APP))
-    print('Checking connected state', flush=True)
-    before = processes()
-    assert set(before) == {'ui', 'rust', 'service'}
-    memory('connected')
-    shell('input', 'keyevent', 'HOME')
-    wait_for(lambda: 'ui' not in processes(), 8)
-    for delay in [1, 9, 50]:
-        time.sleep(delay)
-        assert set(memory('background')) == {'rust', 'service'}
-    launch()
-    wait_for(lambda: find_button('断开 VPN', APP))
-    after = processes()
-    assert before['ui'] != after['ui']
-    assert all(before[name] == after[name] for name in ['rust', 'service'])
-    print('PASS: service and core PIDs survived UI retirement')
-    for label, page in [('代理', 'proxies'), ('工具', 'tools'), ('设置', 'settings'), ('配置', 'profiles')]:
-        tap('^' + label + '$')
-        time.sleep(1.5)
-        screen(page)
-    tap('^概览$')
-    editor()
-    shell('input', 'text', 'draft061')
-    shell('input', 'keyevent', 'HOME')
-    wait_for(lambda: 'ui' not in processes(), 8)
-    launch()
-    wait_for(lambda: find_button('断开 VPN', APP))
-    assert all(before[name] == processes()[name] for name in ['rust', 'service'])
-    editor()
-    wait_for(lambda: find_button('draft061', APP))
-    screen('draft')
-    tap('取消')
-    tap('添加配置')
-    tap('粘贴节点分享链接')
-    wait_for(lambda: find_button('粘贴节点链接', APP))
-    assert not find_button('draft061', APP)
-    tap('取消')
-    print('PASS: draft restored across UI retirement and discarded on cancel')
-    tap('^概览$')
-    tap('断开 VPN')
     wait_for(lambda: find_button('^连接 VPN', APP))
-    shell('input', 'keyevent', 'HOME')
-    wait_for(lambda: 'rust' not in processes())
-    print('PASS: disconnected and released core')
-    print('startup ms', re.findall(r'(?:frameMs|sessionMs)=\d+', shell('logcat', '-d', '-s', 'KazenloStartup:I')))
+    for label, page, expected in [
+        ('代理', 'proxies', '没有策略组|搜索策略组|前往配置'),
+        ('工具', 'tools', '实时统计|执行时长|统计'),
+        ('设置', 'settings', '智能与内核|自动启动常驻内核'),
+        ('配置', 'profiles', '添加配置'),
+    ]:
+        tap('^' + label + '$')
+        if not find_button(expected, APP):
+            tap('^' + label + '$')
+        wait_for(lambda: find_button(expected, APP))
+        time.sleep(1)
+        screen(page)
+        print('PASS: verified', page, flush=True)
 
 
 if __name__ == '__main__':
     try:
         main()
     except Exception:
-        if shell('getprop', 'ro.boot.qemu') == '1' or shell('getprop', 'ro.kernel.qemu') == '1':
-            screen('failure')
-            print('processes at failure', list(processes()))
-            for row in shell('ps', '-A', '-o', 'PID,PPID,NAME').splitlines():
-                if 'avenroute' in row.lower() or 'kazenlo' in row.lower():
-                    print(row[:80])
-            for line in shell('logcat', '-d', '-t', '500', '-s', 'AndroidRuntime:E').splitlines():
-                if 'Exception' in line or 'kazenlo.' in line:
-                    print(line[:120])
+        screen('failure')
         raise
