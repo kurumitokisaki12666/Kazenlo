@@ -165,8 +165,9 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
     );
     draft.close(discard: confirmed == false);
     if (confirmed == true) {
-      if (await model.setBypassApps(selected.toList(), mode: mode))
+      if (await model.setBypassApps(selected.toList(), mode: mode)) {
         await draft.clear();
+      }
     }
   }
 

@@ -839,7 +839,7 @@ class AppModel extends ChangeNotifier {
 
   Future<void> toggleCore() async {
     if (Platform.isAndroid) {
-      return _operation(() async {
+      await _operation(() async {
         applyFailure = null;
         if (core.hasProcess || systemProxy) {
           // Completely stop VPN + detach TUN + kill resident core + clear session
@@ -862,8 +862,9 @@ class AppModel extends ChangeNotifier {
           applyFailure = _message(error);
         }
       });
+      return;
     }
-    return _operation(() async {
+    await _operation(() async {
       applyFailure = null;
       if (core.hasProcess) {
         wantSystemProxy = false;

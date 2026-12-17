@@ -31,8 +31,9 @@ class _RewritePageState extends State<RewritePage> {
     final hosts = ((mitm['hostnames'] as List?) ?? const []).join(', ');
     _mitmHostsCtrl = TextEditingController(text: hosts);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (mounted)
+      if (mounted) {
         _hosts = await EditorDraft.open(context, 'mitm', [_mitmHostsCtrl]);
+      }
     });
   }
 
@@ -395,8 +396,9 @@ class _RewritePageState extends State<RewritePage> {
                               .toList();
                           if (await _saveCfg(cfg) &&
                               mounted &&
-                              original == _mitmHostsCtrl.text)
+                              original == _mitmHostsCtrl.text) {
                             await _hosts?.clear();
+                          }
                         },
                         child: const Text('保存 MITM 域名'),
                       ),
