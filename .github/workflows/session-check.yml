@@ -35,9 +35,9 @@ jobs:
           arch: x86_64
           target: default
           profile: pixel_5
-          ram-size: 2048M
+          ram-size: 3072M
           cores: 2
-          emulator-options: -no-window -gpu swiftshader -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
+          emulator-options: -no-window -gpu swangle -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
           emulator-boot-timeout: 360
           script: |
             adb install --no-incremental /tmp/check.apk
@@ -46,7 +46,7 @@ jobs:
             sleep 12
             adb shell am force-stop com.kazenlo.kazenlo
             adb logcat -c
-            (while true; do free -m | grep Mem; ps -C qemu-system-x86_64 -o rss=; sleep 5; done) & monitor=$!; python3 test/android_session.py; status=$?; kill "$monitor"; exit "$status"
+            (while true; do free -m | grep Mem; ps -C qemu-system-x86_64 -o stat=,rss=; sleep 5; done) & monitor=$!; python3 test/android_session.py; status=$?; kill "$monitor"; exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
