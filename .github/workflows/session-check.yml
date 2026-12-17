@@ -1,0 +1,48 @@
+name: Isolated Android session check
+on:
+  push:
+    branches: [codex/vpn-glass]
+    paths: ['.github/workflows/session-check.yml', 'test/android_session.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  emulator:
+
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50049893883
+          name: x86_64-review-unsigned
+          path: build/check
+      - name: Prepare disposable emulator-only APK
+        run: |
+          sudo setfacl -m "u:$USER:rw" /dev/kvm || sudo chown "$USER" /dev/kvm
+          df -h /home
+          keytool -genkeypair -alias test -storepass disposable -keystore /tmp/test.p12 -keyalg RSA -dname CN=Test -validity 1
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks /tmp/test.p12 --ks-pass pass:disposable --out /tmp/check.apk build/check/*unsigned.apk
+      - name: Check VPN handoff and background PSS
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          disable-animations: false
+          api-level: 33
+          arch: x86_64
+          target: default
+          profile: pixel_5
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
+          emulator-boot-timeout: 360
+          script: |
+            adb install /tmp/check.apk
+            python3 test/android_session.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: emulator-ui
+          path: /tmp/overview*.png
+          retention-days: 2

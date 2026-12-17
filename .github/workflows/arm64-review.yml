@@ -2,6 +2,10 @@ name: Android arm64 candidate
 on:
   push:
     branches: ['codex/051-review', 'codex/vpn-glass']
+    paths-ignore:
+      - 'test/android_*.py'
+      - 'CHANGELOG.md'
+      - '.github/workflows/session-check.yml'
   workflow_dispatch:
 permissions:
   contents: read

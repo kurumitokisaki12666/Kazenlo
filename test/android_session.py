@@ -28,7 +28,10 @@ def wait_for(predicate, seconds=22):
 
 
 def find_button(pattern, package):
-    shell('uiautomator', 'dump', '/data/local/tmp/ui.xml')
+    try:
+        shell('uiautomator', 'dump', '/data/local/tmp/ui.xml')
+    except subprocess.CalledProcessError:
+        return None
     for node in ET.fromstring(shell('cat', '/data/local/tmp/ui.xml')).iter('node'):
         if node.get('package') != package:
             continue
@@ -39,17 +42,19 @@ def find_button(pattern, package):
 
 def processes():
     result = {}
-    for line in shell('ps', '-A', '-w', '-o', 'PID,ARGS').splitlines():
-        cols = line.split()
-        if len(cols) < 2:
-            continue
-        name = cols[1]
-        if name == APP:
-            result['ui'] = cols[0]
-        elif name == APP + ':vpn':
-            result['service'] = cols[0]
-        elif name.endswith('/libavenroute.so') and APP in name:
-            result['rust'] = cols[0]
+    rows = [line.split(None, 2) for line in shell('ps', '-A', '-o', 'PID,PPID,NAME').splitlines()[1:]]
+    for role, name in [('ui', APP), ('service', APP + ':vpn')]:
+        pids = shell('pidof', name, '||', 'true').split()
+        if len(pids) == 1:
+            result[role] = pids[0]
+    children = [(pid, name) for pid, parent, name in rows if parent == result.get('service')]
+    for pid, name in children:
+        if 'avenroute' in name.lower():
+            result['rust'] = pid
+    if len(children) == 1 and 'rust' not in result:
+        pid = children[0][0]
+        if 'libavenroute' in shell('cat', '/proc/' + pid + '/comm', '2>/dev/null', '||', 'true').lower():
+            result['rust'] = pid
     return result
 
 
@@ -75,14 +80,18 @@ def main():
     time.sleep(6)
     screen('initial')
     print('initial processes', list(processes()), flush=True)
+    print('Checking native process', flush=True)
     wait_for(lambda: 'rust' in processes())
+    print('Checking connect button', flush=True)
     button = wait_for(lambda: find_button('^连接 VPN', APP))
     shell('input', 'tap', *button)
+    print('Checking consent', flush=True)
     accept = wait_for(lambda: find_button('^(OK|Allow)$', 'com.android.vpndialogs'))
     shell('input', 'tap', *accept)
     time.sleep(5)
     screen('connected')
     wait_for(lambda: find_button('断开 VPN', APP))
+    print('Checking connected state', flush=True)
     before = processes()
     assert set(before) == {'ui', 'rust', 'service'}
     memory('connected')
@@ -111,4 +120,10 @@ if __name__ == '__main__':
         if shell('getprop', 'ro.boot.qemu') == '1' or shell('getprop', 'ro.kernel.qemu') == '1':
             screen('failure')
             print('processes at failure', list(processes()))
+            for row in shell('ps', '-A', '-o', 'PID,PPID,NAME').splitlines():
+                if 'avenroute' in row.lower() or 'kazenlo' in row.lower():
+                    print(row[:80])
+            for line in shell('logcat', '-d', '-t', '500', '-s', 'AndroidRuntime:E').splitlines():
+                if 'Exception' in line or 'kazenlo.' in line:
+                    print(line[:120])
         raise
