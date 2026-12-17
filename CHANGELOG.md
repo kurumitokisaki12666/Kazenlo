@@ -1,5 +1,12 @@
 # Kazenlo
 
+## 0.6.0 (Android arm64 candidate, build 53)
+
+- Move Android VPN and AvenRoute ownership into the private :vpn service process. Retire the Flutter UI on background and reconnect over Binder on return.
+- Use one shared Aurora backdrop, a Prism glass connection panel and adaptive quality with manual overrides. Distinguish per-process RSS from PSS sampling.
+- Validate TLS for subscriptions and speed tests. Do not retry a failed proxied subscription directly.
+- Add emulator coverage for VPN consent, UI retirement, PID continuity and disconnect. Physical arm64 measurements and the 500 ms cold-start target remain open.
+
 ## 0.5.2 (Android candidate)
 
 - Require a dedicated certificate for distribution. The Android debug key is no longer used for release builds.
