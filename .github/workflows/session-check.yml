@@ -31,13 +31,13 @@ jobs:
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           disable-animations: false
-          api-level: 33
+          api-level: 35
           arch: x86_64
           target: default
           profile: pixel_5
           ram-size: 3072M
           cores: 2
-          emulator-options: -no-window -gpu swangle -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
+          emulator-options: -no-window -gpu lavapipe -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
           emulator-boot-timeout: 360
           script: |
             adb install --no-incremental /tmp/check.apk
