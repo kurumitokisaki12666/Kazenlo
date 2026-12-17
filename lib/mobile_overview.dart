@@ -109,189 +109,176 @@ class _MobileOverviewState extends State<MobileOverview> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // 1. Sleek Liquid Glass Connect Hero
-          RepaintBoundary(
-            child: _buildConnectCard(
-              colors: colors,
-              connected: connected,
-              running: running,
-              primaryNode: model.maskSensitive(primaryNode),
-            ),
+          _buildConnectCard(
+            colors: colors,
+            connected: connected,
+            running: running,
+            primaryNode: model.maskSensitive(primaryNode),
           ),
 
           if (cause != null) ...[
             const SizedBox(height: 12),
-            RepaintBoundary(child: _buildErrorBanner(colors, theme, cause)),
+            _buildErrorBanner(colors, theme, cause),
           ],
 
           const SizedBox(height: 12),
 
           // 2. Inline 3-Mode Glass Switcher
-          RepaintBoundary(child: _buildModeBar(colors)),
+          _buildModeBar(colors),
 
           const SizedBox(height: 12),
 
           // 3. Activity Card with Restored Original Vertical Micro-Dot Stripes + Total Memory
-          RepaintBoundary(
-            child: Panel(
-              child: Padding(
-                padding: const EdgeInsets.all(18),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        InkWell(
-                          onTap: () => widget.visit(Destination.tools),
-                          borderRadius: BorderRadius.circular(8),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text('活动', style: theme.titleMedium),
-                              const SizedBox(width: 2),
-                              Icon(
-                                Icons.chevron_right_rounded,
-                                size: 18,
-                                color: colors.subtle,
-                              ),
-                            ],
-                          ),
-                        ),
-                        Text(
-                          model.sampled
-                              ? '60 秒采样'
-                              : running
-                              ? '内核常驻'
-                              : '内核未运行',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: colors.subtle,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _RateReadout(
-                            label: '↓ 下载',
-                            labelColor: colors.accent,
-                            numText: downNum,
-                            unitText: downUnit,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _RateReadout(
-                            label: '↑ 上传',
-                            labelColor: colors.upload,
-                            numText: upNum,
-                            unitText: upUnit,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 14),
-                    // Restored original 64-column vertical micro-dot stripe spectrum
-                    SizedBox(
-                      height: 46,
-                      child: CustomPaint(
-                        painter: _MobileDotSpectrumPainter(
-                          down: model.downSpeedHistory,
-                          up: model.upSpeedHistory,
-                          revision: model.sampleRevision,
-                          running: running,
-                          blue: colors.accent,
-                          orange: colors.upload,
-                          idleDown: colors.dotIdleDown,
-                          idleUp: colors.dotIdleUp,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          '-60 s',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: colors.subtle,
-                          ),
-                        ),
-                        Text(
-                          '峰值 ↓ ${_fmtRate(peakDown)}  ↑ ${_fmtRate(peakUp)}',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: colors.subtle,
-                            fontFeatures: Desk.tabular,
-                          ),
-                        ),
-                        Text(
-                          '现在',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: colors.subtle,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const Divider(height: 22),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _MiniStat(
-                            label: '累计下载',
-                            value: _fmtBytes(model.traffic.downloadTotal),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _MiniStat(
-                            label: '累计上传',
-                            value: _fmtBytes(model.traffic.uploadTotal),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: InkWell(
-                            onTap: () => widget.visit(Destination.connections),
-                            borderRadius: BorderRadius.circular(8),
-                            child: _MiniStat(
-                              label: '活跃连接',
-                              value: '${model.traffic.activeConnections}',
-                              valueColor: colors.accent,
-                              sub: running
-                                  ? 'AvenRoute v${model.version}'
-                                  : '点击查看连接',
+          Panel(
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      InkWell(
+                        onTap: () => widget.visit(Destination.tools),
+                        borderRadius: BorderRadius.circular(8),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text('活动', style: theme.titleMedium),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 18,
+                              color: colors.subtle,
                             ),
-                          ),
+                          ],
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: _MiniStat(
-                            label: '内存合计 (RSS)',
-                            value: totalMemText,
-                          ),
+                      ),
+                      Text(
+                        model.sampled
+                            ? '60 秒采样'
+                            : running
+                            ? '内核常驻'
+                            : '内核未运行',
+                        style: TextStyle(fontSize: 11.5, color: colors.subtle),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _RateReadout(
+                          label: '↓ 下载',
+                          labelColor: colors.accent,
+                          numText: downNum,
+                          unitText: downUnit,
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      memSubText,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: colors.muted,
-                        fontFeatures: Desk.tabular,
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _RateReadout(
+                          label: '↑ 上传',
+                          labelColor: colors.upload,
+                          numText: upNum,
+                          unitText: upUnit,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  // Restored original 64-column vertical micro-dot stripe spectrum
+                  SizedBox(
+                    height: 46,
+                    child: CustomPaint(
+                      painter: _MobileDotSpectrumPainter(
+                        down: model.downSpeedHistory,
+                        up: model.upSpeedHistory,
+                        revision: model.sampleRevision,
+                        running: running,
+                        blue: colors.accent,
+                        orange: colors.upload,
+                        idleDown: colors.dotIdleDown,
+                        idleUp: colors.dotIdleUp,
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '-60 s',
+                        style: TextStyle(fontSize: 10.5, color: colors.subtle),
+                      ),
+                      Text(
+                        '峰值 ↓ ${_fmtRate(peakDown)}  ↑ ${_fmtRate(peakUp)}',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          color: colors.subtle,
+                          fontFeatures: Desk.tabular,
+                        ),
+                      ),
+                      Text(
+                        '现在',
+                        style: TextStyle(fontSize: 10.5, color: colors.subtle),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 22),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _MiniStat(
+                          label: '累计下载',
+                          value: _fmtBytes(model.traffic.downloadTotal),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _MiniStat(
+                          label: '累计上传',
+                          value: _fmtBytes(model.traffic.uploadTotal),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => widget.visit(Destination.connections),
+                          borderRadius: BorderRadius.circular(8),
+                          child: _MiniStat(
+                            label: '活跃连接',
+                            value: '${model.traffic.activeConnections}',
+                            valueColor: colors.accent,
+                            sub: running
+                                ? 'AvenRoute v${model.version}'
+                                : '点击查看连接',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _MiniStat(
+                          label: '内存合计 (RSS)',
+                          value: totalMemText,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    memSubText,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: colors.muted,
+                      fontFeatures: Desk.tabular,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -299,160 +286,144 @@ class _MobileOverviewState extends State<MobileOverview> {
           const SizedBox(height: 12),
 
           // 4. Network & Profile Summary Row
-          RepaintBoundary(
-            child: Row(
-              children: [
-                Expanded(
-                  child: _GlassCard(
-                    onTap: () => widget.visit(Destination.config),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.layers_outlined,
-                              size: 15,
-                              color: colors.accent,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '当前配置',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: colors.muted,
-                              ),
-                            ),
-                            const Spacer(),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: 15,
-                              color: colors.subtle,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          model.maskSensitive(model.applied.name),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: colors.ink,
+          Row(
+            children: [
+              Expanded(
+                child: _GlassCard(
+                  onTap: () => widget.visit(Destination.config),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.layers_outlined,
+                            size: 15,
+                            color: colors.accent,
                           ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          '${model.proxyGroups.length} 策略组 · ${model.profiles.length} 订阅',
-                          style: TextStyle(
-                            fontSize: 11.5,
+                          const SizedBox(width: 6),
+                          Text(
+                            '当前配置',
+                            style: TextStyle(fontSize: 12, color: colors.muted),
+                          ),
+                          const Spacer(),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 15,
                             color: colors.subtle,
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        model.maskSensitive(model.applied.name),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: colors.ink,
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        '${model.proxyGroups.length} 策略组 · ${model.profiles.length} 订阅',
+                        style: TextStyle(fontSize: 11.5, color: colors.subtle),
+                      ),
+                    ],
                   ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _GlassCard(
-                    onTap: () => widget.visit(Destination.settings),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Icon(
-                              Icons.shield_outlined,
-                              size: 15,
-                              color: colors.good,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '网络参数',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: colors.muted,
-                              ),
-                            ),
-                            const Spacer(),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: 15,
-                              color: colors.subtle,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'MTU ${model.vpnMtu} · ${model.vpnIpv6 ? "IPv4/6" : "IPv4"}',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: colors.ink,
-                            fontFeatures: Desk.tabular,
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _GlassCard(
+                  onTap: () => widget.visit(Destination.settings),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.shield_outlined,
+                            size: 15,
+                            color: colors.good,
                           ),
-                        ),
-                        const SizedBox(height: 3),
-                        Text(
-                          model.bypassApps.isEmpty
-                              ? (model.vpnBypassLan ? '绕过局域网 · 全应用' : '全局接管')
-                              : '${model.bypassAppMode == "include" ? "白名单" : "已排除"} ${model.bypassApps.length} 应用',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 11.5,
+                          const SizedBox(width: 6),
+                          Text(
+                            '网络参数',
+                            style: TextStyle(fontSize: 12, color: colors.muted),
+                          ),
+                          const Spacer(),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 15,
                             color: colors.subtle,
                           ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'MTU ${model.vpnMtu} · ${model.vpnIpv6 ? "IPv4/6" : "IPv4"}',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: colors.ink,
+                          fontFeatures: Desk.tabular,
                         ),
-                      ],
-                    ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        model.bypassApps.isEmpty
+                            ? (model.vpnBypassLan ? '绕过局域网 · 全应用' : '全局接管')
+                            : '${model.bypassAppMode == "include" ? "白名单" : "已排除"} ${model.bypassApps.length} 应用',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 11.5, color: colors.subtle),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
 
           const SizedBox(height: 12),
 
           // 5. Surge-style Quick Tools Row
-          RepaintBoundary(
-            child: Row(
-              children: [
-                Expanded(
-                  child: _QuickChip(
-                    icon: Icons.bar_chart_rounded,
-                    label: '节点统计',
-                    onTap: () => widget.visit(Destination.tools),
-                  ),
+          Row(
+            children: [
+              Expanded(
+                child: _QuickChip(
+                  icon: Icons.bar_chart_rounded,
+                  label: '节点统计',
+                  onTap: () => widget.visit(Destination.tools),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _QuickChip(
-                    icon: Icons.public_rounded,
-                    label: '切换节点',
-                    onTap: () => widget.visit(Destination.proxies),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _QuickChip(
+                  icon: Icons.public_rounded,
+                  label: '切换节点',
+                  onTap: () => widget.visit(Destination.proxies),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _QuickChip(
-                    icon: Icons.alt_route_rounded,
-                    label: '规则',
-                    onTap: () => widget.visit(Destination.rules),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _QuickChip(
+                  icon: Icons.alt_route_rounded,
+                  label: '规则',
+                  onTap: () => widget.visit(Destination.rules),
                 ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _QuickChip(
-                    icon: Icons.terminal_rounded,
-                    label: '日志',
-                    onTap: () => widget.visit(Destination.logs),
-                  ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: _QuickChip(
+                  icon: Icons.terminal_rounded,
+                  label: '日志',
+                  onTap: () => widget.visit(Destination.logs),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ),

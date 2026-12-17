@@ -63,7 +63,9 @@ abstract final class GlassTokens {
   static const mint = Color(0xff41ab9e);
   static const groupRadius = 18.0;
   // A single shared backdrop supplies the color. Scrolling rows only paint a tint.
-  static LinearGradient frost(bool dark) {
+  static final _frost = [_makeFrost(false), _makeFrost(true)];
+  static LinearGradient frost(bool dark) => _frost[dark ? 1 : 0];
+  static LinearGradient _makeFrost(bool dark) {
     final base = dark ? const Color(0xff152130) : const Color(0xfffbfdff);
     return LinearGradient(
       begin: Alignment.topLeft,
@@ -71,9 +73,7 @@ abstract final class GlassTokens {
       colors: [
         Color.lerp(base, Colors.white, dark ? .06 : .5)!.withValues(alpha: .89),
         base.withValues(alpha: dark ? .71 : .57),
-        base.withValues(alpha: .78),
       ],
-      stops: const [0, .68, 1],
     );
   }
 
