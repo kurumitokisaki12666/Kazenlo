@@ -9,7 +9,7 @@ permissions:
 jobs:
   emulator:
 
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
@@ -18,7 +18,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 50051907179
+          run-id: 50062547465
           name: x86_64-review-unsigned
           path: build/check
       - name: Prepare disposable emulator-only APK
@@ -38,8 +38,9 @@ jobs:
           emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
           emulator-boot-timeout: 360
           script: |
-            adb install /tmp/check.apk
-            python3 test/session_baseline.py
+            adb install --no-incremental /tmp/check.apk
+            sleep 15
+            python3 test/android_session.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
