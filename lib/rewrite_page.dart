@@ -1,3 +1,4 @@
+import 'editor_draft.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -16,7 +17,9 @@ class RewritePage extends StatefulWidget {
 }
 
 class _RewritePageState extends State<RewritePage> {
-  int _section = 0; // 0: URL Rewrite, 1: Header, 2: Map Local, 3: MITM, 4: Script
+  int _section =
+      0; // 0: URL Rewrite, 1: Header, 2: Map Local, 3: MITM, 4: Script
+  EditorDraft? _hosts;
   late final TextEditingController _mitmHostsCtrl;
 
   AppModel get model => widget.model;
@@ -27,10 +30,15 @@ class _RewritePageState extends State<RewritePage> {
     final mitm = (model.rewriteConfig['mitm'] as Map?) ?? const {};
     final hosts = ((mitm['hostnames'] as List?) ?? const []).join(', ');
     _mitmHostsCtrl = TextEditingController(text: hosts);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (mounted)
+        _hosts = await EditorDraft.open(context, 'mitm', [_mitmHostsCtrl]);
+    });
   }
 
   @override
   void dispose() {
+    _hosts?.close();
     _mitmHostsCtrl.dispose();
     super.dispose();
   }
@@ -39,39 +47,61 @@ class _RewritePageState extends State<RewritePage> {
     return {
       'enabled': model.rewriteConfig['enabled'] == true,
       'url_rewrites': List<Map<String, dynamic>>.from(
-        ((model.rewriteConfig['url_rewrites'] as List?) ?? const [])
-            .map((e) => Map<String, dynamic>.from(e as Map)),
+        ((model.rewriteConfig['url_rewrites'] as List?) ?? const []).map(
+          (e) => Map<String, dynamic>.from(e as Map),
+        ),
       ),
       'header_rewrites': List<Map<String, dynamic>>.from(
-        ((model.rewriteConfig['header_rewrites'] as List?) ?? const [])
-            .map((e) => Map<String, dynamic>.from(e as Map)),
+        ((model.rewriteConfig['header_rewrites'] as List?) ?? const []).map(
+          (e) => Map<String, dynamic>.from(e as Map),
+        ),
       ),
       'map_locals': List<Map<String, dynamic>>.from(
-        ((model.rewriteConfig['map_locals'] as List?) ?? const [])
-            .map((e) => Map<String, dynamic>.from(e as Map)),
+        ((model.rewriteConfig['map_locals'] as List?) ?? const []).map(
+          (e) => Map<String, dynamic>.from(e as Map),
+        ),
       ),
       'scripts': List<Map<String, dynamic>>.from(
-        ((model.rewriteConfig['scripts'] as List?) ?? const [])
-            .map((e) => Map<String, dynamic>.from(e as Map)),
+        ((model.rewriteConfig['scripts'] as List?) ?? const []).map(
+          (e) => Map<String, dynamic>.from(e as Map),
+        ),
       ),
       'mitm': Map<String, dynamic>.from(
         (model.rewriteConfig['mitm'] as Map?) ??
-            const {'enabled': false, 'hostnames': <String>[], 'skip_server_cert_verify': false},
+            const {
+              'enabled': false,
+              'hostnames': <String>[],
+              'skip_server_cert_verify': false,
+            },
       ),
     };
   }
 
-  Future<void> _saveCfg(Map<String, dynamic> next) async {
-    await model.updateRewriteConfig(next);
+  Future<bool> _saveCfg(Map<String, dynamic> next) async {
+    final ok = await model.updateRewriteConfig(next);
     if (mounted) setState(() {});
+    return ok;
   }
 
   Future<void> _addRuleDialog() async {
     final pCtrl = TextEditingController();
     final rCtrl = TextEditingController();
     final extraCtrl = TextEditingController();
-    var mode = _section == 0 ? '302' : _section == 1 ? 'request' : 'http-request';
+    var mode = _section == 0
+        ? '302'
+        : _section == 1
+        ? 'request'
+        : 'http-request';
 
+    final kind = TextEditingController(text: mode);
+    final draft = await EditorDraft.open(context, 'rewrite-$_section', [
+      pCtrl,
+      rCtrl,
+      extraCtrl,
+      kind,
+    ]);
+    if (!mounted) return;
+    mode = kind.text;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -108,10 +138,16 @@ class _RewritePageState extends State<RewritePage> {
                     decoration: const InputDecoration(labelText: '动作模式'),
                     items: const [
                       DropdownMenuItem(value: '302', child: Text('302 临时重定向')),
-                      DropdownMenuItem(value: '307', child: Text('307 保持方法重定向')),
-                      DropdownMenuItem(value: 'reject', child: Text('Reject 直接拦截 (403)')),
+                      DropdownMenuItem(
+                        value: '307',
+                        child: Text('307 保持方法重定向'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'reject',
+                        child: Text('Reject 直接拦截 (403)'),
+                      ),
                     ],
-                    onChanged: (v) => setD(() => mode = v ?? '302'),
+                    onChanged: (v) => setD(() => kind.text = mode = v ?? '302'),
                   ),
                 ] else if (_section == 1) ...[
                   TextField(
@@ -180,6 +216,7 @@ class _RewritePageState extends State<RewritePage> {
         ),
       ),
     );
+    draft.close(discard: ok == false);
     if (ok != true || pCtrl.text.trim().isEmpty) return;
     final next = _cloneCfg();
     final id = 'r-${DateTime.now().millisecondsSinceEpoch}';
@@ -222,7 +259,7 @@ class _RewritePageState extends State<RewritePage> {
         'enabled': true,
       });
     }
-    await _saveCfg(next);
+    if (await _saveCfg(next)) await draft.clear();
   }
 
   @override
@@ -248,7 +285,9 @@ class _RewritePageState extends State<RewritePage> {
       physics: const BouncingScrollPhysics(
         parent: AlwaysScrollableScrollPhysics(),
       ),
-      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 104),
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.paddingOf(context).bottom + 104,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -264,7 +303,10 @@ class _RewritePageState extends State<RewritePage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('重写 · Map Local · MITM · 脚本', style: theme.titleMedium),
+                            Text(
+                              '重写 · Map Local · MITM · 脚本',
+                              style: theme.titleMedium,
+                            ),
                             const SizedBox(height: 2),
                             Text(
                               '支持 URL Rewrite / Header Rewrite / Map Local / MITM / Script',
@@ -344,13 +386,17 @@ class _RewritePageState extends State<RewritePage> {
                     Align(
                       alignment: Alignment.centerRight,
                       child: FilledButton(
-                        onPressed: () {
+                        onPressed: () async {
+                          final original = _mitmHostsCtrl.text;
                           mitm['hostnames'] = _mitmHostsCtrl.text
                               .split(RegExp(r'[,\n]'))
                               .map((e) => e.trim())
                               .where((e) => e.isNotEmpty)
                               .toList();
-                          unawaited(_saveCfg(cfg));
+                          if (await _saveCfg(cfg) &&
+                              mounted &&
+                              original == _mitmHostsCtrl.text)
+                            await _hosts?.clear();
                         },
                         child: const Text('保存 MITM 域名'),
                       ),
@@ -395,7 +441,8 @@ class _RewritePageState extends State<RewritePage> {
                 Panel(
                   child: ListTile(
                     title: Text(
-                      (items[idx]['name'] ?? items[idx]['pattern'] ?? '').toString(),
+                      (items[idx]['name'] ?? items[idx]['pattern'] ?? '')
+                          .toString(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -406,10 +453,14 @@ class _RewritePageState extends State<RewritePage> {
                     ),
                     subtitle: Text(
                       switch (_section) {
-                        0 => '${items[idx]['mode']} → ${items[idx]['replacement']}',
-                        1 => '${items[idx]['action']} ${items[idx]['header']}: ${items[idx]['value']}',
-                        2 => 'HTTP ${items[idx]['status']} · ${items[idx]['content_type']}',
-                        _ => '${items[idx]['hook_type']} · ${items[idx]['pattern']}',
+                        0 =>
+                          '${items[idx]['mode']} → ${items[idx]['replacement']}',
+                        1 =>
+                          '${items[idx]['action']} ${items[idx]['header']}: ${items[idx]['value']}',
+                        2 =>
+                          'HTTP ${items[idx]['status']} · ${items[idx]['content_type']}',
+                        _ =>
+                          '${items[idx]['hook_type']} · ${items[idx]['pattern']}',
                       },
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -426,7 +477,11 @@ class _RewritePageState extends State<RewritePage> {
                           },
                         ),
                         IconButton(
-                          icon: Icon(Icons.delete_outline_rounded, size: 18, color: colors.bad),
+                          icon: Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: colors.bad,
+                          ),
                           onPressed: () {
                             items.removeAt(idx);
                             unawaited(_saveCfg(cfg));

@@ -8,6 +8,7 @@ import 'package:prism_ui/icons/glyph.dart' as prism_glyph;
 import 'package:prism_ui/prism_ui.dart' as prism;
 
 import 'android_bridge.dart';
+import 'editor_draft.dart';
 import 'app_model.dart';
 import 'config_page.dart';
 import 'connections_page.dart';
@@ -26,8 +27,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isAndroid) {
     unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
-    runApp(const _Opening());
-    await WidgetsBinding.instance.endOfFrame;
+    EditorDraft.install();
   }
   // Cap Flutter's raster image cache to 8 MB (default 100 MB) for lean RAM.
   PaintingBinding.instance.imageCache.maximumSizeBytes = 8 << 20;
@@ -35,8 +35,15 @@ Future<void> main() async {
   try {
     final model = await AppModel.load();
     runApp(Kazenlo(model));
-    model.startUpdates();
-    unawaited(model.autoStartOnLaunch());
+    final session = model.autoStartOnLaunch();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      model.startUpdates();
+      await session;
+      if (Platform.isAndroid) {
+        await WidgetsBinding.instance.endOfFrame;
+        await const MethodChannel('com.kazenlo.app/platform').invokeMethod<void>('ready');
+      }
+    });
   } catch (error) {
     runApp(
       MaterialApp(
@@ -53,23 +60,6 @@ Future<void> main() async {
           ),
         ),
       ),
-    );
-  }
-}
-
-class _Opening extends StatelessWidget {
-  const _Opening();
-  @override
-  Widget build(BuildContext context) {
-    final dark = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
-    return ColoredBox(
-      color: dark ? const Color(0xff0b1020) : const Color(0xffeff4fc),
-      child: CustomPaint(painter: Aurora(dark), child: Center(
-        child: Text('Kazenlo', textDirection: TextDirection.ltr, style: TextStyle(
-          fontSize: 32, fontWeight: FontWeight.w700, letterSpacing: -1,
-          color: dark ? Colors.white : const Color(0xff182238),
-        )),
-      )),
     );
   }
 }
@@ -128,6 +118,7 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Destination destination = Destination.overview;
   ToolTab toolTab = ToolTab.stats;
+  final _schemes = <bool, prism.ColorScheme>{};
   final _budget = GlassBudget();
   bool _lowRam = false;
   void _timings(List<FrameTiming> frames) {
@@ -284,7 +275,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             Destination.settings => SettingsPage(widget.model),
           };
 
-          final prismScheme = prism.ColorScheme.fromSeed(
+          final prismScheme = _schemes[isDark] ??= prism.ColorScheme.fromSeed(
             seedColor: colors.accent,
             brightness: isDark ? Brightness.dark : Brightness.light,
           ).copyWith(
@@ -358,7 +349,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                           width: 34,
                                           height: 34,
                                           decoration: BoxDecoration(
-                                            color: colors.panelSolid,
+                                            gradient: GlassTokens.frost(colors.isDark),
                                             borderRadius:
                                                 BorderRadius.circular(11),
                                             border: Border.all(
@@ -579,7 +570,7 @@ class _HeaderIconBtnState extends State<_HeaderIconBtn> {
             width: 36,
             height: 36,
             decoration: BoxDecoration(
-              color: colors.panelSolid,
+              gradient: GlassTokens.frost(colors.isDark),
               shape: BoxShape.circle,
               border: Border.all(color: colors.line),
             ),
@@ -679,7 +670,7 @@ class _StatusCapsuleState extends State<_StatusCapsule> {
           )
         : DecoratedBox(
             decoration: BoxDecoration(
-              color: colors.panelSolid,
+              gradient: GlassTokens.frost(colors.isDark),
               borderRadius: BorderRadius.circular(999),
               border: Border.all(color: colors.line),
               boxShadow: colors.isDark

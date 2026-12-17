@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'design/glass.dart';
 
 import 'app_model.dart';
 import 'connections_page.dart';
@@ -49,9 +50,9 @@ class ToolsPage extends StatelessWidget {
         Container(
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(
-            color: colors.panelSolid,
+            gradient: GlassTokens.frost(colors.isDark),
             borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: colors.line),
+            border: Border.all(color: GlassTokens.edge(colors.isDark)),
           ),
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,

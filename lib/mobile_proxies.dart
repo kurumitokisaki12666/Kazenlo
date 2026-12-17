@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'design/glass.dart';
 
 import 'app_model.dart';
 import 'clash_api.dart';
@@ -119,9 +120,9 @@ class _MobileProxiesPageState extends State<MobileProxiesPage> {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: colors.panelSolid,
+                          gradient: GlassTokens.frost(colors.isDark),
                           borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: colors.line),
+                          border: Border.all(color: GlassTokens.edge(colors.isDark)),
                         ),
                         child: Text(
                           '${groups.length} 组',
@@ -231,8 +232,8 @@ class _MobileProxiesPageState extends State<MobileProxiesPage> {
                         height: 38,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: colors.panelSolid,
-                          border: Border.all(color: colors.line),
+                          gradient: GlassTokens.frost(colors.isDark),
+                          border: Border.all(color: GlassTokens.edge(colors.isDark)),
                         ),
                         child: Icon(
                           Icons.more_vert_rounded,
@@ -465,7 +466,7 @@ class _ProxyGroupDrawerCard extends StatelessWidget {
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOutCubic,
       decoration: BoxDecoration(
-        color: colors.panelSolid,
+        gradient: GlassTokens.frost(colors.isDark),
         borderRadius: BorderRadius.circular(24),
         border: Border.all(
           color: expanded

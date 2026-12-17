@@ -61,6 +61,18 @@ class MainActivity : FlutterActivity() {
     }
 
     private val control = VpnServiceClient(this)
+    private var drafts: MethodChannel? = null
+    private var stopToken = 0
+    private fun timing(stage: String) {
+        val elapsed = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
+        android.util.Log.i("KazenloStartup", "$stage=$elapsed")
+    }
+
+    override fun onFlutterUiDisplayed() {
+        super.onFlutterUiDisplayed()
+        timing("frameMs")
+    }
+
     private var retiring = false
     private var startPending = false
     private var hidden = false
@@ -68,6 +80,7 @@ class MainActivity : FlutterActivity() {
     override fun onStart() {
         super.onStart()
         hidden = false
+        stopToken++
         main.removeCallbacks(retireUi)
     }
 
@@ -80,11 +93,25 @@ class MainActivity : FlutterActivity() {
     private fun releaseIfHidden() {
         if (!hidden || isChangingConfigurations || isDestroyed || startPending ||
             pendingVpnResult != null || pendingOpenResult != null || pendingSaveResult != null) return
-        retiring = true
-        if (!isFinishing) finish()
+        val token = ++stopToken
+        val retire = Runnable {
+            if (token == stopToken && hidden && !isDestroyed && !isChangingConfigurations) {
+                stopToken++
+                retiring = true
+                if (!isFinishing) finish()
+            }
+        }
+        val channel = drafts ?: return retire.run()
+        main.postDelayed(retire, 1800L)
+        channel.invokeMethod("flush", null, object : MethodChannel.Result {
+            override fun success(result: Any?) = retire.run()
+            override fun error(code: String, message: String?, details: Any?) = retire.run()
+            override fun notImplemented() = retire.run()
+        })
     }
 
     override fun onDestroy() {
+        drafts = null
         control.close()
         super.onDestroy()
         // FlutterActivity destroys its private engine. Also release native VM/GPU caches.
@@ -93,6 +120,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        drafts = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.kazenlo.app/drafts")
+            .also { DraftVault.register(this, it) }
         flutterEngine.platformViewsController.registry.registerViewFactory(
             "com.kazenlo.app/purity_webview",
             PurityWebViewFactory(flutterEngine.dartExecutor.binaryMessenger),
@@ -100,6 +129,11 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "ready" -> {
+                        timing("sessionMs")
+                        reportFullyDrawn()
+                        result.success(null)
+                    }
                     "launchCore", "currentCore", "isVpnRunning", "stopVpn",
                     "stopOwnedCore", "coreLogs", "servicePid" -> {
                         val args = Bundle()

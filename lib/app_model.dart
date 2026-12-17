@@ -58,7 +58,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.6.0';
+  static const appVersion = '0.6.1';
   static const baseline = '0.3.5';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -345,7 +345,7 @@ class AppModel extends ChangeNotifier {
     Directory? profileDirectory,
   }) async {
     final native = NativeCore(bundledDirectory: bundledDirectory);
-    final jobError = native.installJob();
+    final jobError = Platform.isWindows ? native.installJob() : 0;
     if (jobError != 0) throw StateError('无法创建 Windows 进程清理任务（$jobError）。');
     late final String bin;
     late final Directory data;
@@ -371,7 +371,7 @@ class AppModel extends ChangeNotifier {
     final tomlFile = File(p.join(bin, 'avenroute.example.toml'));
     final exampleToml = Profile(
       'avenroute.example.toml',
-      await tomlFile.exists()
+      !Platform.isAndroid && await tomlFile.exists()
           ? await tomlFile.readAsString()
           : 'socks5 = "127.0.0.1:1080"\nhttp_connect = "127.0.0.1:8080"\ndefault_action = "direct"\n',
     );
@@ -515,19 +515,21 @@ class AppModel extends ChangeNotifier {
       final legacy = model._selections.remove('');
       if (legacy != null) model._selections[migrated.id] = legacy;
     }
-    try {
-      final rec = native.recoverSystemProxy(model._sysProxyBackupPath);
-      if (rec['recovered'] == true) {
-        model._log(LogSource.system, '检测到上次异常退出残留的系统代理，已自动恢复原有 Windows 代理设置。');
+    if (Platform.isWindows) {
+      try {
+        final rec = native.recoverSystemProxy(model._sysProxyBackupPath);
+        if (rec['recovered'] == true) {
+          model._log(LogSource.system, '检测到上次异常退出残留的系统代理，已自动恢复原有 Windows 代理设置。');
+        }
+      } catch (error) {
+        model._log(LogSource.system, '启动恢复系统代理检查失败：$error');
       }
-    } catch (error) {
-      model._log(LogSource.system, '启动恢复系统代理检查失败：$error');
+      try {
+        final auto = native.getAutostart();
+        model.autostartEnabled = auto.enabled;
+        model.silentStart = auto.silent;
+      } catch (_) {}
     }
-    try {
-      final auto = native.getAutostart();
-      model.autostartEnabled = auto.enabled;
-      model.silentStart = auto.silent;
-    } catch (_) {}
     model.themeNotifier.value = model.theme;
     return model;
   }
@@ -767,18 +769,20 @@ class AppModel extends ChangeNotifier {
     }
   }
 
-  Future<void> _operation(Future<void> Function() action) async {
-    if (busy || _disposed) return;
+  Future<bool> _operation(Future<void> Function() action) async {
+    if (busy || _disposed) return false;
     busy = true;
     notifyListeners();
     try {
       await action();
+      return true;
     } catch (error) {
       final msg = _message(error);
       configurationMessage = msg;
       proxyMessage = msg;
       settingsMessage = msg;
       _log(LogSource.system, msg);
+      return false;
     } finally {
       busy = false;
       notifyListeners();
@@ -1247,13 +1251,13 @@ class AppModel extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> updateProfileMetadata(
+  Future<bool> updateProfileMetadata(
     String id, {
     required String name,
     String? sourceUrl,
   }) => _operation(() async {
     final idx = profiles.indexWhere((item) => item.id == id);
-    if (idx < 0) return;
+    if (idx < 0) throw const FormatException('找不到目标配置。');
     final cleanName = name.trim().isEmpty ? profiles[idx].name : name.trim();
     final cleanUrl = (sourceUrl ?? '').trim().isEmpty
         ? null
@@ -1280,7 +1284,7 @@ class AppModel extends ChangeNotifier {
     configurationMessage = '已保存订阅信息「$cleanName」。';
   });
 
-  Future<void> saveEditor(String? id, Profile original, String text) => _operation(() async {
+  Future<bool> saveEditor(String? id, Profile original, String text) => _operation(() async {
     if (activeProfileId != id || (id != null && !profiles.any((p) => p.id == id && p.toProfile() == original))) {
       throw const FormatException('配置已变化，请重新打开编辑器。');
     }
@@ -1390,7 +1394,7 @@ class AppModel extends ChangeNotifier {
     configurationMessage = '已删除配置。';
   });
 
-  Future<void> importNodes(
+  Future<bool> importNodes(
     String raw, {
     String? profileName,
     bool applyNow = true,
@@ -1441,7 +1445,7 @@ class AppModel extends ChangeNotifier {
     configurationMessage = proxyMessage;
   });
 
-  Future<void> importSubscriptionUrl(
+  Future<bool> importSubscriptionUrl(
     String url, {
     String? customName,
     bool applyNow = true,
@@ -2021,7 +2025,7 @@ class AppModel extends ChangeNotifier {
     systemProxy = true;
   }
 
-  Future<void> apply() => _operation(() async {
+  Future<bool> apply() => _operation(() async {
     configurationMessage = null;
     final candidate = draft;
     try {
@@ -2490,16 +2494,17 @@ class AppModel extends ChangeNotifier {
     return out.join('\n');
   }
 
-  Future<void> updateRewriteConfig(Map<String, dynamic> next) async {
-    if (_disposed) return;
+  Future<bool> updateRewriteConfig(Map<String, dynamic> next) async {
+    if (_disposed) return false;
     rewriteConfig = next;
     notifyListeners();
     try {
       await _persist(rewriteConfig: next);
-    } catch (_) {}
+    } catch (_) { return false; }
     try {
       await _api?.updateRewriteConfig(next);
     } catch (_) {}
+    return true;
   }
 
   Future<void> setExcludeFromRecents(bool enabled) async {
@@ -2537,8 +2542,8 @@ class AppModel extends ChangeNotifier {
     }
   }
 
-  Future<void> setBypassApps(List<String> packages, {String? mode}) async {
-    if (_disposed) return;
+  Future<bool> setBypassApps(List<String> packages, {String? mode}) async {
+    if (_disposed) return false;
     bypassApps = [...packages];
     if (mode != null) bypassAppMode = mode;
     settingsMessage = bypassAppMode == 'include'
@@ -2547,8 +2552,9 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
     try {
       await _persist(bypassApps: bypassApps, bypassAppMode: bypassAppMode);
-    } catch (_) {}
+    } catch (_) { return false; }
     await _reapplyAndroidVpnIfActive('分应用规则');
+    return true;
   }
 
   Future<void> setVpnNetworkOptions({
@@ -2608,15 +2614,16 @@ class AppModel extends ChangeNotifier {
     await _persist();
   }
 
-  Future<void> setDelayTestUrl(String url) async {
+  Future<bool> setDelayTestUrl(String url) async {
     final trimmed = url.trim();
-    if (_disposed || trimmed.isEmpty) return;
+    if (_disposed || trimmed.isEmpty) return false;
     delayTestUrl = trimmed;
     settingsMessage = '已更新测速地址为 $trimmed。';
     notifyListeners();
     try {
       await _persist(delayTestUrl: trimmed);
-    } catch (_) {}
+    } catch (_) { return false; }
+    return true;
   }
 
   Future<void> restartResidentCore() => _operation(() async {
@@ -2707,7 +2714,7 @@ class AppModel extends ChangeNotifier {
     _log(LogSource.system, settingsMessage!);
   });
 
-  Future<void> setGlobalOverrideYaml(String yaml) => _operation(() async {
+  Future<bool> setGlobalOverrideYaml(String yaml) => _operation(() async {
     final trimmed = yaml.trim();
     if (trimmed.isNotEmpty) {
       native.mergeYaml('rules: []\n', trimmed);

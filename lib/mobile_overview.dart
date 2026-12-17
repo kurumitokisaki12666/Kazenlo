@@ -10,12 +10,6 @@ import 'motion_widgets.dart';
 import 'design/glass.dart';
 import 'theme.dart';
 
-/// Refined Android mobile home combining:
-/// - Compact Liquid Glass connect hero (subtle luminous orb, zero clumsy bulk)
-/// - Restored original 64-column bidirectional vertical micro-dot stripe spectrum
-/// - Full Total Memory (App + Core) with breakdown
-/// - Inline 3-mode switcher & Surge-style quick actions
-/// - Full-bleed edge-to-edge scrolling underneath the floating Liquid Glass dock
 class MobileOverview extends StatefulWidget {
   const MobileOverview(this.model, this.visit, {super.key});
   final AppModel model;
@@ -115,7 +109,7 @@ class _MobileOverviewState extends State<MobileOverview> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           // 1. Sleek Liquid Glass Connect Hero
-          MotionEntrance(
+          RepaintBoundary(
             child: _buildConnectCard(
               colors: colors,
               connected: connected,
@@ -126,25 +120,18 @@ class _MobileOverviewState extends State<MobileOverview> {
 
           if (cause != null) ...[
             const SizedBox(height: 12),
-            MotionEntrance(
-              delay: const Duration(milliseconds: 30),
-              child: _buildErrorBanner(colors, theme, cause),
-            ),
+            RepaintBoundary(child: _buildErrorBanner(colors, theme, cause)),
           ],
 
           const SizedBox(height: 12),
 
           // 2. Inline 3-Mode Glass Switcher
-          MotionEntrance(
-            delay: const Duration(milliseconds: 50),
-            child: _buildModeBar(colors),
-          ),
+          RepaintBoundary(child: _buildModeBar(colors)),
 
           const SizedBox(height: 12),
 
           // 3. Activity Card with Restored Original Vertical Micro-Dot Stripes + Total Memory
-          MotionEntrance(
-            delay: const Duration(milliseconds: 90),
+          RepaintBoundary(
             child: Panel(
               child: Padding(
                 padding: const EdgeInsets.all(18),
@@ -176,7 +163,10 @@ class _MobileOverviewState extends State<MobileOverview> {
                               : running
                               ? '内核常驻'
                               : '内核未运行',
-                          style: TextStyle(fontSize: 11.5, color: colors.subtle),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: colors.subtle,
+                          ),
                         ),
                       ],
                     ),
@@ -205,7 +195,7 @@ class _MobileOverviewState extends State<MobileOverview> {
                     const SizedBox(height: 14),
                     // Restored original 64-column vertical micro-dot stripe spectrum
                     SizedBox(
-                      height: 68,
+                      height: 46,
                       child: CustomPaint(
                         painter: _MobileDotSpectrumPainter(
                           down: model.downSpeedHistory,
@@ -225,7 +215,10 @@ class _MobileOverviewState extends State<MobileOverview> {
                       children: [
                         Text(
                           '-60 s',
-                          style: TextStyle(fontSize: 10.5, color: colors.subtle),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: colors.subtle,
+                          ),
                         ),
                         Text(
                           '峰值 ↓ ${_fmtRate(peakDown)}  ↑ ${_fmtRate(peakUp)}',
@@ -237,7 +230,10 @@ class _MobileOverviewState extends State<MobileOverview> {
                         ),
                         Text(
                           '现在',
-                          style: TextStyle(fontSize: 10.5, color: colors.subtle),
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            color: colors.subtle,
+                          ),
                         ),
                       ],
                     ),
@@ -279,12 +275,20 @@ class _MobileOverviewState extends State<MobileOverview> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: _MiniStat(
-                            label: '内存 · RSS 合计',
+                            label: '内存合计 (RSS)',
                             value: totalMemText,
-                            sub: memSubText,
                           ),
                         ),
                       ],
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      memSubText,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: colors.muted,
+                        fontFeatures: Desk.tabular,
+                      ),
                     ),
                   ],
                 ),
@@ -295,8 +299,7 @@ class _MobileOverviewState extends State<MobileOverview> {
           const SizedBox(height: 12),
 
           // 4. Network & Profile Summary Row
-          MotionEntrance(
-            delay: const Duration(milliseconds: 140),
+          RepaintBoundary(
             child: Row(
               children: [
                 Expanded(
@@ -307,11 +310,25 @@ class _MobileOverviewState extends State<MobileOverview> {
                       children: [
                         Row(
                           children: [
-                            Icon(Icons.layers_outlined, size: 15, color: colors.accent),
+                            Icon(
+                              Icons.layers_outlined,
+                              size: 15,
+                              color: colors.accent,
+                            ),
                             const SizedBox(width: 6),
-                            Text('当前配置', style: TextStyle(fontSize: 12, color: colors.muted)),
+                            Text(
+                              '当前配置',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colors.muted,
+                              ),
+                            ),
                             const Spacer(),
-                            Icon(Icons.chevron_right_rounded, size: 15, color: colors.subtle),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 15,
+                              color: colors.subtle,
+                            ),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -328,7 +345,10 @@ class _MobileOverviewState extends State<MobileOverview> {
                         const SizedBox(height: 3),
                         Text(
                           '${model.proxyGroups.length} 策略组 · ${model.profiles.length} 订阅',
-                          style: TextStyle(fontSize: 11.5, color: colors.subtle),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: colors.subtle,
+                          ),
                         ),
                       ],
                     ),
@@ -343,11 +363,25 @@ class _MobileOverviewState extends State<MobileOverview> {
                       children: [
                         Row(
                           children: [
-                            Icon(Icons.shield_outlined, size: 15, color: colors.good),
+                            Icon(
+                              Icons.shield_outlined,
+                              size: 15,
+                              color: colors.good,
+                            ),
                             const SizedBox(width: 6),
-                            Text('网络参数', style: TextStyle(fontSize: 12, color: colors.muted)),
+                            Text(
+                              '网络参数',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: colors.muted,
+                              ),
+                            ),
                             const Spacer(),
-                            Icon(Icons.chevron_right_rounded, size: 15, color: colors.subtle),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 15,
+                              color: colors.subtle,
+                            ),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -367,7 +401,10 @@ class _MobileOverviewState extends State<MobileOverview> {
                               : '${model.bypassAppMode == "include" ? "白名单" : "已排除"} ${model.bypassApps.length} 应用',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: 11.5, color: colors.subtle),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: colors.subtle,
+                          ),
                         ),
                       ],
                     ),
@@ -380,8 +417,7 @@ class _MobileOverviewState extends State<MobileOverview> {
           const SizedBox(height: 12),
 
           // 5. Surge-style Quick Tools Row
-          MotionEntrance(
-            delay: const Duration(milliseconds: 180),
+          RepaintBoundary(
             child: Row(
               children: [
                 Expanded(
@@ -430,135 +466,152 @@ class _MobileOverviewState extends State<MobileOverview> {
     required String primaryNode,
   }) {
     final accent = connected ? colors.good : colors.accent;
-    return GlassPanel(child: Padding(
-      padding: const EdgeInsets.all(GlassTokens.inset),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: connected
-                            ? colors.good
-                            : running
-                            ? colors.accent
-                            : colors.subtle,
-                      ),
-                    ),
-                    const SizedBox(width: 7),
-                    Flexible(
-                      child: Text(
-                        connected
-                            ? 'L3 TUN 运行中 · ${_fmtUptime(model.policyStats.startedAtMs)}'
-                            : running
-                            ? 'AvenRoute 内核常驻就绪'
-                            : '轻触右侧按钮开启全流量代理',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: connected ? colors.good : colors.muted,
-                          fontFeatures: Desk.tabular,
+    return GlassPanel(
+      child: Padding(
+        padding: const EdgeInsets.all(GlassTokens.inset),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: connected
+                              ? colors.good
+                              : running
+                              ? colors.accent
+                              : colors.subtle,
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                InkWell(
-                  onTap: () => widget.visit(Destination.proxies),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
+                      const SizedBox(width: 7),
                       Flexible(
                         child: Text(
-                          primaryNode,
+                          connected
+                              ? '已连接 · ${_fmtUptime(model.policyStats.startedAtMs)}'
+                              : running
+                              ? '未连接 · 内核就绪'
+                              : '未连接',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: colors.ink,
-                            letterSpacing: -0.3,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: connected ? colors.good : colors.muted,
+                            fontFeatures: Desk.tabular,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 2),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        size: 19,
-                        color: colors.subtle,
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  connected
-                      ? '全流量 TCP / Full-Cone UDP / DNS · ${model.core.systemProxyAddress ?? "127.0.0.1:17890"}'
-                      : '支持热挂载 TUN，开关 VPN 零重启',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11.5, color: colors.subtle),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 12),
-          Semantics(
-            label: connected ? '断开 VPN' : '连接 VPN',
-            button: true,
-            child: prism.ElasticPress(
-            enabled: !model.busy,
-            child: GestureDetector(
-              onTap: model.busy
-                  ? null
-                  : () => unawaited(model.setSystemProxy(!connected)),
-              child: AnimatedContainer(
-                duration: GlassTokens.motion,
-                curve: Curves.easeOutCubic,
-                width: GlassTokens.button,
-                height: GlassTokens.button,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white.withValues(alpha:.68),width:1.5),
-                  gradient: RadialGradient(center: const Alignment(-.42,-.62),radius:1,
-                    colors:[Color.lerp(accent,Colors.white,.42)!,accent,Color.lerp(accent,Colors.black,.25)!]),
-                  boxShadow: [BoxShadow(color:accent.withValues(alpha:.32),blurRadius:22,offset:const Offset(0,7))],
-                ),
-                child: Center(
-                  child: model.busy
-                      ? const SizedBox(
-                          width: 22,
-                          height: 22,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2.4,
-                            color: Colors.white,
+                  const SizedBox(height: 8),
+                  InkWell(
+                    onTap: () => widget.visit(Destination.proxies),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            primaryNode,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: colors.ink,
+                              letterSpacing: -0.3,
+                            ),
                           ),
-                        )
-                      : Icon(
-                          connected
-                              ? Icons.power_settings_new_rounded
-                              : Icons.bolt_rounded,
-                          size: 26,
-                          color: Colors.white,
                         ),
+                        const SizedBox(width: 2),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          size: 19,
+                          color: colors.subtle,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    connected ? 'VPN 已开启 · 查看代理' : '点按名称选择代理',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: colors.subtle),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 12),
+            Semantics(
+              label: connected ? '断开 VPN' : '连接 VPN',
+              button: true,
+              child: prism.ElasticPress(
+                enabled: !model.busy,
+                child: GestureDetector(
+                  onTap: model.busy
+                      ? null
+                      : () => unawaited(model.setSystemProxy(!connected)),
+                  child: AnimatedContainer(
+                    duration: GlassTokens.motion,
+                    curve: Curves.easeOutCubic,
+                    width: GlassTokens.button,
+                    height: GlassTokens.button,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: .68),
+                        width: 1.5,
+                      ),
+                      gradient: RadialGradient(
+                        center: const Alignment(-.42, -.62),
+                        radius: 1,
+                        colors: [
+                          Color.lerp(accent, Colors.white, .27)!,
+                          accent,
+                          Color.lerp(accent, Colors.black, .25)!,
+                        ],
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: accent.withValues(alpha: .20),
+                          blurRadius: 13,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Center(
+                      child: model.busy
+                          ? const SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.4,
+                                color: Colors.white,
+                              ),
+                            )
+                          : Icon(
+                              connected
+                                  ? Icons.power_settings_new_rounded
+                                  : Icons.bolt_rounded,
+                              size: 26,
+                              color: Colors.white,
+                            ),
+                    ),
+                  ),
                 ),
               ),
             ),
-          )),
-        ],
+          ],
+        ),
       ),
-    ));
+    );
   }
 
   Widget _buildModeBar(Desk colors) {
@@ -575,9 +628,9 @@ class _MobileOverviewState extends State<MobileOverview> {
       height: 44,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: colors.panelSolid,
+        gradient: GlassTokens.frost(colors.isDark),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: colors.line),
+        border: Border.all(color: GlassTokens.edge(colors.isDark)),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -673,7 +726,8 @@ class _MobileOverviewState extends State<MobileOverview> {
                   ),
                 ),
                 TextButton(
-                  onPressed: () => setState(() => _showRawError = !_showRawError),
+                  onPressed: () =>
+                      setState(() => _showRawError = !_showRawError),
                   child: Text(_showRawError ? '收起' : '详情'),
                 ),
                 TextButton(
@@ -828,9 +882,9 @@ class _GlassCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(15),
         decoration: BoxDecoration(
-          color: colors.panelSolid,
+          gradient: GlassTokens.frost(colors.isDark),
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: colors.line),
+          border: Border.all(color: GlassTokens.edge(colors.isDark)),
         ),
         child: child,
       ),
@@ -859,9 +913,9 @@ class _QuickChip extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
           decoration: BoxDecoration(
-            color: colors.panelSolid,
+            gradient: GlassTokens.frost(colors.isDark),
             borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: colors.line),
+            border: Border.all(color: GlassTokens.edge(colors.isDark)),
           ),
           child: Column(
             children: [
@@ -934,7 +988,10 @@ class _MobileDotSpectrumPainter extends CustomPainter {
     }
 
     final maxUpDots = math.max(1, ((midY - 6) / pitchY).floor());
-    final maxDownDots = math.max(1, ((size.height - midY - 6) / pitchY).floor());
+    final maxDownDots = math.max(
+      1,
+      ((size.height - midY - 6) / pitchY).floor(),
+    );
     final paint = Paint()..style = PaintingStyle.fill;
 
     for (var i = 0; i < count; i++) {

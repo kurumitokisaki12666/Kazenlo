@@ -1,3 +1,4 @@
+import 'editor_draft.dart';
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
@@ -31,6 +32,16 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
     var mode = model.bypassAppMode;
     var query = '';
     var loadingApps = false;
+    final selection = TextEditingController(
+      text: (selected.toList()..sort()).join('\n'),
+    );
+    final policy = TextEditingController(text: mode);
+    final draft = await EditorDraft.open(context, 'apps', [selection, policy]);
+    if (!mounted) return;
+    mode = policy.text;
+    selected
+      ..clear()
+      ..addAll(selection.text.split('\n').where((v) => v.isNotEmpty));
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -41,9 +52,9 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
               : apps
                     .where(
                       (a) =>
-                          (a['name']?.toString() ?? '')
-                              .toLowerCase()
-                              .contains(q) ||
+                          (a['name']?.toString() ?? '').toLowerCase().contains(
+                            q,
+                          ) ||
                           (a['packageName']?.toString() ?? '')
                               .toLowerCase()
                               .contains(q),
@@ -64,7 +75,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                     ],
                     selected: {mode},
                     onSelectionChanged: (s) =>
-                        setDialogState(() => mode = s.first),
+                        setDialogState(() => policy.text = mode = s.first),
                   ),
                   const SizedBox(height: 8),
                   TextField(
@@ -78,10 +89,7 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                   SwitchListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    title: const Text(
-                      '显示系统应用',
-                      style: TextStyle(fontSize: 13),
-                    ),
+                    title: const Text('显示系统应用', style: TextStyle(fontSize: 13)),
                     value: includeSystem,
                     onChanged: loadingApps
                         ? null
@@ -131,6 +139,8 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                                   } else {
                                     selected.remove(pkg);
                                   }
+                                  selection.text = (selected.toList()..sort())
+                                      .join('\n');
                                 }),
                               );
                             },
@@ -153,13 +163,17 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
         },
       ),
     );
+    draft.close(discard: confirmed == false);
     if (confirmed == true) {
-      await model.setBypassApps(selected.toList(), mode: mode);
+      if (await model.setBypassApps(selected.toList(), mode: mode))
+        await draft.clear();
     }
   }
 
   Future<void> _editDelayUrl() async {
     final ctrl = TextEditingController(text: model.delayTestUrl);
+    final draft = await EditorDraft.open(context, 'delay', [ctrl]);
+    if (!mounted) return;
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -184,15 +198,18 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
         ],
       ),
     );
+    draft.close(discard: saved == false);
     final url = ctrl.text.trim();
     ctrl.dispose();
     if (saved == true && url.isNotEmpty) {
-      await model.setDelayTestUrl(url);
+      if (await model.setDelayTestUrl(url)) await draft.clear();
     }
   }
 
   Future<void> _editGlobalOverride() async {
     final ctrl = TextEditingController(text: model.globalOverrideYaml);
+    final draft = await EditorDraft.open(context, 'override', [ctrl]);
+    if (!mounted) return;
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -221,10 +238,12 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
         ],
       ),
     );
+    draft.close(discard: saved == false);
     final text = ctrl.text;
     ctrl.dispose();
     if (saved == true) {
-      await model.setGlobalOverrideYaml(text);
+      final okToClear = await model.setGlobalOverrideYaml(text);
+      if (okToClear && model.applyFailure == null) await draft.clear();
     }
   }
 
@@ -262,9 +281,9 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
             margin: const EdgeInsets.only(bottom: 12),
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
-              color: colors.panelSolid,
+              gradient: GlassTokens.frost(colors.isDark),
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: colors.line),
+              border: Border.all(color: GlassTokens.edge(colors.isDark)),
             ),
             child: Text(
               notice,
@@ -325,14 +344,9 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
             _ChoiceRow(
               icon: Icons.straighten_rounded,
               title: '虚拟网卡 MTU',
-              options: const [
-                ('1400', 1400),
-                ('1500', 1500),
-                ('9000', 9000),
-              ],
+              options: const [('1400', 1400), ('1500', 1500), ('9000', 9000)],
               current: model.vpnMtu,
-              onSelected: (v) =>
-                  unawaited(model.setVpnNetworkOptions(mtu: v)),
+              onSelected: (v) => unawaited(model.setVpnNetworkOptions(mtu: v)),
             ),
             _SwitchRow(
               icon: Icons.lan_outlined,
@@ -376,16 +390,27 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
             ),
             Padding(
               padding: const EdgeInsets.all(14),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('液态玻璃 · 渲染质量'),
-                const SizedBox(height: 8),
-                Wrap(spacing: 6, runSpacing: 6, children: [
-                  for (final mode in GlassMode.values)
-                    ChoiceChip(label:Text(mode.label),showCheckmark:false,
-                      selected:model.glassMode==mode,
-                      onSelected: (_) => unawaited(model.setGlassMode(mode))),
-                ]),
-              ]),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('液态玻璃 · 渲染质量'),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final mode in GlassMode.values)
+                        ChoiceChip(
+                          label: Text(mode.label),
+                          showCheckmark: false,
+                          selected: model.glassMode == mode,
+                          onSelected: (_) =>
+                              unawaited(model.setGlassMode(mode)),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
             _ActionRow(
               icon: Icons.speed_rounded,
@@ -430,7 +455,9 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                                   '当前版本 v${AppModel.appVersion}（Android arm64）',
                               style: TextStyle(
                                 fontSize: 11.5,
-                                color: rel != null ? colors.accent : colors.muted,
+                                color: rel != null
+                                    ? colors.accent
+                                    : colors.muted,
                               ),
                             ),
                           ],
@@ -466,7 +493,8 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
                     FilledButton.icon(
                       onPressed: model.downloadingAppUpdate
                           ? null
-                          : () => unawaited(model.downloadAndInstallAppUpdate()),
+                          : () =>
+                                unawaited(model.downloadAndInstallAppUpdate()),
                       icon: const Icon(Icons.download_rounded, size: 17),
                       label: Text(
                         model.downloadingAppUpdate
@@ -488,8 +516,9 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
             _ActionRow(
               icon: Icons.tune_rounded,
               title: '全局 YAML 覆写',
-              trailingText:
-                  model.globalOverrideYaml.trim().isEmpty ? '未设置' : '已启用',
+              trailingText: model.globalOverrideYaml.trim().isEmpty
+                  ? '未设置'
+                  : '已启用',
               onTap: _editGlobalOverride,
             ),
             _ActionRow(
@@ -542,9 +571,9 @@ class _GroupedCard extends StatelessWidget {
     final colors = Desk.of(context);
     return Container(
       decoration: BoxDecoration(
-        color: colors.panelSolid,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: colors.line),
+        gradient: GlassTokens.frost(colors.isDark),
+        borderRadius: BorderRadius.circular(GlassTokens.groupRadius),
+        border: Border.all(color: GlassTokens.edge(colors.isDark)),
       ),
       child: Column(
         children: [

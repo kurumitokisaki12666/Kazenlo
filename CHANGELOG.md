@@ -1,5 +1,10 @@
 # Kazenlo
 
+## 0.6.1 (Android arm64 candidate, build 54)
+
+- Render the home screen directly. Reuse the theme palette and simplify glass surfaces across tabs.
+- Keep unsubmitted Android edits in encrypted local drafts. Reopen the same editor to resume. Explicit cancellation discards the draft.
+
 ## 0.6.0 (Android arm64 candidate, build 53)
 
 - Move Android VPN and AvenRoute ownership into the private :vpn service process. Retire the Flutter UI on background and reconnect over Binder on return.

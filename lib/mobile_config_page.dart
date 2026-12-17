@@ -1,8 +1,10 @@
+import 'editor_draft.dart';
 import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'design/glass.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import 'android_bridge.dart';
@@ -126,6 +128,11 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
   Future<void> _showImportUrlDialog() async {
     final urlCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
+    final draft = await EditorDraft.open(context, 'subscription', [
+      urlCtrl,
+      nameCtrl,
+    ]);
+    if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -168,21 +175,25 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
         ],
       ),
     );
+    draft.close(discard: ok == false);
     final url = urlCtrl.text.trim();
     final customName = nameCtrl.text.trim();
     urlCtrl.dispose();
     nameCtrl.dispose();
     if (ok == true && url.isNotEmpty) {
-      await model.importSubscriptionUrl(
+      final okToClear = await model.importSubscriptionUrl(
         url,
         customName: customName.isEmpty ? null : customName,
         applyNow: true,
       );
+      if (okToClear && model.applyFailure == null) await draft.clear();
     }
   }
 
   Future<void> _showPasteNodesDialog() async {
     final ctrl = TextEditingController();
+    final draft = await EditorDraft.open(context, 'nodes', [ctrl]);
+    if (!mounted) return;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -206,10 +217,12 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
         ],
       ),
     );
+    draft.close(discard: ok == false);
     final raw = ctrl.text.trim();
     ctrl.dispose();
     if (ok == true && raw.isNotEmpty) {
-      await model.importNodes(raw, applyNow: true);
+      final okToClear = await model.importNodes(raw, applyNow: true);
+      if (okToClear && model.applyFailure == null) await draft.clear();
     }
   }
 
@@ -225,6 +238,11 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
   Future<void> _showEditProfileDialog(StoredProfile item) async {
     final nameCtrl = TextEditingController(text: item.name);
     final urlCtrl = TextEditingController(text: item.sourceUrl ?? '');
+    final draft = await EditorDraft.open(context, 'meta-${item.id}', [
+      nameCtrl,
+      urlCtrl,
+    ]);
+    if (!mounted) return;
     final action = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -273,16 +291,18 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
         ],
       ),
     );
+    draft.close(discard: action == 'cancel');
     final nextName = nameCtrl.text.trim();
     final nextUrl = urlCtrl.text.trim();
     nameCtrl.dispose();
     urlCtrl.dispose();
     if (action == 'save') {
-      await model.updateProfileMetadata(
+      final okToClear = await model.updateProfileMetadata(
         item.id,
         name: nextName,
         sourceUrl: nextUrl,
       );
+      if (okToClear) await draft.clear();
     } else if (action == 'yaml') {
       if (model.activeProfileId != item.id) {
         await model.switchProfile(item.id);
@@ -402,6 +422,8 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
   Future<void> _openRawEditor(Profile profile, {String? id}) async {
     final ctrl = TextEditingController(text: profile.text);
     final colors = Desk.of(context);
+    final draft = await EditorDraft.open(context, 'yaml-$id', [ctrl]);
+    if (!mounted) return;
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => Dialog.fullscreen(
@@ -418,6 +440,7 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
                   children: [
                     IconButton(
                       onPressed: () => Navigator.pop(ctx, false),
+                      tooltip: '放弃编辑',
                       icon: const Icon(Icons.close_rounded),
                     ),
                     Expanded(
@@ -460,15 +483,18 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
         ),
       ),
     );
+    draft.close(discard: saved == false);
     final text = ctrl.text;
     ctrl.dispose();
     if (saved == true) {
+      final bool okToClear;
       if (id != null) {
-        await model.saveEditor(id, profile, text);
+        okToClear = await model.saveEditor(id, profile, text);
       } else {
         model.edit(text);
-        await model.apply();
+        okToClear = await model.apply();
       }
+      if (okToClear && model.applyFailure == null) await draft.clear();
     }
   }
 
@@ -506,9 +532,9 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
-                    color: colors.panelSolid,
+                    gradient: GlassTokens.frost(colors.isDark),
                     borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: colors.line),
+                    border: Border.all(color: GlassTokens.edge(colors.isDark)),
                   ),
                   child: Text(
                     '${model.profiles.length} 份',
@@ -546,7 +572,7 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
                   vertical: 10,
                 ),
                 decoration: BoxDecoration(
-                  color: colors.panelSolid,
+                  gradient: GlassTokens.frost(colors.isDark),
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
                     color: isErr
@@ -586,7 +612,7 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '点击右上角「+ 添加配置」导入机场订阅、节点链接或本地文件。',
+                      '可从订阅链接、节点或本地文件导入。',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12.5, color: colors.muted),
                     ),
@@ -614,15 +640,15 @@ class _MobileConfigPageState extends State<MobileConfigPage> {
               final ratio = total > 0 ? (used / total).clamp(0.0, 1.0) : null;
               return Container(
                 decoration: BoxDecoration(
-                  color: colors.panelSolid,
-                  borderRadius: BorderRadius.circular(18),
+                  gradient: GlassTokens.frost(colors.isDark),
+                  borderRadius: BorderRadius.circular(GlassTokens.groupRadius),
                   border: Border.all(
                     color: active ? colors.accent : colors.line,
                     width: active ? 1.4 : 1.0,
                   ),
                 ),
                 child: InkWell(
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(GlassTokens.groupRadius),
                   onTap: model.busy
                       ? null
                       : () => unawaited(model.switchProfile(item.id)),

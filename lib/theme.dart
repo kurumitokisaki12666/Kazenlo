@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'design/glass.dart';
 
 class Desk {
   const Desk({
@@ -84,19 +85,21 @@ class Desk {
     panelSolid: Color(0xffffffff),
     panelSubtle: Color(0xfff3f5fa),
     panelHover: Color(0xffeaeef7),
-    dockBg: Color(0xebffffff), // crisp frosted glass without GPU BackdropFilter leak
+    dockBg: Color(
+      0xebffffff,
+    ), // crisp frosted glass without GPU BackdropFilter leak
     dockPill: Color(0xffffffff),
     popoverBg: Color(0xf2ffffff),
     line: Color(0x120f172a), // rgba(15,23,42,0.07)
     lineStrong: Color(0x210f172a), // rgba(15,23,42,0.13)
     ink: Color(0xff0f172a),
     inkSecondary: Color(0xff374151),
-    muted: Color(0xff6b7280),
-    subtle: Color(0xff9ca3af),
-    accent: Color(0xff007aff),
+    muted: Color(0xff526276),
+    subtle: Color(0xff59697c),
+    accent: Color(0xff116bc4),
     selection: Color(0x17007aff), // rgba(0,122,255,0.09)
     upload: Color(0xfff97316),
-    good: Color(0xff10b981),
+    good: Color(0xff087965),
     tealLine: Color(0xff14b8a6),
     warn: Color(0xffd97706),
     bad: Color(0xffdc2626),
@@ -114,7 +117,9 @@ class Desk {
     panelSolid: Color(0xff141924),
     panelSubtle: Color(0xff1a2130),
     panelHover: Color(0xff212a3d),
-    dockBg: Color(0xeb161c29), // crisp frosted glass without GPU BackdropFilter leak
+    dockBg: Color(
+      0xeb161c29,
+    ), // crisp frosted glass without GPU BackdropFilter leak
     dockPill: Color(0x24ffffff),
     popoverBg: Color(0xf5171d2a),
     line: Color(0x13ffffff), // rgba(255,255,255,0.075)
@@ -445,9 +450,18 @@ class Panel extends StatelessWidget {
     final bg = fillColor ?? (subtle ? colors.panelSubtle : colors.panel);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: bg,
+        color: subtle || fillColor != null ? bg : null,
+        gradient: subtle || fillColor != null
+            ? null
+            : GlassTokens.frost(colors.isDark),
         borderRadius: BorderRadius.circular(r),
-        border: Border.all(color: borderColor ?? colors.line),
+        border: Border.all(
+          color:
+              borderColor ??
+              (subtle || fillColor != null
+                  ? colors.line
+                  : GlassTokens.edge(colors.isDark)),
+        ),
         boxShadow: subtle
             ? null
             : colors.isDark
@@ -471,10 +485,7 @@ class Panel extends StatelessWidget {
                 ),
               ],
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(r),
-        child: child,
-      ),
+      child: ClipRRect(borderRadius: BorderRadius.circular(r), child: child),
     );
   }
 }

@@ -74,6 +74,18 @@ def launch():
     print('am start TotalTime ms', re.findall(r'TotalTime: (\d+)', output), flush=True)
 
 
+def tap(pattern):
+    shell('input', 'tap', *wait_for(lambda: find_button(pattern, APP)))
+
+
+def editor():
+    tap('^配置$')
+    tap('添加配置')
+    tap('粘贴节点分享链接')
+    wait_for(lambda: find_button('粘贴节点链接', APP))
+    time.sleep(1)
+
+
 def main():
     assert shell('getprop', 'ro.kernel.qemu') == '1' or shell('getprop', 'ro.boot.qemu') == '1'
     launch()
@@ -106,11 +118,35 @@ def main():
     assert before['ui'] != after['ui']
     assert all(before[name] == after[name] for name in ['rust', 'service'])
     print('PASS: service and core PIDs survived UI retirement')
-    shell('input', 'tap', *find_button('断开 VPN', APP))
+    for label, page in [('代理', 'proxies'), ('工具', 'tools'), ('设置', 'settings'), ('配置', 'profiles')]:
+        tap('^' + label + '$')
+        time.sleep(1.5)
+        screen(page)
+    tap('^概览$')
+    editor()
+    shell('input', 'text', 'draft061')
+    shell('input', 'keyevent', 'HOME')
+    wait_for(lambda: 'ui' not in processes(), 8)
+    launch()
+    wait_for(lambda: find_button('断开 VPN', APP))
+    assert all(before[name] == processes()[name] for name in ['rust', 'service'])
+    editor()
+    wait_for(lambda: find_button('draft061', APP))
+    screen('draft')
+    tap('取消')
+    tap('添加配置')
+    tap('粘贴节点分享链接')
+    wait_for(lambda: find_button('粘贴节点链接', APP))
+    assert not find_button('draft061', APP)
+    tap('取消')
+    print('PASS: draft restored across UI retirement and discarded on cancel')
+    tap('^概览$')
+    tap('断开 VPN')
     wait_for(lambda: find_button('^连接 VPN', APP))
     shell('input', 'keyevent', 'HOME')
     wait_for(lambda: 'rust' not in processes())
     print('PASS: disconnected and released core')
+    print('startup ms', re.findall(r'(?:frameMs|sessionMs)=\d+', shell('logcat', '-d', '-s', 'KazenloStartup:I')))
 
 
 if __name__ == '__main__':

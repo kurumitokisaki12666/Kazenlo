@@ -58,10 +58,28 @@ class GlassBudget {
 }
 
 abstract final class GlassTokens {
-  static const blue = Color(0xff547eff);
-  static const violet = Color(0xff9673ed);
-  static const mint = Color(0xff28cbbd);
-  static const radius = 28.0;
+  static const blue = Color(0xff427eb9);
+  static const mist = Color(0xff8bb5d4);
+  static const mint = Color(0xff41ab9e);
+  static const groupRadius = 18.0;
+  // A single shared backdrop supplies the color. Scrolling rows only paint a tint.
+  static LinearGradient frost(bool dark) {
+    final base = dark ? const Color(0xff152130) : const Color(0xfffbfdff);
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [
+        Color.lerp(base, Colors.white, dark ? .06 : .5)!.withValues(alpha: .89),
+        base.withValues(alpha: dark ? .71 : .57),
+        base.withValues(alpha: .78),
+      ],
+      stops: const [0, .68, 1],
+    );
+  }
+
+  static Color edge(bool dark) =>
+      Colors.white.withValues(alpha: dark ? .14 : .83);
+  static const radius = 24.0;
   static const inset = 20.0;
   static const blur = 8.0;
   static const highlight = .48;
@@ -91,7 +109,7 @@ class Aurora extends CustomPainter {
     for (final (x, y, c) in [
       (.04, .16, GlassTokens.blue),
       (.88, .24, GlassTokens.mint),
-      (.62, .02, GlassTokens.violet),
+      (.62, .02, GlassTokens.mist),
       (.96, .97, GlassTokens.blue),
     ]) {
       final center = Offset(x * w, y * h);
@@ -101,16 +119,16 @@ class Aurora extends CustomPainter {
         Paint()
           ..shader = RadialGradient(
             colors: [
-              c.withValues(alpha: dark ? .33 : .29),
+              c.withValues(alpha: dark ? .29 : .24),
               c.withValues(alpha: 0),
             ],
           ).createShader(rect),
       );
     }
     final path = Path()
-      ..moveTo(-.1 * w, .33 * h)
+      ..moveTo(-.1 * w, .30 * h)
       ..cubicTo(.25 * w, .03 * h, .55 * w, .45 * h, 1.1 * w, .035 * h)
-      ..cubicTo(.68 * w, .56 * h, .28 * w, .035 * h, -.1 * w, .38 * h)
+      ..cubicTo(.62 * w, .58 * h, .28 * w, .14 * h, -.1 * w, .52 * h)
       ..close();
     canvas.drawPath(
       path,
@@ -118,7 +136,7 @@ class Aurora extends CustomPainter {
         ..shader = LinearGradient(
           colors: [
             GlassTokens.blue.withValues(alpha: .04),
-            Colors.white.withValues(alpha: dark ? .12 : .45),
+            Colors.white.withValues(alpha: dark ? .07 : .34),
             GlassTokens.mint.withValues(alpha: .18),
           ],
         ).createShader(path.getBounds()),
