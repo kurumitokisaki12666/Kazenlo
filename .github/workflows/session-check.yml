@@ -46,7 +46,7 @@ jobs:
             sleep 12
             adb shell am force-stop com.kazenlo.kazenlo
             adb logcat -c
-            (while true; do free -m | grep Mem; ps -C qemu-system-x86_64 -o rss=; sleep 5; done) & python3 test/android_session.py
+            (while true; do free -m | grep Mem; ps -C qemu-system-x86_64 -o rss=; sleep 5; done) & monitor=$!; python3 test/android_session.py; status=$?; kill "$monitor"; exit "$status"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
