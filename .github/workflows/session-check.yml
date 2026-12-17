@@ -35,14 +35,18 @@ jobs:
           arch: x86_64
           target: default
           profile: pixel_5
+          ram-size: 2048M
+          cores: 2
           emulator-options: -no-window -gpu swiftshader -feature -Vulkan -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
           emulator-boot-timeout: 360
           script: |
             adb install --no-incremental /tmp/check.apk
+            adb shell wm size 720x1560
+            adb shell wm density 280
             sleep 12
             adb shell am force-stop com.kazenlo.kazenlo
             adb logcat -c
-            python3 test/android_session.py
+            (while true; do free -m | grep Mem; ps -C qemu-system-x86_64 -o rss=; sleep 5; done) & python3 test/android_session.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
