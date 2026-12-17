@@ -553,6 +553,8 @@ class AppModel extends ChangeNotifier {
 
   void _onCoreChanged() {
     if (!running) {
+      vpnMemoryBytes = 0;
+      _servicePid = null;
       _resetSession();
       _lastTrafficAt = null;
       downBytesPerSec = upBytesPerSec = 0;
@@ -691,6 +693,8 @@ class AppModel extends ChangeNotifier {
     }
   }
 
+  Future<void> _writing = Future<void>.value();
+
   Future<void> _persist({
     Profile? saved,
     Profile? applied,
@@ -717,9 +721,7 @@ class AppModel extends ChangeNotifier {
     String? customBypass,
     String? globalOverrideYaml,
   }) async {
-    final temp = File(p.join(data.path, 'settings-$pid.tmp'));
-    await temp.writeAsString(
-      jsonEncode({
+    final payload = jsonEncode({
         'saved': (saved ?? this.saved).toJson(),
         'applied': (applied ?? this.applied).toJson(),
         'theme': (theme ?? this.theme).name,
@@ -751,10 +753,18 @@ class AppModel extends ChangeNotifier {
           for (final item in profiles ?? this.profiles)
             if (_selections.containsKey(item.id)) item.id: _selections[item.id],
         },
-      }),
-      flush: true,
-    );
-    await temp.rename(_settings.path);
+      });
+    final previous = _writing;
+    final done = Completer<void>();
+    _writing = done.future;
+    try {
+      await previous;
+      final temp = File(p.join(data.path, 'settings-$pid.tmp'));
+      await temp.writeAsString(payload, flush: true);
+      await temp.rename(_settings.path);
+    } finally {
+      done.complete();
+    }
   }
 
   Future<void> _operation(Future<void> Function() action) async {
@@ -1299,6 +1309,15 @@ class AppModel extends ChangeNotifier {
     }
   });
 
+  int? _subscriptionPort() {
+    if (!running && !core.hasProcess && !systemProxy && !wantSystemProxy) return null;
+    final port = _parsePort(core.systemProxyAddress);
+    if (!running || port == null || port <= 0) {
+      throw const FormatException('当前代理没有可用的 HTTP 或 Mixed 端口，已取消订阅请求。');
+    }
+    return port;
+  }
+
   Future<void> refreshProfile(String id) => _operation(() async {
     final index = profiles.indexWhere((item) => item.id == id);
     if (index < 0) throw const FormatException('找不到要刷新的订阅配置。');
@@ -1311,7 +1330,7 @@ class AppModel extends ChangeNotifier {
     notifyListeners();
 
     // Fetch & parse first; on any failure, existing profile stays untouched!
-    final localPort = running ? _parsePort(core.systemProxyAddress) : null;
+    final localPort = _subscriptionPort();
     final fetched = await SubscriptionFetcher.fetchWithMeta(
       url,
       localProxyPort: localPort,
@@ -1431,7 +1450,7 @@ class AppModel extends ChangeNotifier {
     configurationMessage = '正在拉取订阅…';
     proxyMessage = configurationMessage;
     notifyListeners();
-    final localPort = running ? _parsePort(core.systemProxyAddress) : null;
+    final localPort = _subscriptionPort();
     final fetched = await SubscriptionFetcher.fetchWithMeta(
       trimmed,
       localProxyPort: localPort,
@@ -1584,12 +1603,18 @@ class AppModel extends ChangeNotifier {
       return;
     }
     if (Platform.isAndroid && running) {
+      _polling = true;
       try {
         _servicePid ??= await AndroidBridge.servicePid();
         for (final entry in await AndroidBridge.coreLogs()) {
           if (entry.isNotEmpty) _log(entry.startsWith('E') ? LogSource.stderr : LogSource.stdout, entry.substring(1));
         }
-      } catch (_) { _servicePid = null; }
+      } catch (_) {
+        _servicePid = null;
+      } finally {
+        _polling = false;
+      }
+      if (_disposed || _pollingPaused || _restartingCore) return;
     }
     final prevAppMem = appMemoryBytes;
     final prevCoreMem = coreMemoryBytes;
@@ -2504,9 +2529,9 @@ class AppModel extends ChangeNotifier {
         bypassLan: vpnBypassLan,
         ipv6: vpnIpv6,
       );
-      if (res.ok) {
-        _log(LogSource.system, '已热更新 Android VPN（$reason，内核零重启）。');
-      }
+      if (!res.ok) throw FormatException(res.error ?? '服务未确认挂载。');
+      core.tunDevice = 'android-vpn';
+      _log(LogSource.system, '已热更新 Android VPN（$reason，内核零重启）。');
     } catch (err) {
       _log(LogSource.system, '更新 Android VPN 失败：${_message(err)}');
     }
@@ -2613,10 +2638,9 @@ class AppModel extends ChangeNotifier {
         bypassLan: vpnBypassLan,
         ipv6: vpnIpv6,
       );
-      if (res.ok) {
-        core.tunDevice = 'android-vpn';
-        systemProxy = true;
-      }
+      if (!res.ok) throw FormatException(res.error ?? '服务未确认挂载。');
+      core.tunDevice = 'android-vpn';
+      systemProxy = true;
     }
     settingsMessage = '常驻内核已重启就绪。';
   });

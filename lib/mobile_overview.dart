@@ -279,7 +279,7 @@ class _MobileOverviewState extends State<MobileOverview> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: _MiniStat(
-                            label: '总内存',
+                            label: '内存 · RSS 合计',
                             value: totalMemText,
                             sub: memSubText,
                           ),
@@ -801,7 +801,7 @@ class _MiniStat extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             sub!,
-            maxLines: 1,
+            maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 10.5,

@@ -25,6 +25,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private val main = Handler(Looper.getMainLooper())
+        private var uiGeneration = 0L
         private val retireUi = Runnable {
             // This process only hosts the UI. The VPN and its child run in :vpn.
             android.os.Process.killProcess(android.os.Process.myPid())
@@ -42,7 +43,9 @@ class MainActivity : FlutterActivity() {
     private var pendingSaveResult: MethodChannel.Result? = null
     private var pendingSaveText: String? = null
 
+    private var generation = 0L
     override fun onCreate(savedInstanceState: Bundle?) {
+        generation = ++uiGeneration
         main.removeCallbacks(retireUi)
         super.onCreate(savedInstanceState)
         // True full-screen edge-to-edge rendering under transparent status & navigation bars
@@ -85,7 +88,7 @@ class MainActivity : FlutterActivity() {
         control.close()
         super.onDestroy()
         // FlutterActivity destroys its private engine. Also release native VM/GPU caches.
-        if (retiring && !isChangingConfigurations) main.postDelayed(retireUi, 250L)
+        if (generation == uiGeneration && retiring && !isChangingConfigurations) main.postDelayed(retireUi, 250L)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {

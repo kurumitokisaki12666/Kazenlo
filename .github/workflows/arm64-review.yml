@@ -96,31 +96,43 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -E '^(package:|native-code:)'
           sha256sum "$apk" android/app/src/main/jniLibs/${{ matrix.abi }}/*.so
       - uses: actions/upload-artifact@v4
-        if: matrix.arch == 'aarch64'
         with:
-          name: arm64-review-unsigned
+          name: ${{ matrix.arch }}-review-unsigned
           path: Kazenlo/build/app/outputs/apk/release/*unsigned.apk
           if-no-files-found: error
           retention-days: 2
-      - name: Exercise VPN and UI process separation on a clean emulator
-        if: matrix.arch == 'x86_64'
-        working-directory: Kazenlo
+  emulator:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: x86_64-review-unsigned
+          path: build/check
+      - name: Prepare disposable emulator-only APK
         run: |
-          set -eu
-          bin="$ANDROID_HOME/build-tools/35.0.0"
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sdkmanager 'platform-tools' 'emulator' 'system-images;android-33;google_apis;x86_64'
-          echo no | avdmanager create avd -n test -k 'system-images;android-33;google_apis;x86_64' --device pixel_5
-          sudo chmod a+rw /dev/kvm
-          emulator -avd test -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > /tmp/boot.log 2>&1 &
+          sudo setfacl -m "u:$USER:rw" /dev/kvm || sudo chown "$USER" /dev/kvm
+          df -h /home
           keytool -genkeypair -alias test -storepass disposable -keystore /tmp/test.p12 -keyalg RSA -dname CN=Test -validity 1
-          "$bin/apksigner" sign --ks /tmp/test.p12 --ks-pass pass:disposable --out /tmp/check.apk build/app/outputs/apk/release/*unsigned.apk
-          timeout 220 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
-          adb shell input keyevent 82
-          adb install /tmp/check.apk
-          python3 test/android_session.py
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks /tmp/test.p12 --ks-pass pass:disposable --out /tmp/check.apk build/check/*unsigned.apk
+      - name: Check VPN handoff and background PSS
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 33
+          arch: x86_64
+          target: default
+          profile: pixel_5
+          emulator-options: -no-window -gpu swiftshader -no-snapshot -noaudio -no-boot-anim -no-metrics -camera-back none
+          emulator-boot-timeout: 360
+          script: |
+            adb install /tmp/check.apk
+            python3 test/android_session.py
       - uses: actions/upload-artifact@v4
-        if: always() && matrix.arch == 'x86_64'
+        if: always()
         with:
           name: emulator-ui
           path: /tmp/overview*.png

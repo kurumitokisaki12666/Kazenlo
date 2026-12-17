@@ -39,7 +39,7 @@ def find_button(pattern, package):
 
 def processes():
     result = {}
-    for line in shell('ps', '-A', '-o', 'PID,ARGS').splitlines():
+    for line in shell('ps', '-A', '-w', '-o', 'PID,ARGS').splitlines():
         cols = line.split()
         if len(cols) < 2:
             continue
@@ -70,7 +70,7 @@ def launch():
 
 
 def main():
-    assert shell('getprop', 'ro.kernel.qemu') == '1'
+    assert shell('getprop', 'ro.kernel.qemu') == '1' or shell('getprop', 'ro.boot.qemu') == '1'
     launch()
     time.sleep(6)
     screen('initial')
@@ -105,4 +105,10 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    try:
+        main()
+    except Exception:
+        if shell('getprop', 'ro.boot.qemu') == '1' or shell('getprop', 'ro.kernel.qemu') == '1':
+            screen('failure')
+            print('processes at failure', list(processes()))
+        raise

@@ -40,6 +40,7 @@ internal object CoreSupervisor {
             }.start()
         child = p
         val ready = CountDownLatch(1)
+        val valid = java.util.concurrent.atomic.AtomicBoolean()
         val session = JSONObject().put("version", version).put("secret", secret)
         val needsApi = file.extension == "yaml"
         Thread({
@@ -63,7 +64,10 @@ internal object CoreSupervisor {
                             line.startsWith("API ") -> session.put("apiUrl", line.substring(4))
                         }
                         if (banner && (session.has("mixed") || session.has("socks") || session.has("http"))
-                            && (!needsApi || session.has("apiUrl"))) ready.countDown()
+                            && (!needsApi || session.has("apiUrl"))) {
+                            valid.set(true)
+                            ready.countDown()
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -80,7 +84,7 @@ internal object CoreSupervisor {
             }
         }, "core-output").start()
         try {
-            check(ready.await(35, TimeUnit.SECONDS))
+            check(ready.await(35, TimeUnit.SECONDS) && valid.get())
             if (needsApi) {
                 require(secret.isNotBlank())
                 val url = session.getString("apiUrl")
@@ -95,7 +99,7 @@ internal object CoreSupervisor {
             return json
         } catch (e: Exception) {
             p.destroy()
-            child = null
+            // Reaper clears child on exit. Never admit a second core until then.
             throw e
         } finally {
             file.delete()
