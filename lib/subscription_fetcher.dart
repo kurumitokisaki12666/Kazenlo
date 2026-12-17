@@ -11,7 +11,7 @@ class FetchedSubscription {
 
 /// Robust subscription HTTP/HTTPS fetcher using Dart's native HttpClient
 /// (full TLS 1.2/1.3, automatic gzip decompression, redirect following,
-/// Subscription-Userinfo header parsing, and direct/proxy fallback).
+/// Subscription-Userinfo header parsing, and explicit transport selection).
 class SubscriptionFetcher {
   static const _maxBytes = 12 * 1024 * 1024;
   static const _timeout = Duration(seconds: 20);
@@ -51,41 +51,25 @@ class SubscriptionFetcher {
       throw const FormatException('订阅链接无效，请检查网址格式（支持直接粘贴域名或 https:// 链接）。');
     }
 
-    // Try running local AvenRoute proxy first (if available, essential for GitHub/raw URLs
-    // on Android in mainland China), then direct, then system environment proxy.
-    final attempts = <({bool direct, int? proxyPort})>[
-      if (localProxyPort != null && localProxyPort > 0)
-        (direct: false, proxyPort: localProxyPort),
-      (direct: true, proxyPort: null),
-      (direct: false, proxyPort: null),
-    ];
-    Object? lastError;
-    for (final attempt in attempts) {
-      try {
-        return await _fetchOnce(
-          uri,
-          direct: attempt.direct,
-          proxyPort: attempt.proxyPort,
-        );
-      } catch (err) {
-        lastError = err;
-      }
+    try {
+      return await _fetchOnce(uri, proxyPort: localProxyPort);
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw const FormatException('拉取订阅失败，请检查网络、证书和代理状态。');
     }
-    throw FormatException('拉取订阅失败：$lastError');
   }
 
   static Future<FetchedSubscription> _fetchOnce(
     Uri uri, {
-    required bool direct,
     int? proxyPort,
   }) async {
     final client = HttpClient()
       ..connectionTimeout = _timeout
-      ..autoUncompress = true
-      ..badCertificateCallback = (_, _, _) => true;
+      ..autoUncompress = true;
     if (proxyPort != null && proxyPort > 0) {
       client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
-    } else if (direct) {
+    } else {
       client.findProxy = (_) => 'DIRECT';
     }
     try {

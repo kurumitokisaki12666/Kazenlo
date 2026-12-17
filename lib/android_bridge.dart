@@ -3,27 +3,38 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 
 class AndroidVpnStartResult {
-  const AndroidVpnStartResult({required this.ok, this.sockSpec, this.error});
+  const AndroidVpnStartResult({required this.ok, this.error});
   final bool ok;
-  final String? sockSpec;
   final String? error;
 }
 
 /// Platform bridge for Android-only capabilities (app paths, VpnService L3 TUN, SAF file picker).
 class AndroidBridge {
   static const _channel = MethodChannel('com.kazenlo.app/platform');
-  static const tunFdSocketSpec = '@kazenlo_tun_fd';
-
-  static Future<void> registerCore(String session) async {
-    if (await _channel.invokeMethod<bool>('registerCore', session) != true) {
-      throw StateError('无法确认内核进程身份。');
-    }
+  static Future<String> launchCore(
+    String path,
+    String version,
+    String secret,
+  ) async {
+    final state = await _channel.invokeMethod<String>('launchCore', {
+      'path': path,
+      'version': version,
+      'secret': secret,
+    });
+    if (state == null) throw StateError('服务未返回内核状态');
+    return state;
   }
+
+  static Future<bool> lowRam() async =>
+      await _channel.invokeMethod<bool>('lowRam') ?? false;
+  static Future<int?> servicePid() => _channel.invokeMethod<int>('servicePid');
+  static Future<List<String>> coreLogs() async =>
+      await _channel.invokeListMethod<String>('coreLogs') ?? const [];
 
   static Future<String?> currentCore() =>
       _channel.invokeMethod<String>('currentCore');
 
-  static Future<void> stopOwnedCore([int? pid]) async {
+  static Future<void> stopOwnedCore(int pid) async {
     if (await _channel.invokeMethod<bool>('stopOwnedCore', pid) != true) {
       throw StateError('内核身份已变化或未能退出。');
     }
@@ -43,7 +54,7 @@ class AndroidBridge {
   }
 
   /// Request Android VPN permission (if needed), establish L3 TUN + unique SCM_RIGHTS socket,
-  /// and return the live `@kazenlo_tun_...` socket spec ONLY AFTER it is ready.
+  /// and acknowledge only when the service has verified the core handoff.
   static Future<AndroidVpnStartResult> startVpn(
     int mixedPort, {
     List<String> disallowedApps = const [],
@@ -68,7 +79,6 @@ class AndroidBridge {
     }
     return AndroidVpnStartResult(
       ok: res['ok'] == true,
-      sockSpec: res['sock'] as String?,
       error: res['error'] as String?,
     );
   }

@@ -108,8 +108,7 @@ class _NetworkToolsPageState extends State<NetworkToolsPage> {
 
   HttpClient _buildClient({required bool viaProxy, Duration timeout = const Duration(seconds: 8)}) {
     final client = HttpClient()
-      ..connectionTimeout = timeout
-      ..badCertificateCallback = (_, _, _) => true;
+      ..connectionTimeout = timeout;
     final addr = _proxyAddr;
     if (viaProxy && addr != null && addr.isNotEmpty) {
       client.findProxy = (_) => 'PROXY $addr';

@@ -11,6 +11,9 @@ import android.net.Uri
 import android.net.VpnService
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.ResultReceiver
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
@@ -21,6 +24,11 @@ import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     companion object {
+        private val main = Handler(Looper.getMainLooper())
+        private val retireUi = Runnable {
+            // This process only hosts the UI. The VPN and its child run in :vpn.
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
         private const val CHANNEL = "com.kazenlo.app/platform"
         private const val REQ_VPN = 4101
         private const val REQ_OPEN_FILE = 4102
@@ -35,6 +43,7 @@ class MainActivity : FlutterActivity() {
     private var pendingSaveText: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        main.removeCallbacks(retireUi)
         super.onCreate(savedInstanceState)
         // True full-screen edge-to-edge rendering under transparent status & navigation bars
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -48,14 +57,35 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private val control = VpnServiceClient(this)
+    private var retiring = false
+    private var startPending = false
+    private var hidden = false
+
+    override fun onStart() {
+        super.onStart()
+        hidden = false
+        main.removeCallbacks(retireUi)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        hidden = true
+        releaseIfHidden()
+    }
+
+    private fun releaseIfHidden() {
+        if (!hidden || isChangingConfigurations || isDestroyed || startPending ||
+            pendingVpnResult != null || pendingOpenResult != null || pendingSaveResult != null) return
+        retiring = true
+        if (!isFinishing) finish()
+    }
+
     override fun onDestroy() {
-        // When user explicitly finishes/exits Kazenlo while VPN is OFF,
-        // terminate any resident libavenroute.so so it never lingers as an orphan
-        // or interferes with other proxy apps.
-        if (isFinishing && !KazenloVpnService.isRunning) {
-            KazenloVpnService.killOrphanCore()
-        }
+        control.close()
         super.onDestroy()
+        // FlutterActivity destroys its private engine. Also release native VM/GPU caches.
+        if (retiring && !isChangingConfigurations) main.postDelayed(retireUi, 250L)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -67,13 +97,18 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "registerCore" -> result.success(runCatching {
-                        CoreSession.register(this, call.arguments as String)
-                    }.getOrDefault(false))
-                    "currentCore" -> result.success(CoreSession.snapshot())
-                    "stopOwnedCore" -> result.success(runCatching {
-                        CoreSession.stop(call.arguments as? Int)
-                    }.getOrDefault(false))
+                    "launchCore", "currentCore", "isVpnRunning", "stopVpn",
+                    "stopOwnedCore", "coreLogs", "servicePid" -> {
+                        val args = Bundle()
+                        if (call.method == "launchCore") {
+                            args.putString("path", call.argument<String>("path"))
+                            args.putString("secret", call.argument<String>("secret"))
+                            args.putString("version", call.argument<String>("version"))
+                        }
+                        if (call.method == "stopOwnedCore") args.putInt("pid", call.arguments as? Int ?: 0)
+                        control.call(call.method, args, result)
+                    }
+                    "lowRam" -> result.success(getSystemService(ActivityManager::class.java).isLowRamDevice)
                     "getPaths" -> {
                         result.success(
                             mapOf(
@@ -100,18 +135,6 @@ class MainActivity : FlutterActivity() {
                         } else {
                             launchVpnServiceAsync(cfg, result)
                         }
-                    }
-                    "stopVpn" -> {
-                        KazenloVpnService.stopActiveSynchronously()
-                        try {
-                            val intent = Intent(this, KazenloVpnService::class.java)
-                            stopService(intent)
-                        } catch (_: Exception) {
-                        }
-                        result.success(null)
-                    }
-                    "isVpnRunning" -> {
-                        result.success(KazenloVpnService.isRunning)
                     }
                     "setExcludeFromRecents" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
@@ -243,8 +266,26 @@ class MainActivity : FlutterActivity() {
         val bypassLan = (cfg["bypassLan"] as? Boolean) ?: true
         val ipv6 = (cfg["ipv6"] as? Boolean) ?: false
 
-        val latch = KazenloVpnService.prepareStartLatch()
+        if (startPending) {
+            result.error("BUSY", "VPN 正在启动", null)
+            return
+        }
+        startPending = true
+        var completed = false
+        fun complete(ok: Boolean, error: String?) {
+            if (completed) return
+            completed = true
+            startPending = false
+            if (!isDestroyed) result.success(mapOf("ok" to ok, "error" to error))
+            releaseIfHidden()
+        }
+        val receiver = object : ResultReceiver(main) {
+            override fun onReceiveResult(code: Int, data: Bundle?) {
+                complete(code == 1, data?.getString("error"))
+            }
+        }
         val intent = Intent(this, KazenloVpnService::class.java).apply {
+            putExtra("reply", receiver)
             action = KazenloVpnService.ACTION_START
             putExtra(KazenloVpnService.EXTRA_MIXED_PORT, mixedPort)
             putStringArrayListExtra(KazenloVpnService.EXTRA_DISALLOWED_APPS, apps)
@@ -253,27 +294,13 @@ class MainActivity : FlutterActivity() {
             putExtra(KazenloVpnService.EXTRA_BYPASS_LAN, bypassLan)
             putExtra(KazenloVpnService.EXTRA_IPV6, ipv6)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+            else startService(intent)
+            main.postDelayed({ complete(false, "启动超时，正在重新确认状态。") }, 16000)
+        } catch (_: Exception) {
+            complete(false, "系统拒绝启动前台 VPN 服务。")
         }
-        // Wait off the UI thread until VpnService actually binds the TUN fd + LocalServerSocket
-        Thread({
-            val sockSpec = KazenloVpnService.awaitStart(latch, 5000)
-            runOnUiThread {
-                if (sockSpec != null) {
-                    result.success(mapOf("ok" to true, "sock" to sockSpec))
-                } else {
-                    result.success(
-                        mapOf(
-                            "ok" to false,
-                            "error" to (KazenloVpnService.lastError ?: "启动 Android VPN 超时。"),
-                        ),
-                    )
-                }
-            }
-        }, "kazenlo-vpn-await").start()
     }
 
     @Deprecated("Deprecated in Java")

@@ -219,27 +219,6 @@ class ClashApiClient {
     );
   }
 
-  Future<void> attachAndroidTun({
-    String sock = '@kazenlo_tun_fd',
-    int mtu = 1400,
-    bool ipv6 = false,
-  }) async {
-    await _request(
-      'POST',
-      '/tun/attach',
-      body: {'sock': sock, 'mtu': mtu, 'ipv6': ipv6},
-      timeout: const Duration(seconds: 10),
-    );
-  }
-
-  Future<void> detachAndroidTun() async {
-    await _request(
-      'POST',
-      '/tun/detach',
-      timeout: const Duration(seconds: 5),
-    );
-  }
-
   Future<void> updateRewriteConfig(Map<String, dynamic> config) async {
     await _request(
       'PUT',

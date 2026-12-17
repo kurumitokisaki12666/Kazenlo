@@ -1,7 +1,7 @@
 name: Android arm64 candidate
 on:
   push:
-    branches: ['codex/051-review']
+    branches: ['codex/051-review', 'codex/vpn-glass']
   workflow_dispatch:
 permissions:
   contents: read
@@ -10,6 +10,16 @@ concurrency:
   cancel-in-progress: true
 jobs:
   android:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: aarch64
+            abi: arm64-v8a
+            flutter: android-arm64
+          - arch: x86_64
+            abi: x86_64
+            flutter: android-x64
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -30,7 +40,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android
+          targets: ${{ matrix.arch }}-linux-android
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
@@ -59,28 +69,62 @@ jobs:
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973" "platforms;android-35" "build-tools;35.0.0"
           bin="$ANDROID_HOME/ndk/27.0.12077973/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          export CC_aarch64_linux_android="$bin/aarch64-linux-android24-clang"
-          export AR_aarch64_linux_android="$bin/llvm-ar"
-          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
+          export CC_${{ matrix.arch }}_linux_android="$bin/${{ matrix.arch }}-linux-android24-clang"
+          export AR_${{ matrix.arch }}_linux_android="$bin/llvm-ar"
+          arch="${{ matrix.arch }}"
+          export "CARGO_TARGET_${arch^^}_LINUX_ANDROID_LINKER=$CC_${{ matrix.arch }}_linux_android"
           for repo in AvenRoute Kazenlo/native; do
-            (cd "$repo" && cargo fetch --locked && cargo build --release --target aarch64-linux-android --locked --offline)
+            (cd "$repo" && cargo fetch --locked && cargo build --release --target ${{ matrix.arch }}-linux-android --locked --offline)
           done
-          dest=Kazenlo/android/app/src/main/jniLibs/arm64-v8a
+          dest=Kazenlo/android/app/src/main/jniLibs/${{ matrix.abi }}
           mkdir -p "$dest"
-          cp AvenRoute/target/aarch64-linux-android/release/AvenRoute "$dest/libavenroute.so"
-          cp Kazenlo/native/target/aarch64-linux-android/release/libkazenlo_native.so "$dest/"
+          cp AvenRoute/target/${{ matrix.arch }}-linux-android/release/AvenRoute "$dest/libavenroute.so"
+          cp Kazenlo/native/target/${{ matrix.arch }}-linux-android/release/libkazenlo_native.so "$dest/"
           "$bin/llvm-strip" "$dest"/*.so
       - name: Assemble unsigned APK and verify embedded core
         working-directory: Kazenlo
         run: |
           version="$(awk '/^version:/ {print $2}' pubspec.yaml)"
           printf 'sdk.dir=%s\nflutter.sdk=%s\nflutter.versionName=%s\nflutter.versionCode=%s\nflutter.buildMode=release\n' "$ANDROID_HOME" "$FLUTTER_ROOT" "${version%+*}" "${version#*+}" > android/local.properties
-          gradle -p android :app:assembleRelease -Ptarget-platform=android-arm64 --no-daemon
+          if [[ "${{ matrix.abi }}" == x86_64 ]]; then
+            sed -i 's/listOf("arm64-v8a")/listOf("x86_64")/' android/app/build.gradle.kts
+          fi
+          gradle -p android :app:assembleRelease -Ptarget-platform=${{ matrix.flutter }} --no-daemon
           apk="$(find build/app/outputs/apk/release -name '*unsigned.apk' -print -quit)"
           test -s "$apk"
-          unzip -p "$apk" lib/arm64-v8a/libavenroute.so | cmp - android/app/src/main/jniLibs/arm64-v8a/libavenroute.so
+          unzip -p "$apk" lib/${{ matrix.abi }}/libavenroute.so | cmp - android/app/src/main/jniLibs/${{ matrix.abi }}/libavenroute.so
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | grep -E '^(package:|native-code:)'
-          sha256sum "$apk" android/app/src/main/jniLibs/arm64-v8a/*.so
+          sha256sum "$apk" android/app/src/main/jniLibs/${{ matrix.abi }}/*.so
+      - uses: actions/upload-artifact@v4
+        if: matrix.arch == 'aarch64'
+        with:
+          name: arm64-review-unsigned
+          path: Kazenlo/build/app/outputs/apk/release/*unsigned.apk
+          if-no-files-found: error
+          retention-days: 2
+      - name: Exercise VPN and UI process separation on a clean emulator
+        if: matrix.arch == 'x86_64'
+        working-directory: Kazenlo
+        run: |
+          set -eu
+          bin="$ANDROID_HOME/build-tools/35.0.0"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager 'platform-tools' 'emulator' 'system-images;android-33;google_apis;x86_64'
+          echo no | avdmanager create avd -n test -k 'system-images;android-33;google_apis;x86_64' --device pixel_5
+          sudo chmod a+rw /dev/kvm
+          emulator -avd test -no-window -no-snapshot -no-audio -gpu swiftshader_indirect -no-boot-anim > /tmp/boot.log 2>&1 &
+          keytool -genkeypair -alias test -storepass disposable -keystore /tmp/test.p12 -keyalg RSA -dname CN=Test -validity 1
+          "$bin/apksigner" sign --ks /tmp/test.p12 --ks-pass pass:disposable --out /tmp/check.apk build/app/outputs/apk/release/*unsigned.apk
+          timeout 220 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell input keyevent 82
+          adb install /tmp/check.apk
+          python3 test/android_session.py
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.arch == 'x86_64'
+        with:
+          name: emulator-ui
+          path: /tmp/overview*.png
+          retention-days: 2
   bundle-tests:
     runs-on: windows-latest
     timeout-minutes: 35

@@ -13,8 +13,8 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import java.net.InetAddress
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
+import android.os.ResultReceiver
+import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -33,81 +33,35 @@ class KazenloVpnService : VpnService() {
 
         private val sessionSeq = AtomicInteger(0)
 
-        @Volatile
-        var isRunning: Boolean = false
-            private set
-
-        @Volatile
-        var activeSocketSpec: String? = null
-            private set
-
-        @Volatile
-        var lastError: String? = null
-            private set
-
-        @Volatile
-        private var startLatch: CountDownLatch? = null
-
-        @Volatile
-        private var activeInstance: KazenloVpnService? = null
-
-        fun killOrphanCore() {
-            if (!CoreSession.stop()) lastError = "内核退出尚未确认"
-        }
-
-        fun stopActiveSynchronously() {
-            val inst = activeInstance
-            if (inst != null) {
-                inst.stopVpn()
-            } else {
-                isRunning = false
-                activeSocketSpec = null
-            }
-        }
-
-        fun prepareStartLatch(): CountDownLatch {
-            val latch = CountDownLatch(1)
-            lastError = null
-            startLatch = latch
-            return latch
-        }
-
-        fun awaitStart(latch: CountDownLatch, timeoutMs: Long = 5000): String? {
-            latch.await(timeoutMs, TimeUnit.MILLISECONDS)
-            return if (isRunning) activeSocketSpec else null
-        }
+        @Volatile private var active: KazenloVpnService? = null
+        fun started() = active != null
+        fun connected() = active?.attached == true && CoreSession.snapshot() != null
+        fun disconnect() { active?.stopVpn() }
+        fun coreExited() { active?.stopVpn(killCore = true) }
     }
 
+    private var attached = false
+    private var lastError: String? = null
+    private var activeSocketSpec: String? = null
     private var tunInterface: ParcelFileDescriptor? = null
     private var fdServer: LocalServerSocket? = null
     private val running = AtomicBoolean(false)
     private var acceptThread: Thread? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent == null || intent.action == ACTION_STOP) {
-            stopVpn(killCore = intent?.action == ACTION_STOP)
+        if (intent == null || intent.action != ACTION_START) {
+            CoreSupervisor.worker.post { stopVpn(killCore = true) }
             return START_NOT_STICKY
         }
-        activeInstance = this
+        active = this
+        @Suppress("DEPRECATION")
+        val reply = intent.getParcelableExtra<ResultReceiver>("reply")
         val mixedPort = intent.getIntExtra(EXTRA_MIXED_PORT, 17890)
         val apps = intent.getStringArrayListExtra(EXTRA_DISALLOWED_APPS) ?: arrayListOf()
         val appMode = intent.getStringExtra(EXTRA_APP_MODE) ?: "exclude"
         val mtu = intent.getIntExtra(EXTRA_MTU, 1400).coerceIn(1280, 9000)
         val bypassLan = intent.getBooleanExtra(EXTRA_BYPASS_LAN, true)
         val ipv6 = intent.getBooleanExtra(EXTRA_IPV6, false)
-        startVpn(mixedPort, apps, appMode, mtu, bypassLan, ipv6)
-        return START_NOT_STICKY
-    }
-
-    private fun startVpn(
-        mixedPort: Int,
-        apps: List<String>,
-        appMode: String,
-        mtu: Int,
-        bypassLan: Boolean,
-        ipv6: Boolean,
-    ) {
-        stopVpnInternal()
         ensureNotificationChannel()
         val notification = buildNotification(mixedPort)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -120,6 +74,29 @@ class KazenloVpnService : VpnService() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
+        CoreSupervisor.worker.post {
+            val success = runCatching {
+                check(active === this && CoreSession.snapshot() != null)
+                lastError = null
+                if (attached) CoreSupervisor.request("/tun/detach", JSONObject())
+                startVpn(apps, appMode, mtu, bypassLan, ipv6)
+                val sock = checkNotNull(activeSocketSpec)
+                val payload = JSONObject().put("sock", sock).put("mtu", mtu).put("ipv6", ipv6)
+                check(CoreSupervisor.request("/tun/attach", payload).getBoolean("enabled"))
+                attached = true
+            }.isSuccess
+            if (!success && active === this) stopVpn(killCore = true)
+            reply?.send(if (success) 1 else 0, android.os.Bundle().apply {
+                putString("error", lastError ?: "内核未能接管 VPN 通道。")
+            })
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun startVpn(
+        apps: List<String>, appMode: String, mtu: Int, bypassLan: Boolean, ipv6: Boolean
+    ) {
+        stopVpnInternal()
         val builder = Builder()
             .setSession("Kazenlo")
             .setMtu(mtu)
@@ -156,8 +133,6 @@ class KazenloVpnService : VpnService() {
                 builder.addDnsServer("fd00:a7e0:726f::1")
             } catch (_: Exception) {
                 lastError = "无法配置 IPv6 路由。"
-                startLatch?.countDown()
-                stopVpn()
                 return
             }
         }
@@ -199,8 +174,6 @@ class KazenloVpnService : VpnService() {
         }
         if (pfd == null) {
             if (lastError == null) lastError = "Android 系统拒绝建立 VPN 通道。"
-            startLatch?.countDown()
-            stopSelf()
             return
         }
 
@@ -215,8 +188,6 @@ class KazenloVpnService : VpnService() {
                 pfd.close()
             } catch (_: Exception) {
             }
-            startLatch?.countDown()
-            stopSelf()
             return
         }
 
@@ -224,7 +195,6 @@ class KazenloVpnService : VpnService() {
         fdServer = server
         running.set(true)
         activeSocketSpec = "@$sockName"
-        isRunning = true
 
         acceptThread = Thread({
             while (running.get()) {
@@ -252,8 +222,6 @@ class KazenloVpnService : VpnService() {
             start()
         }
 
-        // Notify Dart ONLY AFTER both TUN fd and LocalServerSocket are live!
-        startLatch?.countDown()
     }
 
     private fun ensureNotificationChannel() {
@@ -305,7 +273,7 @@ class KazenloVpnService : VpnService() {
 
     private fun stopVpnInternal() {
         running.set(false)
-        isRunning = false
+        attached = false
         activeSocketSpec = null
         try {
             fdServer?.close()
@@ -320,50 +288,33 @@ class KazenloVpnService : VpnService() {
         acceptThread = null
     }
 
-    private fun stopOwnedCore() {
-        killOrphanCore()
-    }
-
     private fun stopVpn(killCore: Boolean = false) {
+        val detachFailed = attached && !killCore && runCatching {
+            CoreSupervisor.request("/tun/detach", JSONObject())
+        }.isFailure
         stopVpnInternal()
-        if (killCore) {
-            stopOwnedCore()
-        }
-        if (activeInstance === this) {
-            activeInstance = null
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            stopForeground(STOP_FOREGROUND_REMOVE)
-        } else {
-            @Suppress("DEPRECATION")
-            stopForeground(true)
-        }
+        if (killCore || detachFailed) CoreSupervisor.stop()
+        if (active === this) active = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        // If user swipes Kazenlo away while VPN is not actively running,
-        // clean up any background libavenroute.so so zero ports linger.
-        if (!isRunning) {
-            stopOwnedCore()
-            stopSelf()
-        }
+        CoreSupervisor.worker.post { if (active === this && !attached) stopVpn(true) }
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onRevoke() {
-        // Another VPN app (e.g. FlClash) took over: immediately release TUN AND
-        // forcefully stop libavenroute.so so zero sockets or DNS ports linger.
-        stopVpn(killCore = true)
-        super.onRevoke()
+        CoreSupervisor.worker.post { if (active === this) stopVpn(true) }
     }
 
     override fun onDestroy() {
-        val unexpected = activeInstance === this && isRunning
-        stopVpnInternal()
-        if (unexpected) stopOwnedCore()
-        if (activeInstance === this) {
-            activeInstance = null
+        CoreSupervisor.worker.post {
+            if (active === this) {
+                active = null
+                CoreSupervisor.stop()
+            }
+            stopVpnInternal()
         }
         super.onDestroy()
     }

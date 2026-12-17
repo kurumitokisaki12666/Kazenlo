@@ -10,6 +10,7 @@ import 'core_process.dart';
 import 'main.dart' show Destination;
 import 'mobile_overview.dart';
 import 'motion_widgets.dart';
+import 'design/glass.dart';
 import 'theme.dart';
 
 class Overview extends StatefulWidget {
@@ -527,9 +528,9 @@ class _OverviewState extends State<Overview> {
           '${secAgo == 0 ? "现在" : "-${secAgo}s"} · ↓ ${_formatRate(d)}  ↑ ${_formatRate(u)}';
     }
 
-    return Panel(
+    return GlassPanel(
       child: Padding(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.all(GlassTokens.inset),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,

@@ -11,6 +11,7 @@ import 'package:yaml/yaml.dart';
 import 'android_bridge.dart';
 import 'clash_api.dart';
 import 'config.dart';
+import 'design/glass.dart';
 import 'core_process.dart';
 import 'native.dart';
 import 'subscription_fetcher.dart';
@@ -57,7 +58,7 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.5.2';
+  static const appVersion = '0.6.0';
   static const baseline = '0.3.5';
   static const logLimit = 1500;
   static const defaultBypass =
@@ -102,7 +103,8 @@ class AppModel extends ChangeNotifier {
   var smartTakeover = false;
   var showHealthScore = false;
   var autoStartCore = true;
-  var liquidGlassBlur = true;
+  GlassMode glassMode = GlassMode.auto;
+  bool get liquidGlassBlur => glassMode != GlassMode.still;
   var delayTestUrl = 'http://www.gstatic.com/generate_204';
   Map<String, dynamic> rewriteConfig = {
     'enabled': false,
@@ -183,7 +185,7 @@ class AppModel extends ChangeNotifier {
   bool get sampled => _lastTrafficAt != null;
   int appMemoryBytes = 0;
   int coreMemoryBytes = 0;
-  int get totalMemoryBytes => appMemoryBytes + coreMemoryBytes;
+  int get totalMemoryBytes => appMemoryBytes + coreMemoryBytes + vpnMemoryBytes;
 
   final _history = ListQueue<CoreLog>();
   Timer? _logTimer;
@@ -195,20 +197,6 @@ class AppModel extends ChangeNotifier {
   bool get tunEnabled => running && core.tunDevice != null;
   Profile get example => exampleYaml;
   File get _settings => File(p.join(data.path, 'settings.json'));
-  Future<void> _saveAndroidCoreSession() async {
-    if (!Platform.isAndroid || core.pid == null) return;
-    try {
-      await AndroidBridge.registerCore(jsonEncode({
-        'pid': core.pid, 'apiUrl': core.apiUrl,
-        'mixed': core.mixed, 'socks': core.socks, 'http': core.http,
-        'secret': _activeSecret, 'version': version,
-      }));
-    } catch (_) {
-      await core.stop();
-      rethrow;
-    }
-  }
-
   Future<void> _clearAndroidCoreSession() async {
     if (!Platform.isAndroid) return;
     // Only remove legacy metadata. A PID from disk is never authority to signal.
@@ -220,21 +208,24 @@ class AppModel extends ChangeNotifier {
 
   /// Attempt to seamlessly re-attach to an already-running resident AvenRoute
   /// core on Android after the OS destroyed and recreated our Flutter Activity.
-  Future<bool> _tryReattachExistingAndroidCore() async {
+  Future<bool> _tryReattachExistingAndroidCore(String snapshot) async {
     if (!Platform.isAndroid || running) return false;
     try {
       await _clearAndroidCoreSession();
-      final snapshot = await AndroidBridge.currentCore();
-      if (snapshot == null) return false;
+
       final raw = jsonDecode(snapshot);
       if (raw is! Map) return false;
       final savedPid = raw['pid'] is int ? raw['pid'] as int : null;
       final savedApiUrl = raw['apiUrl']?.toString().trim() ?? '';
-      if (savedPid == null || savedPid <= 1 || savedApiUrl.isEmpty) {
+      if (savedPid == null || savedPid <= 1) {
         return false;
       }
       if (!native.alive(savedPid)) return false;
 
+      if (savedApiUrl.isEmpty && raw['version'] == version && await AndroidBridge.currentCore() == snapshot) {
+        core.attachExisting(pid: savedPid, apiUrl: null, mixed: raw['mixed'], socks: raw['socks'], http: raw['http']);
+        return true;
+      }
       final savedSecret = raw['secret']?.toString();
       final base = Uri.tryParse(savedApiUrl);
       if (base == null || base.scheme != 'http' || !base.hasPort ||
@@ -455,7 +446,8 @@ class AppModel extends ChangeNotifier {
           model.autoStartCore = json['autoStartCore'] as bool;
         }
         if (json['liquidGlassBlur'] is bool) {
-          model.liquidGlassBlur = json['liquidGlassBlur'] as bool;
+          model.glassMode = GlassMode.values.where((m) => m.name == json['glassMode']).firstOrNull ??
+              (json['liquidGlassBlur'] == true ? GlassMode.auto : GlassMode.still);
         }
         if (json['smartTakeover'] is bool) {
           model.smartTakeover = json['smartTakeover'] as bool;
@@ -540,7 +532,12 @@ class AppModel extends ChangeNotifier {
     return model;
   }
 
+  int vpnMemoryBytes = 0;
+  int? _servicePid;
   void _sampleMemory() {
+    if (_servicePid != null) {
+      vpnMemoryBytes = native.processMemory(_servicePid!)?.workingSetBytes ?? 0;
+    }
     final appMem = native.processMemory(pid);
     if (appMem != null) {
       appMemoryBytes = appMem.workingSetBytes;
@@ -569,9 +566,7 @@ class AppModel extends ChangeNotifier {
         activeConnections: 0,
       );
       if (systemProxy && !_restartingCore) {
-        if (Platform.isAndroid) {
-          unawaited(AndroidBridge.stopVpn());
-        } else {
+        if (!Platform.isAndroid) {
           try {
             native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
           } catch (_) {}
@@ -618,20 +613,22 @@ class AppModel extends ChangeNotifier {
 
   Future<void> autoStartOnLaunch() async {
     if (Platform.isAndroid) {
-      // First, seamlessly re-attach if the resident AvenRoute core is ALREADY
-      // alive in the background (e.g. Android recreated the UI Activity while
-      // KazenloVpnService + libavenroute.so kept running) — ZERO restart!
-      if (await _tryReattachExistingAndroidCore()) {
-        return;
-      }
-      // Only if the background core is genuinely dead, clean up any orphaned
-      // VpnService so the phone is never stuck in a dead TUN blackhole.
-      try {
-        if (await AndroidBridge.isVpnRunning() && !running) {
-          await AndroidBridge.stopVpn();
+      // Only an authoritative empty snapshot permits launching a new process.
+      // A timeout or transient controller error must never tear down a live VPN.
+      for (var attempt = 0; attempt < 3; attempt++) {
+        if (_disposed || running || busy) return;
+        try {
+          final snapshot = await AndroidBridge.currentCore();
+          if (snapshot == null) break;
+          if (await _tryReattachExistingAndroidCore(snapshot)) return;
+        } catch (_) {}
+        if (attempt == 2) {
+          applyFailure = '暂时无法确认后台会话，已有连接未被停止。';
+          notifyListeners();
+          return;
         }
-      } catch (_) {}
-      if (!running && !busy) await AndroidBridge.stopOwnedCore();
+        await Future<void>.delayed(Duration(milliseconds: 250 << attempt));
+      }
       if (!autoStartCore || running || busy || applied.text.trim().isEmpty) {
         return;
       }
@@ -712,7 +709,7 @@ class AppModel extends ChangeNotifier {
     bool? vpnBypassLan,
     bool? vpnIpv6,
     bool? autoStartCore,
-    bool? liquidGlassBlur,
+
     bool? smartTakeover,
     bool? showHealthScore,
     String? delayTestUrl,
@@ -741,7 +738,8 @@ class AppModel extends ChangeNotifier {
         'vpnBypassLan': vpnBypassLan ?? this.vpnBypassLan,
         'vpnIpv6': vpnIpv6 ?? this.vpnIpv6,
         'autoStartCore': autoStartCore ?? this.autoStartCore,
-        'liquidGlassBlur': liquidGlassBlur ?? this.liquidGlassBlur,
+        'liquidGlassBlur': liquidGlassBlur,
+        'glassMode': glassMode.name,
         'smartTakeover': smartTakeover ?? this.smartTakeover,
         'showHealthScore': showHealthScore ?? this.showHealthScore,
         'delayTestUrl': delayTestUrl ?? this.delayTestUrl,
@@ -834,9 +832,6 @@ class AppModel extends ChangeNotifier {
           // so every socket/port/service is 100% released.
           wantSystemProxy = false;
           systemProxy = false;
-          try {
-            await _api?.detachAndroidTun();
-          } catch (_) {}
           core.tunDevice = null;
           await AndroidBridge.stopVpn();
           if (core.hasProcess) {
@@ -895,38 +890,17 @@ class AppModel extends ChangeNotifier {
           bypassLan: vpnBypassLan,
           ipv6: vpnIpv6,
         );
-        if (!vpnRes.ok || vpnRes.sockSpec == null) {
+        if (!vpnRes.ok) {
           wantSystemProxy = false;
-          throw FormatException(vpnRes.error ?? '未授予 Android VPN 权限，已取消开启。');
+          throw FormatException(vpnRes.error ?? '未授予 Android VPN 权限。');
         }
-        try {
-          // Synchronously verify SCM_RIGHTS TUN fd handoff inside the resident core!
-          final api = _api;
-          if (api == null) {
-            throw const FormatException('内核控制接口未就绪。');
-          }
-          await api.attachAndroidTun(sock: vpnRes.sockSpec!, mtu: vpnMtu, ipv6: vpnIpv6);
-          core.tunDevice = 'android-vpn';
-          core.tunError = null;
-          systemProxy = true;
-          _log(
-            LogSource.system,
-            '已热挂载 Android 全流量 L3 TUN VPN（MTU $vpnMtu，本地端口 $port，内核常驻零重启）',
-          );
-        } catch (err) {
-          wantSystemProxy = false;
-          systemProxy = false;
-          core.tunDevice = null;
-          await AndroidBridge.stopVpn();
-          applyFailure = _message(err);
-          rethrow;
-        }
+        core.tunDevice = 'android-vpn';
+        core.tunError = null;
+        systemProxy = true;
+        _log(LogSource.system, 'VPN 服务已确认内核接管 TUN。');
       } else {
         wantSystemProxy = false;
         systemProxy = false;
-        try {
-          await _api?.detachAndroidTun();
-        } catch (_) {}
         core.tunDevice = null;
         await AndroidBridge.stopVpn();
         if (!autoStartCore && core.hasProcess) {
@@ -1375,9 +1349,6 @@ class AppModel extends ChangeNotifier {
         // normal direct internet instead of sitting on a 0-node default.yaml VPN.
         wantSystemProxy = false;
         systemProxy = false;
-        try {
-          await _api?.detachAndroidTun();
-        } catch (_) {}
         core.tunDevice = null;
         await AndroidBridge.stopVpn();
       }
@@ -1612,6 +1583,14 @@ class AppModel extends ChangeNotifier {
     if (Platform.isAndroid && !core.checkAttachedAlive()) {
       return;
     }
+    if (Platform.isAndroid && running) {
+      try {
+        _servicePid ??= await AndroidBridge.servicePid();
+        for (final entry in await AndroidBridge.coreLogs()) {
+          if (entry.isNotEmpty) _log(entry.startsWith('E') ? LogSource.stderr : LogSource.stdout, entry.substring(1));
+        }
+      } catch (_) { _servicePid = null; }
+    }
     final prevAppMem = appMemoryBytes;
     final prevCoreMem = coreMemoryBytes;
     _sampleMemory();
@@ -1647,20 +1626,15 @@ class AppModel extends ChangeNotifier {
         native.trimMemory();
         _sampleMemory();
       }
-      if (Platform.isAndroid && systemProxy) {
+      if (Platform.isAndroid && !busy) {
         try {
-          final vpnAlive = await AndroidBridge.isVpnRunning();
-          if (!vpnAlive && systemProxy) {
-            systemProxy = false;
-            wantSystemProxy = false;
-            core.tunDevice = null;
-            try {
-              await api.detachAndroidTun();
-            } catch (_) {}
-            _log(LogSource.system, 'Android VPN 已断开或被其他代理应用接管，已自动释放 TUN 通道。');
+          final active = await AndroidBridge.isVpnRunning();
+          if (_controller == api && !busy && systemProxy != active) {
+            systemProxy = wantSystemProxy = active;
+            core.tunDevice = active ? 'android-vpn' : null;
             notifyListeners();
           }
-        } catch (_) {}
+        } catch (_) { _servicePid = null; }
       }
       if (proxyGuardEnabled &&
           !Platform.isAndroid &&
@@ -1833,6 +1807,13 @@ class AppModel extends ChangeNotifier {
     // with KazenloVpnService's unique per-session abstract socket, so never
     // enable static startup TUN or legacy @kazenlo_tun_fd during _launch().
     if (Platform.isAndroid && parsed.isYaml) {
+      if (parsed.externalController == null) {
+        _activeSecret = _generateApiSecret();
+        final map = Map<String, dynamic>.from(loadYaml(launchText) as Map);
+        map['external-controller'] = '127.0.0.1:0';
+        map['secret'] = _activeSecret;
+        launchText = jsonEncode(map);
+      }
       launchText = prepareAndroidRuntimeYaml(
         launchText,
         enableTun: false,
@@ -1840,10 +1821,11 @@ class AppModel extends ChangeNotifier {
     }
     var effectiveParsed = parsed;
     if (Platform.isAndroid) {
-      await _cleanupStaleAndroidCore();
+      await _clearAndroidCoreSession();
       if (parsed.isYaml) {
         launchText = await _ensureFreeAndroidPorts(launchText);
         effectiveParsed = ParsedConfig.fromMap(native.parse(launchText));
+        _activeSecret = effectiveParsed.secret;
       }
     }
     final snapshot = File(p.join(data.path, 'running-$pid.$ext'));
@@ -1855,9 +1837,7 @@ class AppModel extends ChangeNotifier {
         version,
         effectiveParsed,
       );
-      if (Platform.isAndroid && core.pid != null) {
-        await _saveAndroidCoreSession();
-      }
+
       if (rewriteConfig['enabled'] == true) {
         unawaited(_api?.updateRewriteConfig(rewriteConfig));
       }
@@ -2485,11 +2465,6 @@ class AppModel extends ChangeNotifier {
     return out.join('\n');
   }
 
-  Future<void> _cleanupStaleAndroidCore() async {
-    await _clearAndroidCoreSession();
-    await AndroidBridge.stopOwnedCore();
-  }
-
   Future<void> updateRewriteConfig(Map<String, dynamic> next) async {
     if (_disposed) return;
     rewriteConfig = next;
@@ -2521,7 +2496,6 @@ class AppModel extends ChangeNotifier {
     if (!Platform.isAndroid || !systemProxy) return;
     final port = _parsePort(core.systemProxyAddress) ?? 17890;
     try {
-      await _api?.detachAndroidTun();
       final res = await AndroidBridge.startVpn(
         port,
         disallowedApps: bypassApps,
@@ -2530,8 +2504,7 @@ class AppModel extends ChangeNotifier {
         bypassLan: vpnBypassLan,
         ipv6: vpnIpv6,
       );
-      if (res.ok && res.sockSpec != null) {
-        await _api?.attachAndroidTun(sock: res.sockSpec!, mtu: vpnMtu, ipv6: vpnIpv6);
+      if (res.ok) {
         _log(LogSource.system, '已热更新 Android VPN（$reason，内核零重启）。');
       }
     } catch (err) {
@@ -2591,9 +2564,6 @@ class AppModel extends ChangeNotifier {
       wantSystemProxy = false;
       systemProxy = false;
       try {
-        await _api?.detachAndroidTun();
-      } catch (_) {}
-      try {
         await AndroidBridge.stopVpn();
       } catch (_) {}
       if (core.hasProcess) {
@@ -2606,14 +2576,11 @@ class AppModel extends ChangeNotifier {
     }
   }
 
-  Future<void> setLiquidGlassBlur(bool enabled) async {
-    if (_disposed) return;
-    liquidGlassBlur = enabled;
-    settingsMessage = enabled ? '已开启底部栏真液态玻璃磨砂。' : '已切换为省电半透明模式。';
+  Future<void> setGlassMode(GlassMode mode) async {
+    if (_disposed || glassMode == mode) return;
+    glassMode = mode;
     notifyListeners();
-    try {
-      await _persist(liquidGlassBlur: enabled);
-    } catch (_) {}
+    await _persist();
   }
 
   Future<void> setDelayTestUrl(String url) async {
@@ -2630,9 +2597,6 @@ class AppModel extends ChangeNotifier {
   Future<void> restartResidentCore() => _operation(() async {
     final wasVpn = systemProxy;
     if (Platform.isAndroid && wasVpn) {
-      try {
-        await _api?.detachAndroidTun();
-      } catch (_) {}
       await AndroidBridge.stopVpn();
       systemProxy = false;
     }
@@ -2649,8 +2613,7 @@ class AppModel extends ChangeNotifier {
         bypassLan: vpnBypassLan,
         ipv6: vpnIpv6,
       );
-      if (res.ok && res.sockSpec != null) {
-        await _api?.attachAndroidTun(sock: res.sockSpec!, mtu: vpnMtu, ipv6: vpnIpv6);
+      if (res.ok) {
         core.tunDevice = 'android-vpn';
         systemProxy = true;
       }

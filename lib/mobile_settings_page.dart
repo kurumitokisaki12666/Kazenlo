@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'android_bridge.dart';
 import 'app_model.dart';
+import 'design/glass.dart';
 import 'theme.dart';
 
 /// Clean, organized iOS/FlClash-style Grouped Settings for Android:
@@ -373,12 +374,18 @@ class _MobileSettingsPageState extends State<MobileSettingsPage> {
               current: model.theme,
               onSelected: (m) => unawaited(model.setTheme(m)),
             ),
-            _SwitchRow(
-              icon: Icons.blur_on_rounded,
-              title: '真液态玻璃效果',
-              subtitle: 'GLSL 折射与果冻透镜（关闭可更省电）',
-              value: model.liquidGlassBlur,
-              onChanged: (v) => unawaited(model.setLiquidGlassBlur(v)),
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('液态玻璃 · 渲染质量'),
+                const SizedBox(height: 8),
+                Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final mode in GlassMode.values)
+                    ChoiceChip(label:Text(mode.label),showCheckmark:false,
+                      selected:model.glassMode==mode,
+                      onSelected: (_) => unawaited(model.setGlassMode(mode))),
+                ]),
+              ]),
             ),
             _ActionRow(
               icon: Icons.speed_rounded,

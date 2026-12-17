@@ -7,6 +7,7 @@ import 'package:prism_ui/prism_ui.dart' as prism;
 import 'app_model.dart';
 import 'main.dart' show Destination;
 import 'motion_widgets.dart';
+import 'design/glass.dart';
 import 'theme.dart';
 
 /// Refined Android mobile home combining:
@@ -102,7 +103,7 @@ class _MobileOverviewState extends State<MobileOverview> {
         ? _fmtMem(model.totalMemoryBytes)
         : '—';
     final memSubText = running
-        ? '内核 ${_fmtMem(model.coreMemoryBytes)} · 应用 ${_fmtMem(model.appMemoryBytes)}'
+        ? '内核 ${_fmtMem(model.coreMemoryBytes)} · 界面 ${_fmtMem(model.appMemoryBytes)} · 服务 ${_fmtMem(model.vpnMemoryBytes)}'
         : '应用 ${_fmtMem(model.appMemoryBytes)}';
 
     return SingleChildScrollView(
@@ -429,17 +430,8 @@ class _MobileOverviewState extends State<MobileOverview> {
     required String primaryNode,
   }) {
     final accent = connected ? colors.good : colors.accent;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-      decoration: BoxDecoration(
-        color: colors.panelSolid,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: connected
-              ? colors.good.withValues(alpha: colors.isDark ? 0.34 : 0.26)
-              : colors.line,
-        ),
-      ),
+    return GlassPanel(child: Padding(
+      padding: const EdgeInsets.all(GlassTokens.inset),
       child: Row(
         children: [
           Expanded(
@@ -522,20 +514,26 @@ class _MobileOverviewState extends State<MobileOverview> {
             ),
           ),
           const SizedBox(width: 12),
-          prism.ElasticPress(
+          Semantics(
+            label: connected ? '断开 VPN' : '连接 VPN',
+            button: true,
+            child: prism.ElasticPress(
             enabled: !model.busy,
             child: GestureDetector(
               onTap: model.busy
                   ? null
                   : () => unawaited(model.setSystemProxy(!connected)),
               child: AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
+                duration: GlassTokens.motion,
                 curve: Curves.easeOutCubic,
-                width: 54,
-                height: 54,
+                width: GlassTokens.button,
+                height: GlassTokens.button,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: accent,
+                  border: Border.all(color: Colors.white.withValues(alpha:.68),width:1.5),
+                  gradient: RadialGradient(center: const Alignment(-.42,-.62),radius:1,
+                    colors:[Color.lerp(accent,Colors.white,.42)!,accent,Color.lerp(accent,Colors.black,.25)!]),
+                  boxShadow: [BoxShadow(color:accent.withValues(alpha:.32),blurRadius:22,offset:const Offset(0,7))],
                 ),
                 child: Center(
                   child: model.busy
@@ -557,10 +555,10 @@ class _MobileOverviewState extends State<MobileOverview> {
                 ),
               ),
             ),
-          ),
+          )),
         ],
       ),
-    );
+    ));
   }
 
   Widget _buildModeBar(Desk colors) {

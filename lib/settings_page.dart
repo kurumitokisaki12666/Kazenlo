@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'android_bridge.dart';
 import 'app_model.dart';
 import 'mobile_settings_page.dart';
+import 'design/glass.dart';
 import 'theme.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -372,13 +373,13 @@ class _SettingsPageState extends State<SettingsPage> {
               onChanged: (v) => unawaited(model.setAutoStartCore(v)),
             ),
             const SizedBox(height: 12),
-            _SettingToggleRow(
-              title: '底部栏真液态玻璃磨砂',
-              subtitle: '启用实时 BackdropFilter 液态折射模糊效果（关闭可略微省电）',
-              value: model.liquidGlassBlur,
-              enabled: true,
-              onChanged: (v) => unawaited(model.setLiquidGlassBlur(v)),
-            ),
+            const Text('液态玻璃 · 渲染质量'),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              for (final mode in GlassMode.values)
+                ChoiceChip(label:Text(mode.label),showCheckmark:false,
+                  selected:model.glassMode==mode,
+                  onSelected: (_) => unawaited(model.setGlassMode(mode))),
+            ]),
             const Divider(height: 24),
             Text(
               '外观主题',

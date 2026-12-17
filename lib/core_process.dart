@@ -36,7 +36,6 @@ class CoreLog {
   String get line => '$clock  [${source.label}]  $text';
 }
 
-int get appPid => pid;
 
 class CoreProcess {
   CoreProcess(this.native, this.changed, this.log);
@@ -61,7 +60,7 @@ class CoreProcess {
   /// after Android reclaimed the Flutter UI Activity (zero restart, zero drop).
   void attachExisting({
     required int pid,
-    required String apiUrl,
+    required String? apiUrl,
     String? mixed,
     String? socks,
     String? http,
@@ -149,20 +148,25 @@ class CoreProcess {
     changed();
     _CoreRun? run;
     try {
+      if (Platform.isAndroid) {
+        final raw = await AndroidBridge.launchCore(snapshot.path, version, config.secret ?? '');
+        final state = jsonDecode(raw) as Map<String, dynamic>;
+        attachExisting(
+          pid: state['pid'] as int, apiUrl: state['apiUrl'] as String?,
+          mixed: state['mixed'] as String?, socks: state['socks'] as String?,
+          http: state['http'] as String?,
+        );
+        return;
+      }
       final stopFile = File(
         '${snapshot.path}.${DateTime.now().microsecondsSinceEpoch}.stop',
       );
       final process = await Process.start(
         executable.path,
         [snapshot.path],
-        // On Android, nativeLibDir is read-only; use writable app filesDir so
-        // AvenRoute caches rule-providers & proxy-providers on disk (10x faster startup!).
-        workingDirectory: Platform.isAndroid
-            ? snapshot.parent.path
-            : executable.parent.path,
+        workingDirectory: executable.parent.path,
         environment: {
           'AVENROUTE_STOP_FILE': stopFile.path,
-          if (Platform.isAndroid) 'KAZENLO_OWNER_PID': '$appPid',
           ...?extraEnvironment,
         },
       );

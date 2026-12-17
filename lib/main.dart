@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show FrameTiming;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:prism_ui/icons/glyph.dart' as prism_glyph;
 import 'package:prism_ui/prism_ui.dart' as prism;
 
+import 'android_bridge.dart';
 import 'app_model.dart';
 import 'config_page.dart';
 import 'connections_page.dart';
@@ -16,13 +18,16 @@ import 'overview.dart';
 import 'proxies_page.dart';
 import 'rules_page.dart';
 import 'settings_page.dart';
+import 'design/glass.dart';
 import 'theme.dart';
 import 'tools_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (Platform.isAndroid) {
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    unawaited(SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge));
+    runApp(const _Opening());
+    await WidgetsBinding.instance.endOfFrame;
   }
   // Cap Flutter's raster image cache to 8 MB (default 100 MB) for lean RAM.
   PaintingBinding.instance.imageCache.maximumSizeBytes = 8 << 20;
@@ -48,6 +53,23 @@ Future<void> main() async {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _Opening extends StatelessWidget {
+  const _Opening();
+  @override
+  Widget build(BuildContext context) {
+    final dark = MediaQuery.platformBrightnessOf(context) == Brightness.dark;
+    return ColoredBox(
+      color: dark ? const Color(0xff0b1020) : const Color(0xffeff4fc),
+      child: CustomPaint(painter: Aurora(dark), child: Center(
+        child: Text('Kazenlo', textDirection: TextDirection.ltr, style: TextStyle(
+          fontSize: 32, fontWeight: FontWeight.w700, letterSpacing: -1,
+          color: dark ? Colors.white : const Color(0xff182238),
+        )),
+      )),
     );
   }
 }
@@ -106,15 +128,44 @@ class Shell extends StatefulWidget {
 class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Destination destination = Destination.overview;
   ToolTab toolTab = ToolTab.stats;
+  final _budget = GlassBudget();
+  bool _lowRam = false;
+  void _timings(List<FrameTiming> frames) {
+    if (!mounted || widget.model.glassMode != GlassMode.auto) return;
+    final hz = View.of(context).display.refreshRate;
+    final old = _budget.level;
+    for (final frame in frames) {
+      _budget.sample(frame.buildDuration > frame.rasterDuration ?
+        frame.buildDuration.inMicroseconds : frame.rasterDuration.inMicroseconds, hz);
+    }
+    if (old != _budget.level) setState(() {});
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    widget.model.trimMemory();
+    setState(_budget.pressure);
+  }
+
+  Future<void> _readDevice() async {
+    try {
+      final low = await AndroidBridge.lowRam();
+      if (mounted) setState(() => _lowRam = low);
+    } catch (_) {}
+  }
+
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addTimingsCallback(_timings);
+    if (Platform.isAndroid) unawaited(_readDevice());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeTimingsCallback(_timings);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -259,7 +310,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           final selectedIndex = dockItems
               .indexOf(effectiveDest)
               .clamp(0, dockItems.length - 1);
-          final glassEnabled = widget.model.liquidGlassBlur;
+          final mode = _budget.resolve(widget.model.glassMode,
+            lowRam: _lowRam, reduceMotion: MediaQuery.disableAnimationsOf(context));
+          final glassEnabled = mode != GlassMode.still;
 
           return prism.Theme(
             data: prismTheme,
@@ -268,10 +321,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               isMobile: useMobileDock,
               child: prism.LiquidGlassScope(
                 enabled: glassEnabled,
-                quality: prism.LiquidGlassQuality.ultra,
+                quality: mode == GlassMode.ultra ? prism.LiquidGlassQuality.ultra : prism.LiquidGlassQuality.standard,
                 child: prism.LiquidGlassHost(
                   enabled: glassEnabled,
-                  child: DecoratedBox(
+                  child: GlassScene(mode: mode, child: DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
@@ -280,7 +333,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                         stops: const [0.0, 0.28, 1.0],
                       ),
                     ),
-                    child: FocusTraversalGroup(
+                    child: CustomPaint(painter: Aurora(isDark), child: FocusTraversalGroup(
                       child: Stack(
                         children: [
                           Column(
@@ -463,8 +516,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                           ),
                         ],
                       ),
-                    ),
-                  ),
+                    )),
+                  )),
                 ),
               ),
             ),
