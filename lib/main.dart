@@ -37,6 +37,9 @@ Future<void> main() async {
     runApp(Kazenlo(model));
     final session = model.autoStartOnLaunch();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (Platform.isAndroid) {
+        await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
+      }
       model.startUpdates();
       await session;
       if (Platform.isAndroid) {
@@ -121,6 +124,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   final _schemes = <bool, prism.ColorScheme>{};
   final _budget = GlassBudget();
   bool _lowRam = false;
+  bool _canSampleBackdrop = !Platform.isAndroid;
   void _timings(List<FrameTiming> frames) {
     if (!mounted || widget.model.glassMode != GlassMode.auto) return;
     final hz = View.of(context).display.refreshRate;
@@ -141,8 +145,12 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   Future<void> _readDevice() async {
     try {
       final low = await AndroidBridge.lowRam();
-      if (mounted) setState(() => _lowRam = low);
+      _lowRam = low;
     } catch (_) {}
+    // Present the real, interactive home before allocating capture surfaces.
+    // Sampling the system splash during the first swap can stall software GPUs.
+    await WidgetsBinding.instance.waitUntilFirstFrameRasterized;
+    if (mounted) setState(() => _canSampleBackdrop = true);
   }
 
 
@@ -301,7 +309,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           final selectedIndex = dockItems
               .indexOf(effectiveDest)
               .clamp(0, dockItems.length - 1);
-          final mode = _budget.resolve(widget.model.glassMode,
+          final mode = !_canSampleBackdrop ? GlassMode.still : _budget.resolve(widget.model.glassMode,
             lowRam: _lowRam, reduceMotion: MediaQuery.disableAnimationsOf(context));
           final glassEnabled = mode != GlassMode.still;
 

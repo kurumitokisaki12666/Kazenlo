@@ -71,6 +71,7 @@ def memory(stage):
 
 def launch():
     output = shell('am', 'start', '-W', '-n', APP + '/.MainActivity')
+    print('launch status', re.findall(r'Status: (\w+)', output), flush=True)
     print('am start TotalTime ms', re.findall(r'TotalTime: (\d+)', output), flush=True)
 
 
@@ -91,6 +92,7 @@ def main():
     launch()
     time.sleep(6)
     screen('initial')
+    print('initial timings', re.findall(r'(?:frameMs|sessionMs)=\d+', shell('logcat', '-d', '-s', 'KazenloStartup:I')), flush=True)
     print('initial processes', list(processes()), flush=True)
     print('Checking native process', flush=True)
     wait_for(lambda: 'rust' in processes())
