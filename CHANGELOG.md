@@ -1,5 +1,11 @@
 # Kazenlo
 
+## 0.6.2 (Windows x64, build 57)
+
+- 设置分为常规与测速、代理与规则、更新与备份。可保存测速地址、超时、启动内核及自动检查偏好。
+- 终端命令只使用实际监听端口。局域网接入和恢复备份前增加确认，运行中应用共享或 YAML 覆写失败时回退。
+- 对齐随包 AvenRoute 0.3.4 的版本显示和选择。提供未签名的简体中文安装包和便携包。
+
 ## 0.6.1 (Android arm64 candidate, build 56)
 
 - Render the home screen directly. Reuse the theme palette and simplify glass surfaces across tabs.

@@ -53,7 +53,7 @@ app.*.map.json
 /vendor/README.md
 /vendor/CHANGELOG.md
 
-/vendor/AvenRoute-0.3.1-windows-x86_64.zip
+/vendor/AvenRoute-*-windows-x86_64.zip
 /vendor/LICENSE
 /vendor/WINDOWS-TUN.md
 /vendor/WINTUN-LICENSE.txt

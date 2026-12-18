@@ -1,6 +1,6 @@
 ; Kazenlo Windows x64 Installer Script (Inno Setup 6)
 #define MyAppName "Kazenlo"
-#define MyAppVersion "0.3.2"
+#define MyAppVersion "0.6.2"
 #define MyAppPublisher "kurumitokisaki12666"
 #define MyAppURL "https://github.com/kurumitokisaki12666/Kazenlo"
 #define MyAppExeName "Kazenlo.exe"
@@ -27,7 +27,7 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 RestartApplications=no
-ShowLanguageDialog=auto
+ShowLanguageDialog=yes
 
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "ChineseSimplified.isl"
@@ -47,6 +47,7 @@ Source: "{#Bin}\WINTUN-LICENSE.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Bin}\WINDOWS-TUN.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Bin}\data\*"; DestDir: "{app}\data"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\CHANGELOG.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\{#MyAppExeName}"

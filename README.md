@@ -10,20 +10,26 @@
 
 Kazenlo 是 [AvenRoute](https://github.com/kurumitokisaki12666/AvenRoute) 纯 Rust 代理内核的 Windows x64 桌面客户端（Flutter 界面）。它负责导入订阅与配置、管理代理组和节点、诊断分流规则、启停内核，并把内核的运行状态、流量与连接情况展示出来；真正的协议与分流由内置的 AvenRoute 内核完成，不依赖外部代理程序。
 
-## Windows x64 · 0.3.2 正式版
+## Windows x64 · [0.6.2 正式版](https://github.com/kurumitokisaki12666/Kazenlo/releases/tag/v0.6.2)
 
 随包内核为 [AvenRoute 0.3.4](https://github.com/kurumitokisaki12666/AvenRoute/releases/tag/v0.3.4)。客户端与内核 EXE 未签名。请核对 SHA-256，仅在可信目录运行，优先使用安装版。客户端启动请求管理员权限。可写目录中的便携文件及在线更新缓存缺少与受保护安装目录等价的防替换保证，哈希无法认证发布者。
 
-- 安装包 `Kazenlo-0.3.2-windows-x64-setup.exe` 支持简体中文，默认安装到 Program Files。
-- 便携包 `Kazenlo-0.3.2-windows-x64-portable.zip` 请完整解压，保留驱动和运行库。两个版本默认共用 `%LOCALAPPDATA%\Kazenlo`。先退出旧客户端，备份设置后再升级。不要共享包含订阅或凭据的设置文件。
+- 安装包 `Kazenlo-0.6.2-windows-x64-setup.exe` 支持简体中文，默认安装到 Program Files。
+- 便携包 `Kazenlo-0.6.2-windows-x64-portable.zip` 请完整解压，保留驱动和运行库。两个版本默认共用 `%LOCALAPPDATA%\Kazenlo`。先退出旧客户端，备份设置后再升级。不要共享包含订阅或凭据的设置文件。
 - 首次启动默认运行回环直连示例。导入订阅后，在「代理」页选择节点。要让遵循 Windows 代理设置的应用走代理，请手动打开「系统代理」。TUN 会更改路由，启用前阅读随附的 WINDOWS-TUN.md。
 - 「检测 Gemini 连接」仅在点击时请求两次公开首页，分别走系统网络与本机 HTTP 代理，不携带登录凭据，不修改系统设置。可达不代表账号或应用登录正常。
+
+## 设置
+
+- **常规与测速**　设置主题、开机自启、静默启动、打开客户端时运行内核和隐私打码。可选预设测速地址，也可填入不含凭据的 HTTP(S) 地址。选择 2、3、5、8 或 10 秒，点击「保存测速设置」后下次测速生效。单独测 DIRECT 使用国内连通性地址。
+- **代理与规则**　复制当前监听端口的终端命令，编辑系统代理绕过列表与 YAML 覆写。仅在可信网络开启局域网接入。关闭强制共享后仍须检查配置本身的 allow-lan 与监听地址。
+- **更新与备份**　可单独关闭内核自动检查，保留手动检查。升级前先导出备份，备份可能含订阅与凭据，请妥善保管。
 
 ## 切换、测速与统计
 
 兼容的 YAML 配置在同一内核中切换，新连接使用新策略，旧连接可能保留。监听、TUN、认证等设置改变时需要重启内核。每份订阅单独记忆节点选择。兼容检查被拒绝后保留旧配置，错误详情见界面或日志。
 
-测速去重，最多同时进行 20 个请求，可中途停止。每个探测保留 4 秒预算。概览每 2 秒取样，短柱表示下载与上传，保留 30 次速率样本。内存为 Windows 进程工作集，随系统回收而变化。
+兼容模式下批量测速去重，客户端并发上限为 16，可中途停止。单节点超时默认 5 秒。概览每 2 秒取样，短柱表示下载与上传，保留 30 次速率样本。内存为 Windows 进程工作集，随系统回收而变化。
 
 ## 功能
 
@@ -49,14 +55,13 @@ Windows x64 构建需要 Flutter、Rust MSVC 与 Visual Studio C++：
 ```powershell
 cargo test --manifest-path native/Cargo.toml
 flutter analyze
-flutter test
 $env:KAZENLO_TEST_BUNDLE = "$PWD\build\windows\x64\runner\Release"
-flutter test test/core_lifecycle_test.dart
+flutter test --concurrency=1
 ```
 
 ## 说明
 
-Kazenlo 仍在快速迭代，版本号为 0.3.x。每个 Release 的说明都会写清该版本实际验证过什么、还有什么未验证（例如管理员 TUN 实流、真实订阅节点连通性），下载前请先读对应版本的说明并核对 SHA-256。内核本身的问题与协议细节见 [AvenRoute](https://github.com/kurumitokisaki12666/AvenRoute)。
+Windows 与 Android 分别发布。Windows 请使用本页顶部的版本链接。每个 Release 的说明都会写清该版本实际验证过什么、还有什么未验证（例如管理员 TUN 实流、真实订阅节点连通性），下载前请先读对应版本的说明并核对 SHA-256。内核本身的问题与协议细节见 [AvenRoute](https://github.com/kurumitokisaki12666/AvenRoute)。
 
 安装向导使用 [Inno Setup 简体中文语言文件](https://github.com/jrsoftware/issrc/blob/main/Files/Languages/ChineseSimplified.isl)，来源 blob `d0d44258f51aa3127fc0d1167a7c8be328a9bdcf`，见 [Inno Setup 许可](installer/Inno-LICENSE.txt)。
 
