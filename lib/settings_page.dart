@@ -4,10 +4,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'android_bridge.dart';
 import 'app_model.dart';
 import 'mobile_settings_page.dart';
-import 'design/glass.dart';
 import 'theme.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -21,823 +19,464 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _bypassCtrl;
   late final TextEditingController _overrideCtrl;
-  String? _copyHint;
+  late final TextEditingController _probe;
+  late int _timeout;
+  int _section = 0;
+  String? _feedback;
+  String? _probeError;
+  late int _lastTimeout;
+  Timer? _clearHint;
+  late String _lastBypass, _lastOverride, _lastProbe;
 
   AppModel get model => widget.model;
 
   @override
   void initState() {
     super.initState();
+    _lastBypass = model.customBypass;
+    _lastOverride = model.globalOverrideYaml;
+    _lastProbe = model.delayTestUrl;
+    _lastTimeout = _timeout = model.delayTimeoutMs;
+    _probe = TextEditingController(text: _lastProbe);
     _bypassCtrl = TextEditingController(
-      text: model.customBypass.isEmpty
-          ? AppModel.defaultBypass
-          : model.customBypass,
+      text: model.effectiveBypass ?? AppModel.defaultBypass,
     );
-    _overrideCtrl = TextEditingController(text: model.globalOverrideYaml);
+    _overrideCtrl = TextEditingController(text: _lastOverride);
   }
 
   @override
   void didUpdateWidget(covariant SettingsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final desiredBypass = model.customBypass.isEmpty
-        ? AppModel.defaultBypass
-        : model.customBypass;
-    if (_bypassCtrl.text != desiredBypass &&
-        _bypassCtrl.text.trim().isEmpty) {
-      _bypassCtrl.text = desiredBypass;
+    // Periodic runtime notifications must not refill an intentionally empty field.
+    if (model.customBypass != _lastBypass) {
+      _lastBypass = model.customBypass;
+      _bypassCtrl.text = model.effectiveBypass ?? AppModel.defaultBypass;
+    }
+    if (model.globalOverrideYaml != _lastOverride) {
+      _lastOverride = model.globalOverrideYaml;
+      _overrideCtrl.text = _lastOverride;
+    }
+    if (_lastProbe != model.delayTestUrl ||
+        _lastTimeout != model.delayTimeoutMs) {
+      _lastProbe = model.delayTestUrl;
+      _probe.text = _lastProbe;
+      _lastTimeout = _timeout = model.delayTimeoutMs;
     }
   }
 
   @override
   void dispose() {
+    _clearHint?.cancel();
+    _probe.dispose();
     _bypassCtrl.dispose();
     _overrideCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _copyTerminalCommand(String shell) async {
-    final addr = model.core.systemProxyAddress ?? '127.0.0.1:7890';
-    final cmd = switch (shell) {
-      'pwsh' =>
-        '\$env:HTTP_PROXY="http://$addr"; \$env:HTTPS_PROXY="http://$addr"; \$env:ALL_PROXY="socks5://$addr"',
-      'cmd' =>
-        'set HTTP_PROXY=http://$addr && set HTTPS_PROXY=http://$addr && set ALL_PROXY=socks5://$addr',
-      _ =>
-        'export http_proxy=http://$addr https_proxy=http://$addr all_proxy=socks5://$addr',
-    };
-    await Clipboard.setData(ClipboardData(text: cmd));
-    if (mounted) {
-      setState(() => _copyHint = '已复制 $shell 代理环境变量命令（$addr）。');
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (Platform.isAndroid) {
-      return MobileSettingsPage(model);
-    }
-    final colors = Desk.of(context);
-    final theme = Theme.of(context).textTheme;
-    final notice = _copyHint ?? model.settingsMessage;
-    final isErr =
-        notice != null && (notice.contains('失败') || notice.contains('无法'));
-
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
-    return SingleChildScrollView(
-      physics: const BouncingScrollPhysics(
-        parent: AlwaysScrollableScrollPhysics(),
-      ),
-      padding: EdgeInsets.only(bottom: bottomInset + 104),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (notice != null) ...[
-            Panel(
-              fillColor: colors.panelSolid,
-              borderColor: isErr
-                  ? colors.bad.withValues(alpha: 0.28)
-                  : colors.good.withValues(alpha: 0.28),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      isErr
-                          ? Icons.error_outline_rounded
-                          : Icons.check_circle_outline_rounded,
-                      size: 16,
-                      color: isErr ? colors.bad : colors.good,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: SelectableText(
-                        notice,
-                        style: theme.bodySmall?.copyWith(
-                          color: isErr ? colors.bad : colors.ink,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 14),
-          ],
-
-          // Row 1: System & Takeover + (Android: Appearance & Core) + Privacy / Backup / Diagnostics
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final sysCard = _buildSystemCard(colors, theme);
-              final mobileCard = Platform.isAndroid
-                  ? _buildAndroidAdvancedCard(colors, theme)
-                  : null;
-              final privCard = _buildPrivacyBackupCard(colors, theme);
-              if (constraints.maxWidth >= 740) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: sysCard),
-                    const SizedBox(width: 16),
-                    Expanded(child: privCard),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  sysCard,
-                  if (mobileCard != null) ...[
-                    const SizedBox(height: 14),
-                    mobileCard,
-                  ],
-                  if (Platform.isAndroid) ...[
-                    const SizedBox(height: 14),
-                    _buildAppUpdateCard(colors, theme),
-                  ],
-                  const SizedBox(height: 14),
-                  privCard,
-                ],
-              );
-            },
-          ),
-
-          const SizedBox(height: 16),
-
-          // Row 2: Bypass List (desktop only) + Global Declarative YAML Override
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final overrideCard = _buildOverrideCard(colors, theme);
-              if (Platform.isAndroid) {
-                return overrideCard;
-              }
-              final bypassCard = _buildBypassCard(colors, theme);
-              if (constraints.maxWidth >= 740) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(flex: 5, child: bypassCard),
-                    const SizedBox(width: 16),
-                    Expanded(flex: 7, child: overrideCard),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  bypassCard,
-                  const SizedBox(height: 14),
-                  overrideCard,
-                ],
-              );
-            },
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _openBypassAppsPicker(BuildContext context) async {
-    var includeSystem = false;
-    var apps = await AndroidBridge.getInstalledApps(includeSystem: false);
-    if (!context.mounted) return;
-    final selected = model.bypassApps.toSet();
-    var mode = model.bypassAppMode;
-    var query = '';
-    var loadingApps = false;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          final q = query.trim().toLowerCase();
-          final filtered = q.isEmpty
-              ? apps
-              : apps
-                    .where(
-                      (a) =>
-                          (a['name']?.toString() ?? '').toLowerCase().contains(q) ||
-                          (a['packageName']?.toString() ?? '').toLowerCase().contains(q),
-                    )
-                    .toList();
-          return AlertDialog(
-            title: const Text('分应用代理（游戏直连 / 白名单）'),
-            content: SizedBox(
-              width: 360,
-              height: 460,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('排除所选（黑名单）'),
-                        selected: mode != 'include',
-                        onSelected: (_) => setDialogState(() => mode = 'exclude'),
-                      ),
-                      ChoiceChip(
-                        label: const Text('仅代理所选（白名单）'),
-                        selected: mode == 'include',
-                        onSelected: (_) => setDialogState(() => mode = 'include'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    decoration: const InputDecoration(
-                      hintText: '搜索应用名或包名（如 王者荣耀、原神）',
-                      prefixIcon: Icon(Icons.search_rounded, size: 18),
-                      isDense: true,
-                    ),
-                    onChanged: (v) => setDialogState(() => query = v),
-                  ),
-                  SwitchListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('显示系统应用', style: TextStyle(fontSize: 12.5)),
-                    value: includeSystem,
-                    onChanged: (v) async {
-                      setDialogState(() {
-                        includeSystem = v;
-                        loadingApps = true;
-                      });
-                      final next = await AndroidBridge.getInstalledApps(
-                        includeSystem: v,
-                      );
-                      if (ctx.mounted) {
-                        setDialogState(() {
-                          apps = next;
-                          loadingApps = false;
-                        });
-                      }
-                    },
-                  ),
-                  Expanded(
-                    child: loadingApps
-                        ? const Center(child: CircularProgressIndicator(strokeWidth: 2))
-                        : filtered.isEmpty
-                        ? const Center(child: Text('未找到匹配的应用'))
-                        : ListView.builder(
-                            itemCount: filtered.length,
-                            itemBuilder: (_, idx) {
-                              final app = filtered[idx];
-                              final pkg = app['packageName']?.toString() ?? '';
-                              final name = app['name']?.toString() ?? pkg;
-                              final checked = selected.contains(pkg);
-                              return CheckboxListTile(
-                                dense: true,
-                                value: checked,
-                                title: Text(
-                                  name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                subtitle: Text(
-                                  pkg,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontSize: 11),
-                                ),
-                                onChanged: (v) => setDialogState(() {
-                                  if (v == true) {
-                                    selected.add(pkg);
-                                  } else {
-                                    selected.remove(pkg);
-                                  }
-                                }),
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              ),
-            ),
+  Future<bool> _confirm(String title, String message, String action) async {
+    return await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(title),
+            content: Text(message),
             actions: [
               TextButton(
-                onPressed: () => setDialogState(selected.clear),
-                child: const Text('清空'),
-              ),
-              TextButton(
-                onPressed: () => Navigator.of(ctx).pop(false),
+                onPressed: () => Navigator.pop(ctx, false),
                 child: const Text('取消'),
               ),
               FilledButton(
-                onPressed: () => Navigator.of(ctx).pop(true),
-                child: Text('保存（${selected.length}）'),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(action),
               ),
             ],
-          );
-        },
-      ),
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> _changeLan(bool value) async {
+    if (value &&
+        !await _confirm(
+          '允许局域网接入？',
+          '其他设备可能通过本机访问代理。请仅在可信网络中开启，并检查防火墙与入站认证。',
+          '允许接入',
+        )) {
+      return;
+    }
+    if (mounted) await model.setAllowLan(value);
+  }
+
+  Future<void> _copyTerminalCommand(String shell) async {
+    final cmd = terminalProxyCommand(
+      shell,
+      model.core.mixed,
+      model.core.http,
+      model.core.socks,
     );
-    if (confirmed == true) {
-      await model.setBypassApps(selected.toList()..sort(), mode: mode);
+    if (cmd == null || !model.running) return;
+    var message = '已复制 $shell 命令';
+    try {
+      await Clipboard.setData(ClipboardData(text: cmd));
+    } on PlatformException {
+      message = '无法写入剪贴板，请重试';
+    }
+    if (!mounted) return;
+    setState(() => _feedback = message);
+    _clearHint?.cancel();
+    _clearHint = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _feedback = null);
+    });
+  }
+
+  Widget _card(String title, List<Widget> body) => Panel(
+    child: Padding(
+      padding: const EdgeInsets.all(Desk.radius),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          for (final item in body) ...[const SizedBox(height: Desk.gap), item],
+        ],
+      ),
+    ),
+  );
+
+  Widget _toggle(
+    String title,
+    String subtitle,
+    bool value,
+    ValueChanged<bool> change, {
+    bool enabled = true,
+  }) => _SettingToggleRow(
+    title: title,
+    subtitle: subtitle,
+    value: value,
+    enabled: enabled && !model.busy,
+    onChanged: change,
+  );
+
+  Widget _choices<T>(
+    Map<T, String> labels,
+    T selected,
+    ValueChanged<T>? change,
+  ) => Wrap(
+    spacing: 8,
+    runSpacing: 6,
+    children: [
+      for (final item in labels.entries)
+        ChoiceChip(
+          label: Text(item.value),
+          selected: item.key == selected,
+          showCheckmark: item.key == selected,
+          selectedColor: Desk.of(context).accent.withValues(alpha: .17),
+          checkmarkColor: Desk.of(context).accent,
+          side: item.key == selected
+              ? BorderSide(color: Desk.of(context).accent)
+              : null,
+          onSelected: change == null ? null : (_) => change(item.key),
+        ),
+    ],
+  );
+
+  Widget _general() => _card('外观与启动', [
+    _choices(
+      {ThemeMode.system: '跟随系统', ThemeMode.light: '浅色', ThemeMode.dark: '深色'},
+      model.theme,
+      model.busy ? null : model.setTheme,
+    ),
+    const Divider(height: 1),
+    _toggle(
+      '登录 Windows 时启动',
+      '登录后打开 Kazenlo',
+      model.autostartEnabled,
+      (v) => model.setAutostart(enabled: v, silent: model.silentStart),
+    ),
+    _toggle(
+      '静默启动到托盘',
+      '仅在开机自启时隐藏窗口',
+      model.silentStart,
+      (v) => model.setAutostart(enabled: true, silent: v),
+      enabled: model.autostartEnabled,
+    ),
+    _toggle(
+      '打开客户端时运行内核',
+      '下次打开时生效，不改变当前连接',
+      model.autoStartCore,
+      model.setAutoStartCore,
+    ),
+    _toggle(
+      '隐私打码',
+      '隐藏界面中的订阅域名和公网 IPv4',
+      model.privacyMode,
+      model.setPrivacyMode,
+    ),
+  ]);
+
+  Future<void> _saveProbe() async {
+    final valid = AppModel.validProbe(_probe.text.trim());
+    setState(
+      () => _probeError = valid ? null : '请输入完整的 HTTP 或 HTTPS 地址，不含账号和片段。',
+    );
+    if (!valid) return;
+    final ok = await model.saveProbe(_probe.text, _timeout);
+    if (mounted && ok) {
+      setState(() {
+        _probe.text = model.delayTestUrl;
+        _probeError = null;
+      });
     }
   }
 
-  Widget _buildAndroidAdvancedCard(Desk colors, TextTheme theme) {
-    const testPresets = [
-      ('Google', 'http://www.gstatic.com/generate_204'),
-      ('Cloudflare', 'http://cp.cloudflare.com/generate_204'),
-      ('GitHub', 'https://github.com/favicon.ico'),
-    ];
-    return Panel(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('内核、后台与外观', style: theme.titleMedium),
-            const SizedBox(height: 4),
-            Text(
-              '控制后台防误杀、液态玻璃特效、主题模式与节点测速行为。',
-              style: theme.bodySmall,
-            ),
-            const Divider(height: 24),
-            _SettingToggleRow(
-              title: '隐藏后台任务卡片（后台运行）',
-              subtitle: '从 Android 最近任务中隐藏 Kazenlo，防止一键清理或误划杀死常驻内核',
-              value: model.excludeFromRecents,
-              enabled: true,
-              onChanged: (v) => unawaited(model.setExcludeFromRecents(v)),
-            ),
-            const SizedBox(height: 12),
-            _SettingToggleRow(
-              title: '启动时自动运行常驻内核',
-              subtitle: '打开 App 自动拉起常驻 AvenRoute，开启 VPN 时零重启热挂载',
-              value: model.autoStartCore,
-              enabled: true,
-              onChanged: (v) => unawaited(model.setAutoStartCore(v)),
-            ),
-            const SizedBox(height: 12),
-            const Text('液态玻璃 · 渲染质量'),
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final mode in GlassMode.values)
-                ChoiceChip(label:Text(mode.label),showCheckmark:false,
-                  selected:model.glassMode==mode,
-                  onSelected: (_) => unawaited(model.setGlassMode(mode))),
-            ]),
-            const Divider(height: 24),
-            Text(
-              '外观主题',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: colors.ink,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                ChoiceChip(
-                  label: const Text('深色'),
-                  selected: model.theme == ThemeMode.dark,
-                  onSelected: (_) => unawaited(model.setTheme(ThemeMode.dark)),
-                ),
-                ChoiceChip(
-                  label: const Text('浅色'),
-                  selected: model.theme == ThemeMode.light,
-                  onSelected: (_) => unawaited(model.setTheme(ThemeMode.light)),
-                ),
-                ChoiceChip(
-                  label: const Text('跟随系统'),
-                  selected: model.theme == ThemeMode.system,
-                  onSelected: (_) => unawaited(model.setTheme(ThemeMode.system)),
-                ),
-              ],
-            ),
-            const Divider(height: 24),
-            Text(
-              '节点测速地址',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: colors.ink,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              model.delayTestUrl,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Desk.mono.copyWith(fontSize: 11, color: colors.subtle),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final (label, url) in testPresets)
-                  ChoiceChip(
-                    label: Text(label),
-                    selected: model.delayTestUrl == url,
-                    onSelected: (_) => unawaited(model.setDelayTestUrl(url)),
-                  ),
-              ],
-            ),
-            const Divider(height: 24),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: model.busy
-                      ? null
-                      : () => unawaited(model.restartResidentCore()),
-                  icon: const Icon(Icons.restart_alt_rounded, size: 15),
-                  label: const Text('重启常驻内核'),
-                ),
-              ],
-            ),
-          ],
+  Widget _speed(TextTheme theme) {
+    final locked =
+        model.busy || model.testingDelays || model.testingNodes.isNotEmpty;
+    return _card('节点测速', [
+      Text('建议选择响应稳定、返回空内容的地址。单独测试 DIRECT 时使用国内连通性地址。', style: theme.bodySmall),
+      _choices<String>(
+        {
+          AppModel.defaultProbe: 'Google',
+          'https://cp.cloudflare.com/generate_204': 'Cloudflare',
+          'http://connect.rom.miui.com/generate_204': '小米',
+        },
+        _probe.text,
+        locked
+            ? null
+            : (url) => setState(() {
+                _probe.text = url;
+                _probeError = null;
+              }),
+      ),
+      TextField(
+        key: const ValueKey('probe-url'),
+        controller: _probe,
+        enabled: !locked,
+        style: Desk.mono.copyWith(fontSize: 13),
+        onChanged: (_) => setState(() => _probeError = null),
+        onSubmitted: (_) => _saveProbe(),
+        decoration: InputDecoration(
+          labelText: '测速地址',
+          errorText: _probeError,
+          errorMaxLines: 3,
         ),
       ),
-    );
+      const Text('单节点超时'),
+      _choices<int>(
+        {for (final t in AppModel.probeTimeouts) t: '${t ~/ 1000} 秒'},
+        _timeout,
+        locked ? null : (v) => setState(() => _timeout = v),
+      ),
+      if (model.testingDelays || model.testingNodes.isNotEmpty)
+        Text('测速中，结束后可更改设置。', style: theme.bodySmall),
+      Wrap(
+        spacing: 8,
+        runSpacing: 6,
+        children: [
+          FilledButton(
+            onPressed: locked ? null : _saveProbe,
+            child: const Text('保存测速设置'),
+          ),
+          TextButton(
+            onPressed: locked
+                ? null
+                : () => setState(() {
+                    _timeout = 5000;
+                    _probe.text = AppModel.defaultProbe;
+                    _probeError = null;
+                  }),
+            child: const Text('填入默认值'),
+          ),
+        ],
+      ),
+    ]);
   }
 
-  Widget _buildAppUpdateCard(Desk colors, TextTheme theme) {
-    final rel = model.appUpdate;
-    return Panel(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
+  Widget _network(TextTheme theme) {
+    final ready =
+        model.running &&
+        terminalProxyCommand(
+              'CMD',
+              model.core.mixed,
+              model.core.http,
+              model.core.socks,
+            ) !=
+            null;
+    return _card('系统代理与共享', [
+      _toggle(
+        '系统代理守卫',
+        '接管期间每 20 秒检查并恢复系统代理',
+        model.proxyGuardEnabled,
+        model.setProxyGuard,
+      ),
+      _toggle(
+        '允许局域网接入',
+        '仅适用于 YAML。关闭后遵循配置中的 allow-lan',
+        model.allowLan,
+        _changeLan,
+      ),
+      const Divider(height: 1),
+      const Text('终端代理命令'),
+      Text(
+        ready ? '仅设置当前终端，使用内核实际监听的协议和端口。' : '内核启动并提供 HTTP 或 SOCKS 入口后可复制。',
+        style: theme.bodySmall,
+      ),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final shell in ['PowerShell', 'CMD', 'Bash'])
+            OutlinedButton(
+              onPressed: ready ? () => _copyTerminalCommand(shell) : null,
+              child: Text('复制 $shell'),
+            ),
+        ],
+      ),
+      if (_feedback != null)
+        Semantics(liveRegion: true, child: Text(_feedback!)),
+    ]);
+  }
+
+  Widget _updates(TextTheme theme) => _card('版本与更新', [
+    Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        BadgeChip('Kazenlo v${AppModel.appVersion}'),
+        BadgeChip('AvenRoute v${model.version}'),
+      ],
+    ),
+    _toggle(
+      '自动检查内核更新',
+      '启动时和每 6 小时检查一次，安装前需要确认',
+      model.checkCoreAutomatically,
+      model.setAutomaticCheck,
+    ),
+    Text(model.updateMessage, style: theme.bodySmall),
+    Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        OutlinedButton(
+          onPressed: model.busy || model.checking ? null : model.checkUpdates,
+          child: Text(model.checking ? '检查中…' : '检查内核更新'),
+        ),
+        if (model.update != null)
+          FilledButton(
+            onPressed: model.busy || model.checking
+                ? null
+                : model.installUpdate,
+            child: Text('安装 v${model.update!.version}'),
+          ),
+      ],
+    ),
+  ]);
+
+  Widget _backup(TextTheme theme) => _card('备份与诊断', [
+    Text('备份可能包含订阅和认证信息，请妥善保管。反馈问题时建议只分享脱敏诊断。', style: theme.bodySmall),
+    Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        OutlinedButton(
+          onPressed: model.busy ? null : model.exportBackup,
+          child: const Text('导出配置备份'),
+        ),
+        OutlinedButton(
+          onPressed: model.busy
+              ? null
+              : () async {
+                  if (await _confirm(
+                        '从备份恢复？',
+                        '导入会覆盖本机配置和订阅，运行中的内核会重新加载。',
+                        '选择备份',
+                      ) &&
+                      mounted) {
+                    await model.importBackup();
+                  }
+                },
+          child: const Text('从备份恢复'),
+        ),
+        OutlinedButton(
+          onPressed: model.busy ? null : model.exportSanitizedDiagnostics,
+          child: const Text('导出脱敏诊断'),
+        ),
+      ],
+    ),
+  ]);
+
+  @override
+  Widget build(BuildContext context) {
+    if (Platform.isAndroid) return MobileSettingsPage(model);
+    final colors = Desk.of(context);
+    final theme = Theme.of(context).textTheme;
+    final notice = model.settingsMessage;
+    final cards = switch (_section) {
+      0 => [_general(), _speed(theme)],
+      1 => [
+        _network(theme),
+        _buildBypassCard(colors, theme),
+        _buildOverrideCard(colors, theme),
+      ],
+      _ => [_updates(theme), _backup(theme)],
+    };
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.paddingOf(context).bottom + 88,
+      ),
+      child: SingleChildScrollView(
+        key: ValueKey(_section),
+        padding: const EdgeInsets.only(bottom: Desk.gap),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+            _choices(
+              {0: '常规与测速', 1: '代理与规则', 2: '更新与备份'},
+              _section,
+              (v) => setState(() => _section = v),
+            ),
+            if (notice != null) ...[
+              const SizedBox(height: 10),
+              Semantics(
+                liveRegion: true,
+                child: SelectableText(
+                  notice,
+                  style: theme.bodyMedium?.copyWith(
+                    color: model.settingsError ? colors.bad : colors.ink,
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: Desk.group),
+            LayoutBuilder(
+              builder: (context, box) {
+                if (box.maxWidth < 720 ||
+                    MediaQuery.textScalerOf(context).scale(14) > 18) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text('软件更新', style: theme.titleMedium),
-                      const SizedBox(height: 3),
-                      Text(
-                        '当前版本 Kazenlo v${AppModel.appVersion}（Android arm64）',
-                        style: theme.bodySmall,
-                      ),
+                      for (final card in cards) ...[
+                        card,
+                        const SizedBox(height: Desk.group),
+                      ],
                     ],
-                  ),
-                ),
-                OutlinedButton.icon(
-                  onPressed:
-                      model.checkingAppUpdate || model.downloadingAppUpdate
-                      ? null
-                      : () => unawaited(model.checkAppUpdate()),
-                  icon: model.checkingAppUpdate
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.system_update_rounded, size: 16),
-                  label: Text(model.checkingAppUpdate ? '检查中…' : '检查更新'),
-                ),
-              ],
-            ),
-            if (model.appUpdateStatus != null) ...[
-              const SizedBox(height: 10),
-              Text(
-                model.appUpdateStatus!,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                  color: rel != null ? colors.accent : colors.muted,
-                ),
-              ),
-            ],
-            if (model.downloadingAppUpdate) ...[
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(999),
-                child: LinearProgressIndicator(
-                  value: model.appUpdateProgress > 0
-                      ? model.appUpdateProgress
-                      : null,
-                  minHeight: 6,
-                  backgroundColor: colors.panelSubtle,
-                  color: colors.accent,
-                ),
-              ),
-            ],
-            if (rel != null) ...[
-              const SizedBox(height: 12),
-              if (rel.notes.isNotEmpty)
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: colors.panelSubtle,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: colors.line),
-                  ),
-                  child: Text(
-                    rel.notes.length > 360
-                        ? '${rel.notes.substring(0, 360)}…'
-                        : rel.notes,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      height: 1.45,
-                      color: colors.inkSecondary,
-                    ),
-                  ),
-                ),
-              const SizedBox(height: 12),
-              FilledButton.icon(
-                onPressed: model.downloadingAppUpdate
-                    ? null
-                    : () => unawaited(model.downloadAndInstallAppUpdate()),
-                icon: const Icon(Icons.download_rounded, size: 17),
-                label: Text(
-                  model.downloadingAppUpdate
-                      ? '下载中 ${(model.appUpdateProgress * 100).toStringAsFixed(0)}%'
-                      : '下载并安装 v${rel.version} APK',
-                ),
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSystemCard(Desk colors, TextTheme theme) {
-    final addr = model.core.systemProxyAddress ?? '127.0.0.1:7890';
-    return Panel(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              Platform.isAndroid ? 'VPN 与网络接管' : '系统与流量接管',
-              style: theme.titleMedium,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              Platform.isAndroid
-                  ? '控制分应用代理、局域网绕过、IPv6、MTU 与局域网共享。'
-                  : '控制开机驻留、系统代理防篡改守卫与局域网共享。',
-              style: theme.bodySmall,
-            ),
-            const Divider(height: 24),
-            if (Platform.isAndroid) ...[
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
+                  );
+                }
+                return Column(
+                  children: [
+                    Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          '分应用代理（游戏直连 / 白名单）',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: colors.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          model.bypassApps.isEmpty
-                              ? '当前代理全部应用（勾选国服游戏可 0 延迟原生直连）'
-                              : model.bypassAppMode == 'include'
-                              ? '白名单模式：仅代理 ${model.bypassApps.length} 个应用'
-                              : '黑名单模式：已排除 ${model.bypassApps.length} 个应用直连',
-                          style: theme.bodySmall,
-                        ),
+                        Expanded(child: cards.first),
+                        const SizedBox(width: Desk.group),
+                        Expanded(child: cards[1]),
                       ],
                     ),
-                  ),
-                  const SizedBox(width: 10),
-                  OutlinedButton(
-                    onPressed: () => unawaited(_openBypassAppsPicker(context)),
-                    child: const Text('配置应用'),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              _SettingToggleRow(
-                title: '绕过局域网地址（Bypass LAN）',
-                subtitle: '内网路由器、NAS、打印机与局域网设备直接走本地网络，不进 TUN',
-                value: model.vpnBypassLan,
-                enabled: true,
-                onChanged: (v) =>
-                    unawaited(model.setVpnNetworkOptions(bypassLan: v)),
-              ),
-              const SizedBox(height: 12),
-              _SettingToggleRow(
-                title: 'VPN 启用 IPv6 路由',
-                subtitle: '同时接管 IPv6 流量（部分运营商网络若异常可保持关闭）',
-                value: model.vpnIpv6,
-                enabled: true,
-                onChanged: (v) =>
-                    unawaited(model.setVpnNetworkOptions(ipv6: v)),
-              ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'TUN MTU 大小',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
-                            color: colors.ink,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '移动网络丢包可尝试 1400；常规推荐 1500；高吞吐可选 9000',
-                          style: theme.bodySmall,
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final mtu in const [1400, 1500, 9000])
-                    ChoiceChip(
-                      label: Text('$mtu'),
-                      selected: model.vpnMtu == mtu,
-                      onSelected: (_) =>
-                          unawaited(model.setVpnNetworkOptions(mtu: mtu)),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-            ],
-            if (!Platform.isAndroid) ...[
-              _SettingToggleRow(
-                title: '开机自动启动',
-                subtitle: '登录 Windows 时自动运行 Kazenlo',
-                value: model.autostartEnabled,
-                enabled: !model.busy,
-                onChanged: (v) => unawaited(
-                  model.setAutostart(enabled: v, silent: model.silentStart),
-                ),
-              ),
-              const SizedBox(height: 12),
-              _SettingToggleRow(
-                title: '静默启动到系统托盘',
-                subtitle: '开机自启时隐藏主窗口，仅保留托盘图标',
-                value: model.silentStart,
-                enabled: !model.busy && model.autostartEnabled,
-                onChanged: (v) => unawaited(
-                  model.setAutostart(enabled: true, silent: v),
-                ),
-              ),
-              const SizedBox(height: 12),
-              _SettingToggleRow(
-                title: '系统代理守卫',
-                subtitle: '每 20 秒巡检注册表，防止其他软件劫持系统代理',
-                value: model.proxyGuardEnabled,
-                enabled: !model.busy,
-                onChanged: (v) => unawaited(model.setProxyGuard(v)),
-              ),
-              const SizedBox(height: 12),
-            ],
-            _SettingToggleRow(
-              title: '允许局域网设备接入（allow-lan）',
-              subtitle: '代理端口监听 0.0.0.0，控制 API 仍仅限本机 127.0.0.1',
-              value: model.allowLan,
-              enabled: !model.busy,
-              onChanged: (v) => unawaited(model.setAllowLan(v)),
-            ),
-            if (!Platform.isAndroid) ...[
-              const Divider(height: 24),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '终端代理命令',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      color: colors.ink,
-                    ),
-                  ),
-                  Text(
-                    model.maskSensitive(addr),
-                    style: Desk.mono.copyWith(
-                      fontSize: 11.5,
-                      color: colors.subtle,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  OutlinedButton.icon(
-                    onPressed: () => unawaited(_copyTerminalCommand('pwsh')),
-                    icon: const Icon(Icons.terminal_rounded, size: 14),
-                    label: const Text('复制 PowerShell'),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => unawaited(_copyTerminalCommand('cmd')),
-                    child: const Text('复制 CMD'),
-                  ),
-                  OutlinedButton(
-                    onPressed: () => unawaited(_copyTerminalCommand('bash')),
-                    child: const Text('复制 Bash / WSL'),
-                  ),
-                ],
-              ),
-            ],
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPrivacyBackupCard(Desk colors, TextTheme theme) {
-    return Panel(
-      child: Padding(
-        padding: const EdgeInsets.all(18),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('隐私、备份与诊断', style: theme.titleMedium),
-            const SizedBox(height: 4),
-            Text(
-              '脱敏截图保护、全量配置快照备份以及安全排障报告导出。',
-              style: theme.bodySmall,
-            ),
-            const Divider(height: 24),
-            _SettingToggleRow(
-              title: '隐私打码模式',
-              subtitle: '在界面隐藏订阅域名与公网 IPv4，适合截图与录屏',
-              value: model.privacyMode,
-              enabled: !model.busy,
-              onChanged: (v) => unawaited(model.setPrivacyMode(v)),
-            ),
-            const Divider(height: 24),
-            Text(
-              '配置与诊断导出',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: colors.ink,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  onPressed: model.busy
-                      ? null
-                      : () => unawaited(model.exportSanitizedDiagnostics()),
-                  icon: const Icon(Icons.shield_outlined, size: 15),
-                  label: const Text('导出脱敏诊断报告'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: model.busy
-                      ? null
-                      : () => unawaited(model.exportBackup()),
-                  icon: const Icon(Icons.upload_file_outlined, size: 15),
-                  label: const Text('导出配置备份'),
-                ),
-                OutlinedButton.icon(
-                  onPressed: model.busy
-                      ? null
-                      : () => unawaited(model.importBackup()),
-                  icon: const Icon(Icons.restore_rounded, size: 15),
-                  label: const Text('导入备份恢复'),
-                ),
-              ],
-            ),
-            const Divider(height: 24),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                BadgeChip('Kazenlo v${AppModel.appVersion}'),
-                BadgeChip('AvenRoute v${model.version}'),
-                BadgeChip('GPL-3.0', color: colors.good),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              Platform.isAndroid
-                  ? 'Android 原生 L3 TUN VPN 全流量接管已内置，支持 TCP / UDP / DNS 与游戏低延迟直连流复用。'
-                  : '单实例唤醒与 Windows 系统托盘驻留已内置：点击右上角关闭按钮将最小化到托盘，托盘右键可完全退出。',
-              style: theme.bodySmall,
+                    if (cards.length > 2) ...[
+                      const SizedBox(height: Desk.group),
+                      cards.last,
+                    ],
+                  ],
+                );
+              },
             ),
           ],
         ),
@@ -878,7 +517,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 FilledButton(
                   onPressed: model.busy
                       ? null
-                      : () => unawaited(model.setCustomBypass(_bypassCtrl.text)),
+                      : () =>
+                            unawaited(model.setCustomBypass(_bypassCtrl.text)),
                   child: const Text('保存绕过列表'),
                 ),
                 OutlinedButton(
@@ -1008,11 +648,59 @@ class _SettingToggleRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 12),
-        Switch(
-          value: value,
-          onChanged: enabled ? onChanged : null,
+        Semantics(
+          label: title,
+          child: Switch(value: value, onChanged: enabled ? onChanged : null),
         ),
       ],
     );
   }
+}
+
+String? terminalProxyCommand(
+  String shell,
+  String? mixed,
+  String? http,
+  String? socks,
+) {
+  String? endpoint(String? address) {
+    if (address == null) return null;
+    final uri = Uri.tryParse('http://$address');
+    if (uri == null ||
+        !uri.hasPort ||
+        uri.port < 1 ||
+        uri.port > 65535 ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        uri.path.isNotEmpty) {
+      return null;
+    }
+    final ip = InternetAddress.tryParse(uri.host);
+    if (ip == null || uri.host.contains('%')) return null;
+    final host = switch (ip.address) {
+      '0.0.0.0' => '127.0.0.1',
+      '::' => '[::1]',
+      _ => ip.type == InternetAddressType.IPv6 ? '[${ip.address}]' : ip.address,
+    };
+    return '$host:${uri.port}';
+  }
+
+  final web = endpoint(mixed ?? http);
+  final tcp = endpoint(mixed ?? socks);
+  final vars = {
+    if (web != null) 'HTTP_PROXY': 'http://$web',
+    if (web != null) 'HTTPS_PROXY': 'http://$web',
+    if (tcp != null) 'ALL_PROXY': 'socks5h://$tcp',
+  };
+  if (vars.isEmpty) return null;
+  return vars.entries
+      .map(
+        (e) => switch (shell) {
+          'PowerShell' => '\$env:${e.key}="${e.value}"',
+          'CMD' => 'set "${e.key}=${e.value}"',
+          _ => 'export ${e.key.toLowerCase()}="${e.value}"',
+        },
+      )
+      .join(shell == 'CMD' ? ' && ' : '; ');
 }

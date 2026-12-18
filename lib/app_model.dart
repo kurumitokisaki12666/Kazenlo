@@ -58,8 +58,9 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.6.1';
-  static const baseline = '0.3.5';
+  static const appVersion = '0.6.2';
+  static const baseline = '0.3.4';
+  static String get bundledVersion => Platform.isAndroid ? '0.3.5' : baseline;
   static const logLimit = 1500;
   static const defaultBypass =
       'localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;'
@@ -82,7 +83,7 @@ class AppModel extends ChangeNotifier {
       _selections.putIfAbsent(activeProfileId ?? '', () => {});
   ThemeMode theme = ThemeMode.dark;
   final ValueNotifier<ThemeMode> themeNotifier = ValueNotifier(ThemeMode.dark);
-  var version = baseline;
+  var version = bundledVersion;
   var busy = false;
   var checking = false;
   var systemProxy = false;
@@ -105,7 +106,33 @@ class AppModel extends ChangeNotifier {
   var autoStartCore = true;
   GlassMode glassMode = GlassMode.auto;
   bool get liquidGlassBlur => glassMode != GlassMode.still;
-  var delayTestUrl = 'http://www.gstatic.com/generate_204';
+  static const defaultProbe = 'http://www.gstatic.com/generate_204';
+  static const probeTimeouts = [2000, 3000, 5000, 8000, 10000];
+  var delayTestUrl = defaultProbe;
+  int delayTimeoutMs = 5000;
+  bool checkCoreAutomatically = true;
+  bool settingsError = false;
+
+  static bool validProbe(String value) {
+    final uri = Uri.tryParse(value);
+    if (uri == null ||
+        !['http', 'https'].contains(uri.scheme) ||
+        uri.host.isEmpty || uri.userInfo.isNotEmpty || uri.hasFragment ||
+        uri.port < 1 || uri.port > 65535 || value.length > 2048 ||
+        RegExp(r'[\\\s\x00-\x1f\x7f]').hasMatch(value)) {
+      return false;
+    }
+    return true;
+  }
+
+  void _restorePreferences(Map raw) {
+    final url = raw['delayTestUrl'];
+    delayTestUrl = url is String && validProbe(url.trim()) ? url.trim() : defaultProbe;
+    final ms = raw['delayTimeoutMs'];
+    delayTimeoutMs = ms is int && probeTimeouts.contains(ms) ? ms : 5000;
+    autoStartCore = raw['autoStartCore'] != false;
+    checkCoreAutomatically = raw['checkCoreAutomatically'] != false;
+  }
   Map<String, dynamic> rewriteConfig = {
     'enabled': false,
     'url_rewrites': <Map<String, dynamic>>[],
@@ -328,7 +355,7 @@ class AppModel extends ChangeNotifier {
       return File(p.join(bin, 'libavenroute.so'));
     }
     final exeName = Platform.isWindows ? 'AvenRoute.exe' : 'AvenRoute';
-    return version == baseline
+    return version == bundledVersion
         ? File(p.join(bin, exeName))
         : File(p.join(data.path, 'kernels', version, exeName));
   }
@@ -455,10 +482,7 @@ class AppModel extends ChangeNotifier {
         if (json['showHealthScore'] is bool) {
           model.showHealthScore = json['showHealthScore'] as bool;
         }
-        if (json['delayTestUrl'] is String &&
-            (json['delayTestUrl'] as String).trim().isNotEmpty) {
-          model.delayTestUrl = (json['delayTestUrl'] as String).trim();
-        }
+        model._restorePreferences(json);
         if (json['rewriteConfig'] is Map) {
           model.rewriteConfig = Map<String, dynamic>.from(
             json['rewriteConfig'] as Map,
@@ -486,13 +510,13 @@ class AppModel extends ChangeNotifier {
             (k, v) => MapEntry(k.toString(), v.toString()),
           );
         }
-        if (_compareSemver(version, baseline) >= 0 &&
+        if (_compareSemver(version, bundledVersion) >= 0 &&
             await model._executable(version).exists()) {
           model.version = version;
         } else {
-          model.version = baseline;
-          if (_compareSemver(version, baseline) > 0) {
-            model.applyFailure = '已切换至随附内核 v$baseline（旧版本 $version 未找到）。';
+          model.version = bundledVersion;
+          if (_compareSemver(version, bundledVersion) > 0) {
+            model.applyFailure = '已切换至随附内核 v$bundledVersion（旧版本 $version 未找到）。';
           }
         }
       } catch (error) {
@@ -606,13 +630,19 @@ class AppModel extends ChangeNotifier {
     });
     _updateTimer ??= Timer.periodic(
       const Duration(hours: 6),
-      (_) => unawaited(checkUpdates()),
+      (_) {
+        if (checkCoreAutomatically) unawaited(checkUpdates());
+      },
     );
     _pollTimer ??= Timer.periodic(
       const Duration(seconds: 2),
       (_) => unawaited(_pollRuntime()),
     );
-    unawaited(checkUpdates());
+    if (checkCoreAutomatically) {
+      unawaited(checkUpdates());
+    } else {
+      updateMessage = '已关闭自动检查，可随时手动检查。';
+    }
   }
 
   Future<void> autoStartOnLaunch() async {
@@ -648,7 +678,7 @@ class AppModel extends ChangeNotifier {
       return;
     }
     if (running || busy || applied.text.trim().isEmpty) return;
-    await toggleCore();
+    if (autoStartCore) await toggleCore();
   }
 
   @override
@@ -719,6 +749,8 @@ class AppModel extends ChangeNotifier {
     bool? smartTakeover,
     bool? showHealthScore,
     String? delayTestUrl,
+    int? delayTimeoutMs,
+    bool? checkCoreAutomatically,
     Map<String, dynamic>? rewriteConfig,
     String? customBypass,
     String? globalOverrideYaml,
@@ -747,6 +779,8 @@ class AppModel extends ChangeNotifier {
         'smartTakeover': smartTakeover ?? this.smartTakeover,
         'showHealthScore': showHealthScore ?? this.showHealthScore,
         'delayTestUrl': delayTestUrl ?? this.delayTestUrl,
+        'delayTimeoutMs': delayTimeoutMs ?? this.delayTimeoutMs,
+        'checkCoreAutomatically': checkCoreAutomatically ?? this.checkCoreAutomatically,
         'rewriteConfig': rewriteConfig ?? this.rewriteConfig,
         'customBypass': customBypass ?? this.customBypass,
         'globalOverrideYaml': globalOverrideYaml ?? this.globalOverrideYaml,
@@ -772,6 +806,8 @@ class AppModel extends ChangeNotifier {
   Future<bool> _operation(Future<void> Function() action) async {
     if (busy || _disposed) return false;
     busy = true;
+    settingsMessage = null;
+    settingsError = false;
     notifyListeners();
     try {
       await action();
@@ -780,6 +816,7 @@ class AppModel extends ChangeNotifier {
       final msg = _message(error);
       configurationMessage = msg;
       proxyMessage = msg;
+      settingsError = true;
       settingsMessage = msg;
       _log(LogSource.system, msg);
       return false;
@@ -828,14 +865,45 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> setTheme(ThemeMode mode) async {
-    if (_disposed) return;
+    if (_disposed || theme == mode) return;
+    final old = theme;
     theme = mode;
     themeNotifier.value = mode;
     notifyListeners();
     try {
       await _persist(theme: mode);
-    } catch (_) {}
+    } catch (_) {
+      if (_disposed || theme != mode) return;
+      theme = old;
+      themeNotifier.value = old;
+      settingsError = true;
+      settingsMessage = '无法保存主题，已恢复原设置。请检查配置目录的写入权限。';
+      notifyListeners();
+    }
   }
+
+  Future<void> setAutomaticCheck(bool value) => _operation(() async {
+    await _persist(checkCoreAutomatically: value);
+    checkCoreAutomatically = value;
+    settingsMessage = value ? '已开启内核自动检查。' : '已关闭自动检查，可在设置中手动检查。';
+    if (value) unawaited(checkUpdates());
+  });
+
+  Future<bool> saveProbe(String value, int timeout) => _operation(() async {
+    if (testingDelays || testingNodes.isNotEmpty) {
+      throw const FormatException('请等待本轮测速结束或停止测速。');
+    }
+    final url = value.trim();
+    if (!validProbe(url) || !probeTimeouts.contains(timeout)) {
+      throw const FormatException('测速地址或超时无效。');
+    }
+    await _persist(delayTestUrl: url, delayTimeoutMs: timeout);
+    delayTestUrl = url;
+    delayTimeoutMs = timeout;
+    liveDelays.clear();
+    liveDelayErrors.clear();
+    settingsMessage = '测速设置已保存，下次测速生效。';
+  });
 
   Future<void> toggleCore() async {
     if (Platform.isAndroid) {
@@ -1129,7 +1197,7 @@ class AppModel extends ChangeNotifier {
       final ms = await api.testDelay(
         proxyName,
         url: proxyName.trim().toUpperCase() == 'DIRECT' ? null : delayTestUrl,
-        timeoutMs: 5000,
+        timeoutMs: delayTimeoutMs,
       );
       if (!current()) return false;
       liveDelays[proxyName] = ms;
@@ -1188,7 +1256,7 @@ class AppModel extends ChangeNotifier {
       final results = await batch.testGroupDelay(
         groupName,
         url: delayTestUrl,
-        timeoutMs: 5000,
+        timeoutMs: delayTimeoutMs,
       );
       if (batch != _batch) return;
       var ok = 0;
@@ -1733,6 +1801,7 @@ class AppModel extends ChangeNotifier {
       try {
         updated = native.mergeYaml(updated, globalOverrideYaml);
       } catch (error) {
+        if (!Platform.isAndroid) rethrow;
         _log(LogSource.system, '应用全局 YAML 覆写失败（已忽略本次覆写）：${_message(error)}');
       }
     }
@@ -1940,6 +2009,7 @@ class AppModel extends ChangeNotifier {
     bool? requestedTun,
     List<StoredProfile>? library,
     String? targetId,
+    void Function()? rollbackSettings,
   }) async {
     final previous = applied;
     final wasRunning = running;
@@ -1994,6 +2064,7 @@ class AppModel extends ChangeNotifier {
       proxyMessage = null;
       if (running) await refreshRuntimeState(restoreSelections: true);
     } catch (error) {
+      rollbackSettings?.call();
       final action = requestedTun == null ? '应用' : '切换 TUN';
       applyFailure = '$action失败。${_message(error)}';
       // A lost reply may follow a successful swap. Re-establish the last
@@ -2236,7 +2307,7 @@ class AppModel extends ChangeNotifier {
   Future<void> checkUpdates() async {
     if (Platform.isAndroid) {
       update = null;
-      updateMessage = 'Android 随附原生 AvenRoute v$baseline（含全流量 L3 TUN）。';
+      updateMessage = 'Android 随附原生 AvenRoute v$bundledVersion（含全流量 L3 TUN）。';
       notifyListeners();
       return;
     }
@@ -2581,6 +2652,14 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> setAutoStartCore(bool enabled) async {
+    if (!Platform.isAndroid) {
+      await _operation(() async {
+        await _persist(autoStartCore: enabled);
+        autoStartCore = enabled;
+        settingsMessage = enabled ? '下次打开客户端时自动运行内核。' : '下次打开客户端时手动启动内核。';
+      });
+      return;
+    }
     if (_disposed) return;
     autoStartCore = enabled;
     settingsMessage = enabled
@@ -2685,20 +2764,29 @@ class AppModel extends ChangeNotifier {
   });
 
   Future<void> setAllowLan(bool enabled) => _operation(() async {
-    await _persist(allowLan: enabled);
-    allowLan = enabled;
+    final old = allowLan;
     if (running && applied.isYaml) {
-      await _applyProfileInternal(applied, autoStart: true);
-      if (applyFailure != null) return;
+      allowLan = enabled;
+      await _applyProfileInternal(applied, autoStart: true,
+          rollbackSettings: () => allowLan = old);
+      if (applyFailure != null) throw FormatException(applyFailure!);
+    } else {
+      await _persist(allowLan: enabled);
+      allowLan = enabled;
     }
     settingsMessage = enabled
         ? '已开启局域网接入（代理监听 0.0.0.0；控制 API 仍仅限本机回环）。'
-        : '已关闭局域网接入（恢复仅本机 127.0.0.1 监听）。';
+        : '已关闭强制共享。监听范围由当前 YAML 配置决定。';
     _log(LogSource.system, settingsMessage!);
   });
 
   Future<void> setCustomBypass(String value) => _operation(() async {
-    final normalized = value.trim();
+    final normalized = value
+        .split(RegExp(r'[;\r\n]+'))
+        .map((s) => s.trim())
+        .where((s) => s.isNotEmpty)
+        .toSet()
+        .join(';');
     await _persist(customBypass: normalized);
     customBypass = normalized;
     if (systemProxy && running && core.systemProxyAddress != null) {
@@ -2720,15 +2808,19 @@ class AppModel extends ChangeNotifier {
     if (trimmed.isNotEmpty) {
       native.mergeYaml('rules: []\n', trimmed);
     }
-    await _persist(globalOverrideYaml: trimmed);
-    globalOverrideYaml = trimmed;
+    final old = globalOverrideYaml;
     if (running && applied.isYaml) {
-      await _applyProfileInternal(applied, autoStart: true);
-      if (applyFailure != null) return;
+      globalOverrideYaml = trimmed;
+      await _applyProfileInternal(applied, autoStart: true,
+          rollbackSettings: () => globalOverrideYaml = old);
+      if (applyFailure != null) throw FormatException(applyFailure!);
+    } else {
+      await _persist(globalOverrideYaml: trimmed);
+      globalOverrideYaml = trimmed;
     }
     settingsMessage = trimmed.isEmpty
         ? '已清空全局声明式 YAML 覆写。'
-        : '已校验并应用全局声明式 YAML 覆写（订阅刷新后自动保留）。';
+        : running && applied.isYaml ? '已应用全局 YAML 覆写。' : '已保存覆写，下次启动 YAML 配置时生效。';
     _log(LogSource.system, settingsMessage!);
   });
 
@@ -2847,6 +2939,7 @@ class AppModel extends ChangeNotifier {
           .toList();
     }
     activeProfileId = raw['activeProfileId'] as String?;
+    _restorePreferences(raw);
     privacyMode = raw['privacyMode'] == true;
     allowLan = raw['allowLan'] == true;
     proxyGuardEnabled = raw['proxyGuardEnabled'] == true;

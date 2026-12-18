@@ -125,8 +125,12 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 100));
         await dir.delete(recursive: true);
       });
+      const probe = 'https://example.test/ping?name=a&region=b';
+      expect(await m.saveProbe(probe, 3000), isTrue);
+      final queries = <Map<String, String>>[];
       int n = 0, active = 0, peak = 0;
       s.listen((r) async {
+        queries.add(r.uri.queryParameters);
         active++;
         n++;
         if (peak < active) peak = active;
@@ -150,6 +154,10 @@ void main() {
       await m.testGroupDelays('G');
       stdout.writeln('BATCH requests=$n peak=$peak ms=${sw.elapsedMilliseconds}');
       expect(n, 60);
+      for (final query in queries) {
+        expect(query['timeout'], '3000');
+        expect(query['url'], probe);
+      }
       expect(peak, inInclusiveRange(13, 20));
       expect(m.liveDelays.length, 60);
       m.liveDelays.clear();
