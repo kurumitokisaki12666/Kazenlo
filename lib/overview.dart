@@ -72,6 +72,12 @@ class _OverviewState extends State<Overview> {
           true,
         );
       }
+      if (lower.contains('wintun.dll not found')) {
+        return ('缺少 Wintun 驱动文件', '请完整解压或重新安装，让 wintun.dll 与 AvenRoute.exe 位于同一目录。', true);
+      }
+      if (lower.contains('windows tun address conflict')) {
+        return ('TUN 地址冲突', '两个预留网段均已被占用，请检查其他虚拟网卡后重试。', true);
+      }
       return (
         'TUN 切换失败',
         raw.split('\n').first,
@@ -352,7 +358,8 @@ class _OverviewState extends State<Overview> {
     TextTheme theme,
   ) {
     final (title, hint, isTunErr) = _summarizeError(cause);
-    final showTunFallback = model.tunEnabled || isTunErr;
+    final retained = Platform.isWindows && isTunErr && model.systemProxy && !model.tunEnabled;
+    final showTunFallback = !retained && (model.tunEnabled || isTunErr);
 
     return Panel(
       fillColor: colors.panelSolid,
@@ -392,7 +399,7 @@ class _OverviewState extends State<Overview> {
                         ),
                       ),
                       const SizedBox(height: 3),
-                      Text(hint, style: theme.bodySmall),
+                      Text(retained ? '系统代理仍在运行。$hint' : hint, style: theme.bodySmall),
                       const SizedBox(height: 6),
                       InkWell(
                         onTap: () =>
@@ -1849,6 +1856,10 @@ class _CompactEndpointRowState extends State<_CompactEndpointRow> {
   Widget build(BuildContext context) {
     final colors = Desk.of(context);
     final addr = widget.address;
+    // Keep the port visible at desktop scaling. Copy always uses the full URL.
+    final display = addr != null && addr.startsWith('http://')
+        ? Uri.tryParse(addr)?.authority ?? addr
+        : addr;
     return Row(
       children: [
         Text(
@@ -1860,7 +1871,7 @@ class _CompactEndpointRowState extends State<_CompactEndpointRow> {
           child: Align(
             alignment: Alignment.centerRight,
             child: SelectableText(
-              addr ?? '未监听',
+              display ?? '未监听',
               maxLines: 1,
               style: Desk.mono.copyWith(
                 fontSize: 12,
@@ -1872,7 +1883,7 @@ class _CompactEndpointRowState extends State<_CompactEndpointRow> {
         ),
         const SizedBox(width: 4),
         Tooltip(
-          message: _copied ? '已复制' : '复制 ${widget.label} 地址',
+          message: _copied ? '已复制' : '复制 ${widget.label} 地址 ${addr ?? ''}',
           child: InkWell(
             onTap: addr == null ? null : _copy,
             borderRadius: BorderRadius.circular(6),
