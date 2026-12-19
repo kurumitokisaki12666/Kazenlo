@@ -73,8 +73,8 @@ class _OverviewState extends State<Overview> {
         );
       }
       return (
-        'Wintun 虚拟网卡启动失败',
-        '缺少管理员权限、缺少 wintun.dll 或虚拟网卡地址冲突。可先关闭 TUN 改用系统代理保持联网。',
+        'TUN 切换失败',
+        raw.split('\n').first,
         true,
       );
     }
@@ -96,7 +96,10 @@ class _OverviewState extends State<Overview> {
   }
 
   Future<void> _fallbackToSystemProxy() async {
-    await model.setTunMode(false);
+    if (!model.liveTunAvailable && model.tunEnabled) {
+      await model.setTunMode(false);
+      if (model.tunEnabled) return;
+    }
     if (!model.systemProxy && model.core.systemProxyAddress != null) {
       await model.setSystemProxy(true);
     }
@@ -1060,7 +1063,7 @@ class _OverviewState extends State<Overview> {
                 else ...[
                   _SwitchRow(
                     title: '系统代理',
-                    subtitle: '自动接管浏览器与系统网络请求',
+                    subtitle: model.tunEnabled && model.liveTunAvailable ? '切换后关闭 TUN，保留当前内核' : '适用于遵循 Windows 代理设置的应用',
                     value: model.systemProxy,
                     onChanged: model.busy
                         ? null
@@ -1071,8 +1074,10 @@ class _OverviewState extends State<Overview> {
                     message: '通过 Wintun 虚拟网卡接管系统 TCP/UDP/DNS 流量，退出自动清理路由。',
                     child: _SwitchRow(
                       title: 'TUN 虚拟网卡',
-                      badge: 'Wintun',
-                      subtitle: '全局透明接管 · 需管理员权限',
+                      badge: model.switchingTun ? '切换中' : model.liveTunAvailable ? '热切换' : 'Wintun',
+                      subtitle: model.liveTunAvailable
+                          ? model.systemProxy ? '就绪后关闭系统代理' : '保持内核运行 · 需管理员权限'
+                          : model.running ? '当前内核需重启才能切换' : '需管理员权限',
                       value: model.tunEnabled,
                       onChanged: model.busy
                           ? null

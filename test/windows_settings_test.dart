@@ -71,7 +71,7 @@ void main() {
         await shutdown();
         await dir.delete(recursive: true);
       });
-      expect(model.version, '0.3.4');
+      expect(model.version, '0.3.5-rc.1');
       expect(await model.saveProbe('https://example.org/status', 3000), isTrue);
       expect(await model.saveProbe('ftp://ignored', 3000), isFalse);
       expect(await model.saveProbe('https://example.org/status', 0), isFalse);
@@ -99,7 +99,7 @@ void main() {
       model = await load();
       expect(model.delayTimeoutMs, 5000);
       expect(model.delayTestUrl, AppModel.defaultProbe);
-      expect(model.version, '0.3.4');
+      expect(model.version, '0.3.5-rc.1');
       expect(model.theme, ThemeMode.light);
     },
     skip: bundle == null,

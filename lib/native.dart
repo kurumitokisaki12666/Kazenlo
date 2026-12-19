@@ -96,10 +96,8 @@ class NativeCore {
     );
   }
 
-  Map<String, dynamic> recoverSystemProxy(String statePath) => _call(
-    'kazenlo_sysproxy_recover',
-    jsonEncode({'state_path': statePath}),
-  );
+  Map<String, dynamic> recoverSystemProxy(String statePath) =>
+      _call('kazenlo_sysproxy_recover', jsonEncode({'state_path': statePath}));
 
   Map<String, dynamic> guardSystemProxy(String server, {String? bypass}) =>
       _call(
@@ -109,10 +107,7 @@ class NativeCore {
 
   ({bool enabled, bool silent}) getAutostart() {
     final map = _call('kazenlo_autostart', jsonEncode({'action': 'get'}));
-    return (
-      enabled: map['enabled'] == true,
-      silent: map['silent'] == true,
-    );
+    return (enabled: map['enabled'] == true, silent: map['silent'] == true);
   }
 
   ({bool enabled, bool silent}) setAutostart({
@@ -123,19 +118,13 @@ class NativeCore {
       'kazenlo_autostart',
       jsonEncode({'action': 'set', 'enabled': enabled, 'silent': silent}),
     );
-    return (
-      enabled: map['enabled'] == true,
-      silent: map['silent'] == true,
-    );
+    return (enabled: map['enabled'] == true, silent: map['silent'] == true);
   }
 
   String mergeYaml(String baseYaml, String overrideYaml) =>
       _call(
             'kazenlo_merge_yaml',
-            jsonEncode({
-              'base_yaml': baseYaml,
-              'override_yaml': overrideYaml,
-            }),
+            jsonEncode({'base_yaml': baseYaml, 'override_yaml': overrideYaml}),
           )['yaml']
           as String;
 
@@ -165,6 +154,21 @@ class NativeCore {
         'kazenlo_backup_import',
         jsonEncode({'backup_path': backupPath, 'target_path': targetPath}),
       );
+
+  static Future<Map<String, dynamic>> parseAsync(
+    String text,
+    String directory,
+  ) => Isolate.run(() => NativeCore(bundledDirectory: directory).parse(text));
+
+  static Future<Map<String, dynamic>> importAsync(
+    String raw,
+    String directory, {
+    String? existingYaml,
+  }) => Isolate.run(
+    () => NativeCore(
+      bundledDirectory: directory,
+    ).importNodes(raw, existingYaml: existingYaml),
+  );
 
   static Future<Map<String, dynamic>> fetchSubscription(
     String url, {

@@ -10,7 +10,16 @@
 
 Kazenlo 是 [AvenRoute](https://github.com/kurumitokisaki12666/AvenRoute) 纯 Rust 代理内核的 Windows x64 桌面客户端（Flutter 界面）。它负责导入订阅与配置、管理代理组和节点、诊断分流规则、启停内核，并把内核的运行状态、流量与连接情况展示出来；真正的协议与分流由内置的 AvenRoute 内核完成，不依赖外部代理程序。
 
-## Windows x64 · [0.6.2 正式版](https://github.com/kurumitokisaki12666/Kazenlo/releases/tag/v0.6.2)
+## Windows x64 · 0.6.3 本地候选版
+
+内核为 AvenRoute 0.3.5-rc.1。本版未签名。请退出旧版并备份设置后再试用，不要同时运行两套客户端。请从可信来源获取安装包，校验 SHA-256，在受保护目录运行。安装器可选择简体中文。
+
+- 配置页顶部可直接粘贴订阅或单个节点，支持形如 socks5://[2001:db8::1]:1080 的 IPv6 链接。批量内容请用「批量粘贴」。配置摘要默认隐藏原文，点击「编辑原文」展开。保存并应用成功后同步保存，失败时保留草稿。
+- 对已启动的 YAML 配置，概览出现「热切换」时可在系统代理和 TUN 间切换。先保存并应用草稿。启用 TUN 需要管理员权限，启用成功后关闭客户端此前设置的系统代理。TUN 关闭会中断使用该虚拟网卡的连接。监听端口、认证或捕获网段等改变仍可能需要重启。
+- 开启 TUN 前确认配置中的 auto-route 和 route-address。未指定 TUN 段时客户端准备自动路由，未列出网段时内核可能接管全局流量。显式关闭自动路由的配置需自行管理路由。请勿在需要维持远程连接的设备上直接试验。
+- 该候选版尚未验证管理员 TUN 接管、系统代理实际交接和安装卸载。切换异常时先检查日志、管理员权限、wintun.dll 及捕获网段。
+
+## 上一公开版本 · [0.6.2 正式版](https://github.com/kurumitokisaki12666/Kazenlo/releases/tag/v0.6.2)
 
 随包内核为 [AvenRoute 0.3.4](https://github.com/kurumitokisaki12666/AvenRoute/releases/tag/v0.3.4)。客户端与内核 EXE 未签名。请核对 SHA-256，仅在可信目录运行，优先使用安装版。客户端启动请求管理员权限。可写目录中的便携文件及在线更新缓存缺少与受保护安装目录等价的防替换保证，哈希无法认证发布者。
 
@@ -27,7 +36,7 @@ Kazenlo 是 [AvenRoute](https://github.com/kurumitokisaki12666/AvenRoute) 纯 Ru
 
 ## 切换、测速与统计
 
-兼容的 YAML 配置在同一内核中切换，新连接使用新策略，旧连接可能保留。监听、TUN、认证等设置改变时需要重启内核。每份订阅单独记忆节点选择。兼容检查被拒绝后保留旧配置，错误详情见界面或日志。
+兼容的 YAML 配置在同一内核中切换，新连接使用新策略，旧连接可能保留。监听、认证或 TUN 捕获网段改变时可能需要重启内核。每份订阅单独记忆节点选择。兼容检查被拒绝后保留旧配置，错误详情见界面或日志。
 
 兼容模式下批量测速去重，客户端并发上限为 16，可中途停止。单节点超时默认 5 秒。概览每 2 秒取样，短柱表示下载与上传，保留 30 次速率样本。内存为 Windows 进程工作集，随系统回收而变化。
 
@@ -44,10 +53,10 @@ Kazenlo 是 [AvenRoute](https://github.com/kurumitokisaki12666/AvenRoute) 纯 Ru
 
 ## 构建与验证
 
-Windows x64 构建需要 Flutter、Rust MSVC 与 Visual Studio C++：
+Windows x64 构建需要 Flutter、Rust MSVC、Visual Studio C++ 及配套的 AvenRoute 0.3.5-rc.1 源码。请用 -CoreSource 指定内核仓库目录，脚本会从源码编译内核，并从固定校验的 0.3.4 发行包提取驱动、示例和许可证。
 
 ```powershell
-.\build-windows.ps1 -Flutter "<path-to-flutter.bat>"
+.\build-windows.ps1 -Flutter "<path-to-flutter.bat>" -CoreSource "<path-to-AvenRoute>"
 ```
 
 验证：

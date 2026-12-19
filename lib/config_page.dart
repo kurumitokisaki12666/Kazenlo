@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -11,6 +12,7 @@ import 'main.dart' show Destination;
 import 'mobile_config_page.dart';
 import 'native.dart';
 import 'theme.dart';
+import 'subscription_fetcher.dart';
 
 class ConfigPage extends StatefulWidget {
   const ConfigPage(this.model, this.visit, {super.key});
@@ -30,6 +32,36 @@ class _ConfigPageState extends State<ConfigPage> {
   var _source = true;
   var _editorGeneration = 0;
   String? _fileMessage;
+  Timer? _parseDelay;
+  int _revision = 0;
+  bool _expanded = false;
+  bool _importing = false;
+  String? _parseError;
+  bool _reading = false;
+
+  void _summarize(String text, {bool debounce = false}) {
+    _parseDelay?.cancel();
+    final revision = ++_revision;
+    _table = null;
+    _parseError = null;
+    _reading = true;
+    _parseDelay = Timer(
+      debounce ? const Duration(milliseconds: 320) : Duration.zero,
+      () async {
+        try {
+          final result = await NativeCore.parseAsync(text, model.bin);
+          if (!mounted || revision != _revision) return;
+          final parsed = ParsedConfig.fromMap(result);
+          _yamlSummary = parsed.isYaml ? parsed : null;
+        } catch (e) {
+          if (!mounted || revision != _revision) return;
+          _yamlSummary = null;
+          _parseError = e is FormatException ? e.message : '暂时无法解析配置';
+        }
+        setState(() => _reading = false);
+      },
+    );
+  }
 
   AppModel get model => widget.model;
 
@@ -37,19 +69,29 @@ class _ConfigPageState extends State<ConfigPage> {
   void initState() {
     super.initState();
     _raw = TextEditingController(text: model.draft.text);
-    _syncParsed(model.draft.text);
+    if (!Platform.isAndroid) _syncParsed(model.draft.text);
   }
 
   @override
   void didUpdateWidget(covariant ConfigPage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_raw.text != model.draft.text) {
+    if (!Platform.isAndroid && _raw.text != model.draft.text) {
       _raw.text = model.draft.text;
       _syncParsed(model.draft.text);
     }
   }
 
   void _syncParsed(String text) {
+    _parseDelay?.cancel();
+    _revision++;
+    _parseError = null;
+    _reading = false;
+    if (model.draft.isYaml) {
+      _source = true;
+      _yamlSummary = null;
+      _summarize(text);
+      return;
+    }
     _table = RuleTable.editable(model.native, text);
     if (_table != null) {
       _yamlSummary = null;
@@ -67,21 +109,36 @@ class _ConfigPageState extends State<ConfigPage> {
 
   @override
   void dispose() {
+    _parseDelay?.cancel();
     _raw.dispose();
     _subUrlCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _importSubscriptionFromBar() async {
-    final url = _subUrlCtrl.text.trim();
-    if (url.isEmpty) {
-      setState(() => _fileMessage = '请输入订阅链接 URL（http:// 或 https://）。');
+    final input = _subUrlCtrl.text.trim();
+    if (input.isEmpty) {
+      setState(() => _fileMessage = '请输入订阅地址或节点链接。');
       return;
     }
-    setState(() => _fileMessage = null);
-    await model.importSubscriptionUrl(url, applyNow: true);
-    if (mounted && model.applyFailure == null) {
-      _subUrlCtrl.clear();
+    if (_importing || model.busy || !await _discardConfirmed() || !mounted) {
+      return;
+    }
+    setState(() {
+      _fileMessage = null;
+      _importing = true;
+    });
+    try {
+      final node = SubscriptionFetcher.isNodeInput(input);
+      final ok = node
+          ? await model.importNodes(input, applyNow: true)
+          : await model.importSubscriptionUrl(input, applyNow: true);
+      if (mounted && ok && model.applyFailure == null) {
+        _subUrlCtrl.clear();
+        _expanded = false;
+      }
+    } finally {
+      if (mounted) setState(() => _importing = false);
     }
   }
 
@@ -98,7 +155,7 @@ class _ConfigPageState extends State<ConfigPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                '支持多行粘贴 vless://、vmess://、trojan://、ss://、hysteria2://、tuic://、socks5://，或 Base64 订阅内容 / Mihomo YAML。',
+                '支持多行节点、AnyTLS、Base64 和 Mihomo YAML。IPv6 示例为 socks5://[2001:db8::1]:1080。',
               ),
               const SizedBox(height: 12),
               TextField(
@@ -129,7 +186,9 @@ class _ConfigPageState extends State<ConfigPage> {
     );
     ctrl.dispose();
     if (raw != null && raw.trim().isNotEmpty) {
-      await model.importNodes(raw, applyNow: true);
+      if (await _discardConfirmed() && mounted) {
+        await model.importNodes(raw, applyNow: true);
+      }
     }
   }
 
@@ -278,139 +337,154 @@ class _ConfigPageState extends State<ConfigPage> {
     final summary = _yamlSummary;
     final notice = _fileMessage ?? model.configurationMessage;
     final isErr =
-        notice != null && (notice.contains('失败') || notice.contains('无法'));
+        notice != null &&
+        (model.settingsError ||
+            _fileMessage != null ||
+            notice.contains('失败') ||
+            notice.contains('无法'));
 
-    return SingleChildScrollView(
-      padding: EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom + 104),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Top compact subscription / import bar
-          Panel(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  LayoutBuilder(
-                    builder: (context, box) {
-                      final urlField = TextField(
-                        controller: _subUrlCtrl,
-                        enabled: !model.busy,
-                        style: Desk.mono.copyWith(fontSize: 12.5),
-                        onSubmitted: (_) => _importSubscriptionFromBar(),
-                        decoration: InputDecoration(
-                          isDense: true,
-                          hintText:
-                              '粘贴订阅链接 URL（Clash / Mihomo YAML 或 Base64）…',
-                          prefixIcon: Icon(
-                            Icons.cloud_download_outlined,
-                            size: 17,
-                            color: colors.subtle,
+    return Padding(
+      padding: EdgeInsets.only(
+        bottom: MediaQuery.paddingOf(context).bottom + 86,
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Top compact subscription / import bar
+            Panel(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    LayoutBuilder(
+                      builder: (context, box) {
+                        final urlField = TextField(
+                          controller: _subUrlCtrl,
+                          key: const ValueKey('import-input'),
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          obscureText: model.privacyMode,
+                          enabled: !model.busy,
+                          style: Desk.mono.copyWith(fontSize: 12.5),
+                          onSubmitted: (_) => _importSubscriptionFromBar(),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            hintText: '订阅地址或节点链接，支持 IPv6',
+                            prefixIcon: Icon(
+                              Icons.cloud_download_outlined,
+                              size: 17,
+                              color: colors.subtle,
+                            ),
                           ),
-                        ),
-                      );
-                      final importBtn = FilledButton(
-                        onPressed: model.busy
-                            ? null
-                            : _importSubscriptionFromBar,
-                        child: const Text('导入订阅'),
-                      );
-                      if (box.maxWidth >= 420) {
-                        return Row(
+                        );
+                        final importBtn = FilledButton(
+                          onPressed: model.busy
+                              ? null
+                              : _importSubscriptionFromBar,
+                          child: Text(_importing ? '导入中…' : '导入并应用'),
+                        );
+                        if (box.maxWidth >= 420) {
+                          return Row(
+                            children: [
+                              Expanded(child: urlField),
+                              const SizedBox(width: 10),
+                              importBtn,
+                            ],
+                          );
+                        }
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Expanded(child: urlField),
-                            const SizedBox(width: 10),
+                            urlField,
+                            const SizedBox(height: 8),
                             importBtn,
                           ],
                         );
-                      }
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          urlField,
-                          const SizedBox(height: 8),
-                          importBtn,
-                        ],
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      OutlinedButton.icon(
-                        onPressed: model.busy ? null : _showLinksDialog,
-                        icon: const Icon(Icons.add_link_rounded, size: 15),
-                        label: const Text('粘贴节点链接'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: model.busy ? null : _importLocalFile,
-                        icon: const Icon(Icons.file_open_outlined, size: 15),
-                        label: const Text('导入本地文件'),
-                      ),
-                      OutlinedButton(
-                        onPressed: model.busy ? null : _exampleYaml,
-                        child: const Text('新建 YAML'),
-                      ),
-                      OutlinedButton(
-                        onPressed: model.busy ? null : _exampleToml,
-                        child: const Text('新建 TOML'),
-                      ),
-                    ],
-                  ),
-                  if (notice != null) ...[
+                      },
+                    ),
                     const SizedBox(height: 10),
-                    Semantics(
-                      liveRegion: true,
-                      child: SelectableText(
-                        notice,
-                        style: theme.bodySmall?.copyWith(
-                          color: isErr ? colors.bad : colors.good,
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: model.busy ? null : _showLinksDialog,
+                          icon: const Icon(Icons.add_link_rounded, size: 15),
+                          label: const Text('批量粘贴'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: model.busy ? null : _importLocalFile,
+                          icon: const Icon(Icons.file_open_outlined, size: 15),
+                          label: const Text('导入本地文件'),
+                        ),
+                        OutlinedButton(
+                          onPressed: model.busy ? null : _exampleYaml,
+                          child: const Text('新建 YAML'),
+                        ),
+                        OutlinedButton(
+                          onPressed: model.busy ? null : _exampleToml,
+                          child: const Text('新建 TOML'),
+                        ),
+                      ],
+                    ),
+                    if (notice != null) ...[
+                      const SizedBox(height: 10),
+                      Semantics(
+                        liveRegion: true,
+                        child: SelectableText(
+                          notice,
+                          style: theme.bodySmall?.copyWith(
+                            color: isErr ? colors.bad : colors.good,
+                          ),
                         ),
                       ),
-                    ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
-          ),
 
-          const SizedBox(height: 16),
+            const SizedBox(height: 16),
 
-          // Left 5 : Right 7 Bento split on wide screens
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final profilesColumn = _buildProfilesColumn(colors, theme);
-              final editorCard = _buildEditorCard(
-                colors,
-                theme,
-                config,
-                summary,
-              );
+            // Reserve a stable width for the profile picker.
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final profilesColumn = _buildProfilesColumn(colors, theme);
+                final editorCard = _buildEditorCard(
+                  colors,
+                  theme,
+                  config,
+                  summary,
+                );
 
-              if (constraints.maxWidth >= 740) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                if (constraints.maxWidth >= 740) {
+                  return Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: (constraints.maxWidth * .35).clamp(288.0, 392.0),
+                        child: profilesColumn,
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(child: editorCard),
+                    ],
+                  );
+                }
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(flex: 5, child: profilesColumn),
-                    const SizedBox(width: 16),
-                    Expanded(flex: 7, child: editorCard),
+                    profilesColumn,
+                    const SizedBox(height: 14),
+                    editorCard,
                   ],
                 );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  profilesColumn,
-                  const SizedBox(height: 14),
-                  editorCard,
-                ],
-              );
-            },
-          ),
-        ],
+              },
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -469,13 +543,47 @@ class _ConfigPageState extends State<ConfigPage> {
               profile: model.profiles[i],
               displayName: model.maskSensitive(model.profiles[i].name),
               active: model.profiles[i].id == model.activeProfileId,
+              running: model.running,
               busy: model.busy,
               updatedLabel: _formatUpdated(model.profiles[i].updatedAt),
-              onSelect: () => model.switchProfile(model.profiles[i].id),
+              onSelect: () async {
+                final id = model.profiles[i].id;
+                if (await _discardConfirmed() && mounted) {
+                  setState(() => _expanded = false);
+                  await model.switchProfile(id);
+                }
+              },
               onRefresh: model.profiles[i].sourceUrl == null
                   ? null
-                  : () => model.refreshProfile(model.profiles[i].id),
-              onDelete: () => model.deleteProfile(model.profiles[i].id),
+                  : () async {
+                      final id = model.profiles[i].id;
+                      if (id == model.activeProfileId &&
+                          !await _discardConfirmed()) {
+                        return;
+                      }
+                      if (mounted) await model.refreshProfile(id);
+                    },
+              onDelete: () async {
+                final id = model.profiles[i].id;
+                final confirm = await showDialog<bool>(
+                  context: context,
+                  builder: (ctx) => AlertDialog(
+                    title: const Text('删除这份配置？'),
+                    content: const Text('本地副本和已记住的节点选择将被移除，无法撤销。'),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx, false),
+                        child: const Text('取消'),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('删除'),
+                      ),
+                    ],
+                  ),
+                );
+                if (mounted && confirm == true) await model.deleteProfile(id);
+              },
             ),
             if (i + 1 < model.profiles.length) const SizedBox(height: 10),
           ],
@@ -489,15 +597,21 @@ class _ConfigPageState extends State<ConfigPage> {
     RuleTable? config,
     ParsedConfig? summary,
   ) {
+    final collapsed = model.draft.isYaml && !_expanded;
     final metaParts = <String>[
-      if (summary != null) ...[
+      if (_reading) '正在解析',
+      if (summary != null && !collapsed) ...[
         summary.mixedPort == 0 ? 'Mixed 动态' : 'Mixed ${summary.mixedPort}',
         '节点 ${summary.proxyCount}',
         '策略组 ${summary.groupCount}',
         '规则 ${summary.ruleCount}',
       ],
       model.dirty ? '草稿未保存' : '已保存',
-      model.unapplied ? '未应用' : '已生效',
+      model.unapplied
+          ? '未应用'
+          : model.running
+          ? '已生效'
+          : '下次启动使用',
     ];
 
     return Panel(
@@ -545,16 +659,29 @@ class _ConfigPageState extends State<ConfigPage> {
                       onPressed: model.busy ? null : _export,
                       child: const Text('导出'),
                     ),
-                    OutlinedButton(
-                      onPressed: model.busy || !model.dirty ? null : model.save,
-                      child: const Text('保存'),
-                    ),
-                    FilledButton(
-                      onPressed: model.busy || !model.unapplied
-                          ? null
-                          : model.apply,
-                      child: const Text('保存并应用'),
-                    ),
+                    if (model.draft.isYaml)
+                      FilledButton.icon(
+                        onPressed: () => setState(() => _expanded = !_expanded),
+                        icon: Icon(
+                          _expanded ? Icons.expand_less : Icons.edit_outlined,
+                          size: 16,
+                        ),
+                        label: Text(_expanded ? '收起原文' : '编辑原文'),
+                      ),
+                    if (!collapsed || model.dirty)
+                      OutlinedButton(
+                        onPressed: model.busy || !model.dirty
+                            ? null
+                            : model.save,
+                        child: const Text('保存'),
+                      ),
+                    if (!collapsed || model.unapplied)
+                      FilledButton(
+                        onPressed: model.busy || !model.unapplied
+                            ? null
+                            : model.saveAndApply,
+                        child: const Text('保存并应用'),
+                      ),
                   ],
                 ),
               ],
@@ -577,21 +704,69 @@ class _ConfigPageState extends State<ConfigPage> {
               ),
               const SizedBox(height: 12),
             ],
-            if (_source || config == null)
+            if (_parseError != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Text(
+                  model.privacyMode ? '配置格式错误，请检查原文。' : _parseError!,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.bodySmall?.copyWith(color: colors.bad),
+                ),
+              ),
+            if (collapsed) ...[
+              if (summary != null)
+                Wrap(
+                  spacing: 26,
+                  runSpacing: 14,
+                  children: [
+                    for (final item in [
+                      ('节点', summary.proxyCount.toString()),
+                      ('策略组', summary.groupCount.toString()),
+                      ('分流规则', summary.ruleCount.toString()),
+                      if (summary.mixedPort > 0)
+                        ('Mixed 端口', summary.mixedPort.toString()),
+                      if (summary.socksPort > 0)
+                        ('SOCKS5', summary.socksPort.toString()),
+                      if (summary.httpPort > 0)
+                        ('HTTP', summary.httpPort.toString()),
+                    ])
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            item.$1,
+                            style: theme.bodySmall?.copyWith(
+                              color: colors.muted,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            item.$2,
+                            style: Desk.mono.copyWith(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                              color: colors.ink,
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              if (summary?.allowLan == true) ...[
+                const SizedBox(height: 16),
+                Text(
+                  '配置允许局域网接入，请确认当前网络可信。',
+                  style: theme.bodySmall?.copyWith(color: colors.warn),
+                ),
+              ],
+            ] else if (_source || config == null)
               TextField(
                 controller: _raw,
                 readOnly: model.busy,
                 onChanged: (text) {
-                  _table = null;
                   _fileMessage = null;
-                  try {
-                    final parsed = ParsedConfig.fromMap(
-                      model.native.parse(text),
-                    );
-                    _yamlSummary = parsed.isYaml ? parsed : null;
-                  } catch (_) {
-                    _yamlSummary = null;
-                  }
+                  _summarize(text, debounce: true);
                   model.edit(text);
                 },
                 autocorrect: false,
@@ -601,8 +776,8 @@ class _ConfigPageState extends State<ConfigPage> {
                   alignLabelWithHint: true,
                 ),
                 style: Desk.mono.copyWith(fontSize: 12),
-                minLines: 14,
-                maxLines: 22,
+                minLines: 8,
+                maxLines: 16,
               )
             else
               KeyedSubtree(
@@ -776,6 +951,7 @@ class _ProfileCard extends StatelessWidget {
     required this.profile,
     required this.displayName,
     required this.active,
+    required this.running,
     required this.busy,
     required this.updatedLabel,
     required this.onSelect,
@@ -786,6 +962,7 @@ class _ProfileCard extends StatelessWidget {
   final StoredProfile profile;
   final String displayName;
   final bool active;
+  final bool running;
   final bool busy;
   final String updatedLabel;
   final VoidCallback onSelect;
@@ -853,7 +1030,7 @@ class _ProfileCard extends StatelessWidget {
                     ),
                     if (active)
                       BadgeChip(
-                        '使用中',
+                        running ? '使用中' : '已选中',
                         color: colors.accent,
                         background: colors.selection,
                         borderColor: Colors.transparent,

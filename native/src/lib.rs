@@ -149,6 +149,8 @@ fn parse_yaml(text: &str) -> Result<Value, String> {
 
     Ok(json!({
         "format": "yaml",
+        "has_tun": map.contains_key("tun"),
+        "tun_enabled": map.get("tun").and_then(|t| t.get("enable")).and_then(serde_yaml::Value::as_bool).unwrap_or(false),
         "mixed_port": mixed_port.unwrap_or(if socks_port.is_none() && http_port.is_none() { 7890 } else { 0 }),
         "socks_port": socks_port.unwrap_or(0),
         "http_port": http_port.unwrap_or(0),

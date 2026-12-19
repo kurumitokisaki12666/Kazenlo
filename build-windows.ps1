@@ -1,5 +1,6 @@
 ﻿param(
   [string]$Flutter = 'flutter',
+  [string]$CoreSource = (Join-Path $PSScriptRoot '../avenroute-windows-port'),
   [switch]$Offline
 )
 
@@ -25,6 +26,15 @@ try {
   $env:KAZENLO_VS = & $vswhere -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -latest -property installationPath
   if (!$env:KAZENLO_VS) { throw '缺少 Visual Studio C++ x64 工具链。' }
   $cargoMode = if ($Offline) { ' --offline' } else { '' }
+  # Use the verified upstream archive only for Wintun, licenses and examples.
+  # The live-switch controller is in the paired Windows candidate source.
+  $env:KAZENLO_CORE_SOURCE = (Resolve-Path -LiteralPath $CoreSource).Path
+  $coreCmd = 'call "%KAZENLO_VS%\VC\Auxiliary\Build\vcvars64.bat" && cd /d "%KAZENLO_CORE_SOURCE%" && cargo build --release --locked --target-dir target' + $cargoMode
+  & cmd.exe /d /c $coreCmd
+  if ($LASTEXITCODE -ne 0) { throw 'AvenRoute 构建失败。' }
+  $candidate = Join-Path $CoreSource 'target/release/AvenRoute.exe'
+  if ((& $candidate --version) -ne 'AvenRoute 0.3.5-rc.1') { throw '需要配套的 Windows 0.3.5-rc.1 内核源码。' }
+  Copy-Item -LiteralPath $candidate -Destination "$PSScriptRoot/vendor/AvenRoute.exe" -Force
   $cmd = 'call "%KAZENLO_VS%\VC\Auxiliary\Build\vcvars64.bat" && cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path native/Cargo.toml' + $cargoMode
   & cmd.exe /d /c $cmd
   if ($LASTEXITCODE -ne 0) { throw "Rust 构建失败（$LASTEXITCODE）。" }

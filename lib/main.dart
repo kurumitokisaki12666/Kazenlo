@@ -126,7 +126,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
   bool _lowRam = false;
   bool _canSampleBackdrop = !Platform.isAndroid;
   void _timings(List<FrameTiming> frames) {
-    if (!mounted || widget.model.glassMode != GlassMode.auto) return;
+    if (!mounted || Platform.isWindows || widget.model.glassMode != GlassMode.auto) return;
     final hz = View.of(context).display.refreshRate;
     final old = _budget.level;
     for (final frame in frames) {
@@ -199,6 +199,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           return;
         }
       }
+      widget.model.telemetryVisible = !Platform.isWindows ||
+          (value != Destination.config && value != Destination.settings);
       destination = value;
     });
   }
@@ -309,7 +311,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
           final selectedIndex = dockItems
               .indexOf(effectiveDest)
               .clamp(0, dockItems.length - 1);
-          final mode = !_canSampleBackdrop ? GlassMode.still : _budget.resolve(widget.model.glassMode,
+          // Avoid full-window backdrop capture and page-sized transition layers
+          // in the Windows automatic preset, especially on high-DPI displays.
+          final still = !_canSampleBackdrop ||
+              (Platform.isWindows && widget.model.glassMode == GlassMode.auto);
+          final mode = still ? GlassMode.still : _budget.resolve(widget.model.glassMode,
             lowRam: _lowRam, reduceMotion: MediaQuery.disableAnimationsOf(context));
           final glassEnabled = mode != GlassMode.still;
 
@@ -464,9 +470,9 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                         0,
                                       ),
                                       child: AnimatedSwitcher(
-                                        duration: const Duration(
-                                          milliseconds: 220,
-                                        ),
+                                        duration: Platform.isWindows || MediaQuery.disableAnimationsOf(context)
+                                            ? Duration.zero
+                                            : const Duration(milliseconds: 220),
                                         switchInCurve: Curves.easeOutCubic,
                                         switchOutCurve: Curves.easeInCubic,
                                         transitionBuilder: (child, anim) =>

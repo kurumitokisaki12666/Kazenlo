@@ -193,6 +193,18 @@ class ClashApiClient {
     _client.close(force: true);
   }
 
+  Future<void> setWindowsTun(bool enabled) async {
+    final reply = await _request(
+      'PATCH',
+      '/tun/windows',
+      body: {'enabled': enabled},
+      timeout: const Duration(seconds: 60),
+    );
+    if (reply is! Map || reply['enabled'] != enabled) {
+      throw const FormatException('内核未确认虚拟网卡状态。');
+    }
+  }
+
   Future<bool> reloadCompatible(String path) async {
     try {
       await _request(

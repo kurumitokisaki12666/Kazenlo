@@ -58,8 +58,8 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.6.2';
-  static const baseline = '0.3.4';
+  static const appVersion = '0.6.3';
+  static const baseline = '0.3.5-rc.1';
   static String get bundledVersion => Platform.isAndroid ? '0.3.5' : baseline;
   static const logLimit = 1500;
   static const defaultBypass =
@@ -327,7 +327,10 @@ class AppModel extends ChangeNotifier {
   ClashApiClient? _controller;
   ClashApiClient? _batch;
   bool _compatibleReload = false;
+  bool liveTunAvailable = false;
+  bool switchingTun = false;
   bool _nativeDelayGroups = false;
+  bool telemetryVisible = true;
   bool _polling = false;
   bool _pollingPaused = false;
   bool _disposed = false;
@@ -341,6 +344,7 @@ class AppModel extends ChangeNotifier {
     _controller?.dispose();
     _controller = null;
     _compatibleReload = false;
+    liveTunAvailable = false;
     _nativeDelayGroups = false;
     _stopBatch();
     proxies = const {};
@@ -434,7 +438,7 @@ class AppModel extends ChangeNotifier {
         final applied = Profile.fromJson(json['applied'] as Map);
         final mode = ThemeMode.values.byName(json['theme'] as String);
         final version = json['version'] as String;
-        if (!RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)) {
+        if (version != bundledVersion && !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)) {
           throw const FormatException('内核版本格式无效。');
         }
         model.saved = model.draft = saved;
@@ -827,14 +831,15 @@ class AppModel extends ChangeNotifier {
   }
 
   static int _compareSemver(String a, String b) {
-    final pa = a.split('.').map((s) => int.tryParse(s) ?? 0).toList();
-    final pb = b.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+    final pa = a.split('-').first.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+    final pb = b.split('-').first.split('.').map((s) => int.tryParse(s) ?? 0).toList();
     final len = max(pa.length, pb.length);
     for (var i = 0; i < len; i++) {
       final da = i < pa.length ? pa[i] : 0;
       final db = i < pb.length ? pb[i] : 0;
       if (da != db) return da.compareTo(db);
     }
+    if (a.contains('-') != b.contains('-')) return a.contains('-') ? -1 : 1;
     return 0;
   }
 
@@ -997,7 +1002,6 @@ class AppModel extends ChangeNotifier {
       return;
     }
     if (enable) {
-      wantSystemProxy = true;
       if (!running) {
         await _launch(applied, version);
         await refreshRuntimeState(restoreSelections: true);
@@ -1013,12 +1017,20 @@ class AppModel extends ChangeNotifier {
         statePath: _sysProxyBackupPath,
         bypass: effectiveBypass,
       );
-      systemProxy = true;
+      systemProxy = wantSystemProxy = true;
+      if (tunEnabled && liveTunAvailable) {
+        try {
+          await _switchTun(false);
+        } catch (_) {
+          native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
+          wantSystemProxy = systemProxy = false;
+          rethrow;
+        }
+      }
       _log(LogSource.system, '已开启 Windows 系统代理：$server');
     } else {
-      wantSystemProxy = false;
       native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
-      systemProxy = false;
+      systemProxy = wantSystemProxy = false;
       _log(LogSource.system, '已关闭 Windows 系统代理并恢复原有系统设置。');
     }
   });
@@ -1029,6 +1041,18 @@ class AppModel extends ChangeNotifier {
   }
 
   static String _setYamlTunEnable(String yamlText, bool enable) {
+    // A flow-style tun section must not acquire a duplicate top-level key.
+    final inline = RegExp(r'^tun:[ \t]*\{([^{}\n]*)\}([ \t]*(?:#.*)?)$', multiLine: true);
+    if (inline.hasMatch(yamlText)) {
+      return yamlText.replaceFirstMapped(inline, (m) {
+        final content = m[1]!.trim();
+        final flag = RegExp(r'(^|,)[ \t]*enable:[ \t]*(?:true|false)\b');
+        final value = flag.hasMatch(content)
+            ? content.replaceFirstMapped(flag, (f) => '${f[1]} enable: $enable')
+            : content.isEmpty ? 'enable: $enable' : 'enable: $enable, $content';
+        return 'tun: {${value.trim()}}${m[2]}';
+      });
+    }
     final lines = const LineSplitter().convert(yamlText);
     final out = <String>[];
     var inTun = false;
@@ -1047,7 +1071,7 @@ class AppModel extends ChangeNotifier {
           out.add('${tunIndent}enable: $enable');
           replacedEnable = true;
         }
-        inTun = trimmed == 'tun:';
+        inTun = RegExp(r'^tun:\s*(?:#.*)?$').hasMatch(trimmed);
         if (inTun) {
           tunIndent = '  ';
           sawTunChild = false;
@@ -1085,30 +1109,77 @@ class AppModel extends ChangeNotifier {
   }
 
   Future<void> setTunMode(bool enable) {
-    if (Platform.isAndroid) {
-      return setSystemProxy(enable);
-    }
+    if (Platform.isAndroid) return setSystemProxy(enable);
     return _operation(() async {
-      if (!draft.isYaml) {
-        throw const FormatException(
-          'TUN 模式需要 Mihomo YAML 配置。请先在「配置」页导入订阅或新建 YAML。',
-        );
+      switchingTun = true;
+      notifyListeners();
+      try {
+        await _switchTun(enable);
+        if (enable && tunEnabled && systemProxy && applyFailure == null) {
+          // Do not touch Windows proxy settings until the new path is ready.
+          native.setSystemProxy(enable: false, statePath: _sysProxyBackupPath);
+          systemProxy = wantSystemProxy = false;
+        }
+      } catch (error) {
+        applyFailure = '切换 TUN 失败。${_message(error)}';
+        throw FormatException(applyFailure!);
+      } finally {
+        switchingTun = false;
       }
-      final next = Profile(draft.name, _setYamlTunEnable(draft.text, enable));
+    });
+  }
+
+  Future<void> _switchTun(bool enable) async {
+    if (running && enable == tunEnabled) return;
+    if (!applied.isYaml) throw const FormatException('TUN 需要 YAML 配置。');
+    if (dirty || unapplied) {
+      throw const FormatException('请先保存并应用配置草稿，再切换 TUN。');
+    }
+    final next = Profile(applied.name, _setYamlTunEnable(applied.text, enable));
+    final parsed = ParsedConfig.fromMap(native.parse(next.text));
+    if (parsed.tunEnabled != enable || !parsed.hasTun) {
+      throw const FormatException('无法安全修改 tun.enable，请在配置页检查原文。');
+    }
+    final library = _syncActiveProfileText(next);
+    final api = _api;
+    if (!running || api == null || !liveTunAvailable) {
       await _applyProfileInternal(
         next,
         autoStart: enable,
-        library: _syncActiveProfileText(next),
+        library: library,
         targetId: activeProfileId,
         requestedTun: enable,
       );
-      if (applyFailure == null) {
-        configurationMessage = enable
-            ? 'TUN 虚拟网卡已就绪（${core.tunDevice}）。'
-            : '已关闭 TUN 虚拟网卡。';
-        _log(LogSource.system, configurationMessage!);
+      return;
+    }
+
+    final old = tunEnabled;
+    try {
+      await api.setWindowsTun(enable);
+      if (api != _controller || !running) throw StateError('内核已退出。');
+      await _persist(applied: next, saved: next, profiles: library);
+    } catch (error) {
+      // A reply can be lost after the OS routes changed. Reconcile the same
+      // process with an idempotent request instead of restarting all listeners.
+      if (api == _controller && running && error is! ControllerError) {
+        try {
+          await api.setWindowsTun(old);
+          core.tunDevice = old ? (core.tunDevice ?? 'AvenRoute') : null;
+        } catch (rollback) {
+          throw FormatException('切换未完成，无法确认回退状态。$error / $rollback');
+        }
       }
-    });
+      rethrow;
+    }
+    profiles = library;
+    applied = saved = draft = next;
+    core.tunDevice = enable ? (core.tunDevice ?? 'AvenRoute') : null;
+    core.tunError = null;
+    applyFailure = null;
+    proxyMessage = configurationMessage = enable
+        ? 'TUN 已开启，内核保持运行。'
+        : 'TUN 已关闭，内核保持运行。';
+    _log(LogSource.system, configurationMessage!);
   }
 
   Future<void> setRouteMode(String mode) async {
@@ -1408,7 +1479,7 @@ class AppModel extends ChangeNotifier {
       url,
       localProxyPort: localPort,
     );
-    final res = native.importNodes(fetched.text, existingYaml: null);
+    final res = await NativeCore.importAsync(fetched.text, bin);
     final yaml = res['yaml'] as String;
     final added = (res['added'] as int?) ?? 0;
     final updated = existing.copyWith(
@@ -1469,7 +1540,7 @@ class AppModel extends ChangeNotifier {
     bool applyNow = true,
   }) => _operation(() async {
     final existing = (profileName == null && draft.isYaml) ? draft.text : null;
-    final res = native.importNodes(raw, existingYaml: existing);
+    final res = await NativeCore.importAsync(raw, bin, existingYaml: existing);
     final yaml = res['yaml'] as String;
     final added = (res['added'] as int?) ?? 0;
     final warnings = ((res['warnings'] as List<dynamic>?) ?? const [])
@@ -1528,7 +1599,7 @@ class AppModel extends ChangeNotifier {
       trimmed,
       localProxyPort: localPort,
     );
-    final res = native.importNodes(fetched.text, existingYaml: null);
+    final res = await NativeCore.importAsync(fetched.text, bin);
     final yaml = res['yaml'] as String;
     final added = (res['added'] as int?) ?? 0;
     final warnings = ((res['warnings'] as List<dynamic>?) ?? const [])
@@ -1538,7 +1609,7 @@ class AppModel extends ChangeNotifier {
     final host = uri?.host.isNotEmpty == true ? uri!.host : 'subscription';
     final name = (customName != null && customName.trim().isNotEmpty)
         ? customName.trim()
-        : '$host.yaml';
+        : '${host.replaceAll(":", "-")}.yaml';
     final now = DateTime.now().toIso8601String();
 
     final existingIdx = profiles.indexWhere((p) => p.sourceUrl == trimmed);
@@ -1597,6 +1668,7 @@ class AppModel extends ChangeNotifier {
       final (cfg, payload) = await (api.getConfigs(), api.getProxies()).wait;
       if (_controller != api) return;
       _compatibleReload = cfg['compatible-reload'] == true;
+      liveTunAvailable = cfg['windows-tun-switch'] == true;
       _nativeDelayGroups = payload.smartTakeover != null;
       if (cfg['mode'] is String) {
         routeMode = cfg['mode'] as String;
@@ -1697,7 +1769,7 @@ class AppModel extends ChangeNotifier {
         (coreMemoryBytes - prevCoreMem).abs() >= (512 << 10);
     final api = _api;
     if (api == null) {
-      if (memChanged) notifyListeners();
+      if (telemetryVisible && memChanged) notifyListeners();
       return;
     }
     _polling = true;
@@ -1710,13 +1782,13 @@ class AppModel extends ChangeNotifier {
       final next = await api.getConnections();
       if (_controller != api) return;
       _recordTrafficSample(next);
-      if (_guardTick % 2 == 0) {
+      if (telemetryVisible && _guardTick % 2 == 0) {
         try {
           final stats = await api.fetchPolicyStats();
           if (_controller == api) policyStats = stats;
         } catch (_) {}
       }
-      if (proxies.isEmpty) await refreshRuntimeState();
+      if (telemetryVisible && proxies.isEmpty) await refreshRuntimeState();
       _guardTick++;
       if (_guardTick % 30 == 0 &&
           downBytesPerSec == 0 &&
@@ -1762,14 +1834,14 @@ class AppModel extends ChangeNotifier {
           traffic.activeConnections > 0 ||
           downBytesPerSec > 0 ||
           upBytesPerSec > 0;
-      if (_controller == api && (trafficChanged || memChanged)) {
+      if (_controller == api && telemetryVisible && (trafficChanged || memChanged)) {
         notifyListeners();
       }
     } catch (_) {
       if (_controller == api) {
         _lastTrafficAt = null;
         downBytesPerSec = upBytesPerSec = 0;
-        notifyListeners();
+        if (telemetryVisible) notifyListeners();
       }
     } finally {
       _polling = false;
@@ -1797,6 +1869,27 @@ class AppModel extends ChangeNotifier {
     bool reload = false,
   }) async {
     var updated = text.startsWith('\uFEFF') ? text.substring(1) : text;
+    if (Platform.isWindows && parsed.externalController == null) {
+      // Keep runtime control local even for a hand-written listener-only YAML.
+      final key = reload ? (_activeSecret ?? _generateApiSecret()) : _generateApiSecret();
+      if (!reload) _activeSecret = key;
+      final controllerLine = RegExp(r'^external-controller[ \t]*:.*$', multiLine: true);
+      updated = controllerLine.hasMatch(updated)
+          ? updated.replaceFirst(controllerLine, 'external-controller: 127.0.0.1:0')
+          : 'external-controller: 127.0.0.1:0\n$updated';
+      if (RegExp(r'^secret\s*:', multiLine: true).hasMatch(updated)) {
+        updated = updated.replaceFirst(
+          RegExp(r'^secret\s*:.*$', multiLine: true),
+          'secret: "$key"',
+        );
+      } else {
+        updated = 'secret: "$key"\n$updated';
+      }
+    }
+    if (Platform.isWindows && !parsed.hasTun) {
+      // Prepare the same dormant plan that the UI will persist on first enable.
+      updated = _setYamlTunEnable(updated, false);
+    }
     if (globalOverrideYaml.trim().isNotEmpty) {
       try {
         updated = native.mergeYaml(updated, globalOverrideYaml);
@@ -1919,6 +2012,9 @@ class AppModel extends ChangeNotifier {
       );
     }
     var effectiveParsed = parsed;
+    if (Platform.isWindows && parsed.isYaml && parsed.externalController == null) {
+      effectiveParsed = ParsedConfig.fromMap(native.parse(launchText));
+    }
     if (Platform.isAndroid) {
       await _clearAndroidCoreSession();
       if (parsed.isYaml) {
@@ -1935,6 +2031,9 @@ class AppModel extends ChangeNotifier {
         snapshot,
         version,
         effectiveParsed,
+        extraEnvironment: Platform.isWindows && parsed.isYaml
+            ? const {'AVENROUTE_RUNTIME_TUN': '1'}
+            : null,
       );
 
       if (rewriteConfig['enabled'] == true) {
@@ -2019,7 +2118,11 @@ class AppModel extends ChangeNotifier {
     proxyMessage = null;
     bool changed = false;
     try {
-      final parsed = ParsedConfig.fromMap(native.parse(candidate.text));
+      final parsed = ParsedConfig.fromMap(
+        candidate.text.length > 32768
+            ? await NativeCore.parseAsync(candidate.text, bin)
+            : native.parse(candidate.text),
+      );
       final hot = requestedTun == null && await _reload(candidate, parsed);
       changed = true;
       if (hot) {
@@ -2097,11 +2200,18 @@ class AppModel extends ChangeNotifier {
     systemProxy = true;
   }
 
-  Future<bool> apply() => _operation(() async {
+  Future<bool> apply() => _applyDraft(saveDraft: false);
+  Future<bool> saveAndApply() => _applyDraft(saveDraft: true);
+
+  Future<bool> _applyDraft({required bool saveDraft}) => _operation(() async {
     configurationMessage = null;
     final candidate = draft;
     try {
-      native.parse(candidate.text);
+      if (candidate.text.length > 32768) {
+        await NativeCore.parseAsync(candidate.text, bin);
+      } else {
+        native.parse(candidate.text);
+      }
     } catch (error) {
       final reason = _message(error);
       configurationMessage = '配置校验失败。\n$reason';
@@ -2109,7 +2219,11 @@ class AppModel extends ChangeNotifier {
       _log(LogSource.system, configurationMessage!);
       return;
     }
-    await _applyProfileInternal(candidate, autoStart: false);
+    await _applyProfileInternal(
+      candidate,
+      library: saveDraft ? _syncActiveProfileText(candidate) : null,
+      targetId: activeProfileId,
+    );
   });
 
   Future<void> _restore(

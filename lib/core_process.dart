@@ -277,6 +277,13 @@ class CoreProcess {
           run.http = line.substring(13).trim();
         }
         if (line.startsWith('API ')) run.apiUrl = line.substring(4).trim();
+        if (line == 'TUN-OFF') {
+          run.tunDevice = null;
+          if (_current == run) {
+            tunDevice = null;
+            tunError = null;
+          }
+        }
         if (line.startsWith('TUN ')) {
           run.tunDevice = line.substring(4).trim();
           if (_current == run) {

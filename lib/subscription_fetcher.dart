@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'config.dart';
 
@@ -19,15 +20,56 @@ class SubscriptionFetcher {
   static Future<String> fetch(String rawUrl, {int? localProxyPort}) async =>
       (await fetchWithMeta(rawUrl, localProxyPort: localProxyPort)).text;
 
+  static bool isNodeInput(String input) {
+    final raw = input.trim();
+    if (RegExp(
+      r'^(vless|vmess|ss|trojan|hy2|hysteria2|tuic|anytls|socks5?)://',
+      caseSensitive: false,
+    ).hasMatch(raw)) {
+      return true;
+    }
+    if (RegExp(
+      r'^(proxies|mixed-port|proxy-providers|proxy-groups):',
+      multiLine: true,
+    ).hasMatch(raw)) {
+      return true;
+    }
+    if (raw.length < 16 ||
+        raw.contains('://') ||
+        !RegExp(r'^[A-Za-z0-9+/=_\s-]+$').hasMatch(raw)) {
+      return false;
+    }
+    try {
+      final sample = raw
+          .substring(0, raw.length.clamp(0, 256))
+          .replaceAll(RegExp(r'\s'), '');
+      final decoded = utf8.decode(
+        base64.decode(sample.substring(0, sample.length ~/ 4 * 4)),
+        allowMalformed: true,
+      );
+      return decoded.contains('://') ||
+          decoded.contains('proxies:') ||
+          decoded.contains('mixed-port:');
+    } on FormatException {
+      return false;
+    }
+  }
+
   static String normalizeSubscriptionUrl(String rawUrl) {
     var s = rawUrl.trim();
     // Strip accidental quotes, whitespace, or trailing Chinese/ASCII punctuation
     s = s.replaceFirst(RegExp(r'''^[\s"'「『《【(]+'''), '');
     s = s.replaceFirst(RegExp(r'''[；;。，,、\s"'」』》】)]+$'''), '');
     // If pasted text contains an explicit http(s):// URL anywhere, extract it
-    final embedded = RegExp(r'https?://[^\s；;。，,、]+').firstMatch(s);
+    final embedded = RegExp(
+      r'https?://[^\s；。，、]+',
+      caseSensitive: false,
+    ).firstMatch(s);
     if (embedded != null) {
       return embedded.group(0)!;
+    }
+    if (RegExp(r'^\[[0-9A-Fa-f:.]+\](?::\d+)?(?:/|\?|$)').hasMatch(s)) {
+      return 'https://$s';
     }
     // If user pasted a bare domain+path like `xn--9kqs1lo79d.cc/api/v1/...`,
     // automatically prepend `https://`!
@@ -45,9 +87,16 @@ class SubscriptionFetcher {
   }) async {
     final trimmed = normalizeSubscriptionUrl(rawUrl);
     final uri = Uri.tryParse(trimmed);
+    if (uri == null && trimmed.contains('::')) {
+      throw const FormatException(
+        'IPv6 订阅地址请使用方括号，例如 https://[2001:db8::1]:8443/sub。',
+      );
+    }
     if (uri == null ||
         (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty) {
+        uri.host.isEmpty ||
+        uri.port <= 0 ||
+        uri.port > 65535) {
       throw const FormatException('订阅链接无效，请检查网址格式（支持直接粘贴域名或 https:// 链接）。');
     }
 
@@ -88,14 +137,14 @@ class SubscriptionFetcher {
         resp.headers.value('subscription-userinfo'),
       );
 
-      final bytes = <int>[];
+      final bytes = BytesBuilder(copy: false);
       await for (final chunk in resp.timeout(_timeout)) {
-        bytes.addAll(chunk);
+        bytes.add(chunk);
         if (bytes.length > _maxBytes) {
           throw const FormatException('订阅内容超过 12 MiB 限制。');
         }
       }
-      var text = utf8.decode(bytes, allowMalformed: true);
+      var text = utf8.decode(bytes.takeBytes(), allowMalformed: true);
       if (text.startsWith('\uFEFF')) {
         text = text.substring(1);
       }

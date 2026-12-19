@@ -83,8 +83,9 @@ fn fetch(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
     };
     let latest = tag.strip_prefix('v').ok_or("发布标签缺少 v 前缀。")?;
     let latest_version = version(latest).ok_or("发布标签需要三段数字版本号。")?;
-    let installed = version(&request.version).ok_or("本地版本号无效。")?;
-    if latest_version <= installed {
+    let (base, rc) = request.version.split_once("-rc.").unwrap_or((&request.version, ""));
+    let installed = version(base).ok_or("本地版本号无效。")?;
+    if latest_version < installed || (latest_version == installed && rc.parse::<u32>().is_err()) {
         return Ok(json!({"version": latest, "available": false}));
     }
     let candidates = candidate_filenames(latest);

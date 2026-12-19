@@ -346,17 +346,47 @@ fn fragment_name(url: &Url, fallback: &str) -> String {
         .unwrap_or_else(|| fallback.to_owned())
 }
 
+fn plain_server(host: &str) -> Result<String, String> {
+    if host.is_empty() { return Err("缺少主机".into()); }
+    if host.contains(['[', ']', ':']) {
+        let ip = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(host);
+        return ip.parse::<std::net::Ipv6Addr>().map(|addr| addr.to_string())
+            .map_err(|_| "IPv6 地址无效，示例 [2001:db8::1]:443".to_owned());
+    }
+    Ok(host.to_owned())
+}
+
 pub fn parse_share_uri(uri: &str, index: usize) -> Result<Mapping, String> {
+    let mut node = parse_uri(uri.trim(), index)?;
+    let server = plain_server(node.get("server").and_then(YamlValue::as_str).unwrap_or(""))?;
+    node.insert("server".into(), server.into());
+    if node.get("port").and_then(YamlValue::as_u64) == Some(0) {
+        return Err("端口必须在 1 至 65535 之间".into());
+    }
+    Ok(node)
+}
+
+fn parse_uri(uri: &str, index: usize) -> Result<Mapping, String> {
     if let Some(rest) = uri.strip_prefix("vmess://") {
         return parse_vmess(rest, index);
     }
     if let Some(rest) = uri.strip_prefix("ss://") {
         return parse_ss(rest, index);
     }
-    let url = Url::parse(uri).map_err(|e| format!("链接格式无效：{e}"))?;
+    let url = Url::parse(uri).map_err(|e| match e {
+        url::ParseError::InvalidIpv6Address | url::ParseError::InvalidPort =>
+            "地址或端口无效，IPv6 请使用 [2001:db8::1]:443 格式".to_owned(),
+        _ => format!("链接格式无效：{e}"),
+    })?;
     match url.scheme().to_ascii_lowercase().as_str() {
         "vless" => parse_vless(&url, index),
         "trojan" => parse_trojan(&url, index),
+        "anytls" => {
+            let mut node = parse_trojan(&url, index)?;
+            node.insert("type".into(), "anytls".into());
+            node.insert("name".into(), fragment_name(&url, &format!("AnyTLS-{index}")).into());
+            Ok(node)
+        }
         "hysteria2" | "hy2" => parse_hysteria2(&url, index),
         "tuic" => parse_tuic(&url, index),
         "socks5" | "socks" => parse_socks5(&url, index),
@@ -370,7 +400,7 @@ fn parse_vmess(rest: &str, index: usize) -> Result<Mapping, String> {
         serde_json::from_str(&decoded).map_err(|e| format!("vmess JSON 解析失败：{e}"))?;
     let server = v.get("add").and_then(JsonValue::as_str).ok_or("vmess 缺少 add")?;
     let port: u16 = match v.get("port") {
-        Some(JsonValue::Number(n)) => n.as_u64().ok_or("vmess port 无效")? as u16,
+        Some(JsonValue::Number(n)) => n.as_u64().and_then(|v| u16::try_from(v).ok()).ok_or("vmess port 无效")?,
         Some(JsonValue::String(s)) => s.parse().map_err(|_| "vmess port 无效")?,
         _ => return Err("vmess 缺少 port".into()),
     };
@@ -462,10 +492,9 @@ fn parse_ss(rest: &str, index: usize) -> Result<Mapping, String> {
 }
 
 fn split_host_port(raw: &str) -> Result<(String, u16), String> {
-    let (h, p) = raw.rsplit_once(':').ok_or("缺少端口")?;
+    let (h, p) = raw.trim_end_matches('/').rsplit_once(':').ok_or("缺少端口")?;
     let port: u16 = p.parse().map_err(|_| "端口无效")?;
-    let host = h.trim_start_matches('[').trim_end_matches(']').to_owned();
-    Ok((host, port))
+    Ok((plain_server(h)?, port))
 }
 
 fn parse_vless(url: &Url, index: usize) -> Result<Mapping, String> {
@@ -642,6 +671,27 @@ fn apply_transport_opts(m: &mut Mapping, q: &HashMap<String, String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ipv6_authorities_are_not_yaml_hosts() {
+        for link in [
+            "vless://id@[2001:db8::1]:443?security=tls&sni=edge.test#V6",
+            "trojan://pw@[2001:db8::1]:443#t",
+            "ss://YWVzLTI1Ni1nY206cHc@[2001:db8::1]:443/?plugin=test",
+            "socks5://[2001:db8::1]:443",
+            "tuic://id:pw@[2001:db8::1]:443",
+            "hy2://pw@[2001:db8::1]:443",
+            "anytls://pw@[2001:db8::1]:443?sni=edge.test",
+        ] {
+            let node = parse_share_uri(link, 1).unwrap();
+            assert_eq!(node["server"], "2001:db8::1");
+            assert_eq!(node["port"], 443);
+        }
+        let vm = format!("vmess://{}", STANDARD.encode(r#"{"add":"[2001:db8::1]","id":"id","port":"443"}"#));
+        assert_eq!(parse_share_uri(&vm, 1).unwrap()["server"], "2001:db8::1");
+        assert!(parse_share_uri("ss://aes-256-gcm:pw@[::1:443", 1).is_err());
+        assert!(parse_share_uri("socks5://[::1]:0", 1).is_err());
+    }
 
     #[test]
     fn parses_multi_protocol_share_links_and_merges_yaml() {

@@ -173,6 +173,8 @@ class ParsedConfig {
       mixedPort = (map['mixed_port'] as int?) ?? 0,
       socksPort = (map['socks_port'] as int?) ?? 0,
       httpPort = (map['http_port'] as int?) ?? 0,
+      hasTun = map['has_tun'] == true,
+      tunEnabled = map['tun_enabled'] == true,
       allowLan = (map['allow_lan'] as bool?) ?? false,
       mode = (map['mode'] as String?) ?? 'rule',
       externalController = map['external_controller'] as String?,
@@ -189,6 +191,8 @@ class ParsedConfig {
   final int mixedPort;
   final int socksPort;
   final int httpPort;
+  final bool hasTun;
+  final bool tunEnabled;
   final bool allowLan;
   final String mode;
   final String? externalController;
