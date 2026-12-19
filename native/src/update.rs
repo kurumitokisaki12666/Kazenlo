@@ -52,6 +52,24 @@ fn version(raw: &str) -> Option<[u32; 3]> {
     parts.try_into().ok()
 }
 
+// The bundled Windows build shares its upstream SemVer precedence. Only
+// locally installed versions may carry this suffix, never a GitHub tag/path.
+fn installed_version(raw: &str) -> Option<([u32; 3], bool)> {
+    if let Some((base, build)) = raw.split_once("+win.") {
+        if build.is_empty() || !build.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        return Some((version(base)?, false));
+    }
+    if let Some((base, rc)) = raw.split_once("-rc.") {
+        if rc.is_empty() || !rc.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        return Some((version(base)?, true));
+    }
+    Some((version(raw)?, false))
+}
+
 pub fn stage(input: &str) -> Result<Value, String> {
     fetch(serde_json::from_str(input).map_err(|error| error.to_string())?)
         .map_err(|error| error.to_string())
@@ -83,9 +101,8 @@ fn fetch(request: Request) -> Result<Value, Box<dyn std::error::Error>> {
     };
     let latest = tag.strip_prefix('v').ok_or("发布标签缺少 v 前缀。")?;
     let latest_version = version(latest).ok_or("发布标签需要三段数字版本号。")?;
-    let (base, rc) = request.version.split_once("-rc.").unwrap_or((&request.version, ""));
-    let installed = version(base).ok_or("本地版本号无效。")?;
-    if latest_version < installed || (latest_version == installed && rc.parse::<u32>().is_err()) {
+    let (installed, prerelease) = installed_version(&request.version).ok_or("本地版本号无效。")?;
+    if latest_version < installed || (latest_version == installed && !prerelease) {
         return Ok(json!({"version": latest, "available": false}));
     }
     let candidates = candidate_filenames(latest);
@@ -243,6 +260,16 @@ mod tests {
         assert_eq!(version("0.1.2-rc"), None);
         assert_eq!(version("0.+1.2"), None);
         assert_eq!(version("../0.1.2"), None);
+    }
+
+    #[test]
+    fn bundled_build_does_not_downgrade_or_relax_release_tags() {
+        assert_eq!(installed_version("0.3.5+win.063"), Some(([0, 3, 5], false)));
+        assert_eq!(installed_version("0.3.5-rc.1"), Some(([0, 3, 5], true)));
+        assert_eq!(installed_version("0.3.4"), Some(([0, 3, 4], false)));
+        assert_eq!(installed_version("0.3.5+win../x"), None);
+        assert_eq!(installed_version("0.3.5+win."), None);
+        assert_eq!(version("0.3.5+win.063"), None);
     }
 
     #[test]

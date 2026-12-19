@@ -11,7 +11,7 @@ import tempfile
 def detect_baseline_version() -> str:
     app_model = Path(__file__).resolve().parent.parent / "lib" / "app_model.dart"
     text = app_model.read_text(encoding="utf-8")
-    match = re.search(r"static\s+const\s+baseline\s*=\s*'(\d+\.\d+\.\d+)'", text)
+    match = re.search(r"static\s+const\s+baseline\s*=\s*'(\d+\.\d+\.\d+(?:\+win\.\d+)?)'", text)
     if not match:
         raise RuntimeError(f"Could not detect baseline core version from {app_model}")
     return match.group(1)
@@ -22,7 +22,11 @@ if len(sys.argv) < 3:
     sys.exit(2)
 
 dll, reference = map(lambda item: Path(item).resolve(), sys.argv[1:3])
-expected_version = sys.argv[3] if len(sys.argv) >= 4 else detect_baseline_version()
+bundled = detect_baseline_version()
+build = (Path(__file__).resolve().parent.parent / 'build-windows.ps1').read_text(encoding='utf-8')
+expected_version = sys.argv[3] if len(sys.argv) >= 4 else re.search(
+    r"\$coreVersion\s*=\s*'(\d+\.\d+\.\d+)'", build
+).group(1)
 
 native = ctypes.CDLL(str(dll))
 native.kazenlo_release.argtypes = [ctypes.c_char_p]
@@ -44,6 +48,8 @@ def stage(version, folder):
 
 
 with tempfile.TemporaryDirectory(prefix="kazenlo-update-") as folder:
+    pinned = stage(bundled, folder)
+    assert pinned == {"available": False, "version": expected_version}, pinned
     up_to_date = stage(expected_version, folder)
     assert up_to_date == {"available": False, "version": expected_version}, (
         f"Expected up-to-date for {expected_version}, got {up_to_date}"
