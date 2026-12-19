@@ -71,7 +71,7 @@ void main() {
         await shutdown();
         await dir.delete(recursive: true);
       });
-      expect(model.version, '0.3.5+win.063');
+      expect(model.version, '0.3.6+win.064');
       expect(await model.saveProbe('https://example.org/status', 3000), isTrue);
       expect(await model.saveProbe('ftp://ignored', 3000), isFalse);
       expect(await model.saveProbe('https://example.org/status', 0), isFalse);
@@ -91,12 +91,12 @@ void main() {
       expect(model.core.hasProcess, isFalse);
       final file = File('${dir.path}/settings.json');
       final obj = jsonDecode(await file.readAsString()) as Map;
-      for (final previous in ['0.3.4', '0.3.5-rc.1']) {
+      for (final previous in ['0.3.4', '0.3.5-rc.1', '0.3.5+win.063']) {
         await shutdown();
         obj['version'] = previous;
         await file.writeAsString(jsonEncode(obj));
         model = await load();
-        expect(model.version, '0.3.5+win.063');
+        expect(model.version, '0.3.6+win.064');
         expect(model.theme, ThemeMode.light);
         expect(model.delayTimeoutMs, 3000);
         expect(model.customBypass, 'localhost;127.*');
@@ -109,7 +109,7 @@ void main() {
       model = await load();
       expect(model.delayTimeoutMs, 5000);
       expect(model.delayTestUrl, AppModel.defaultProbe);
-      expect(model.version, '0.3.5+win.063');
+      expect(model.version, '0.3.6+win.064');
       expect(model.theme, ThemeMode.light);
     },
     skip: bundle == null,

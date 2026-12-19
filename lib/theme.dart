@@ -72,7 +72,7 @@ class Desk {
 
   static const mono = TextStyle(
     fontFamily: 'Cascadia Mono',
-    fontFamilyFallback: ['Consolas', 'Microsoft YaHei UI'],
+    fontFamilyFallback: ['Consolas', 'KazenloFlags', 'Microsoft YaHei UI'],
     fontSize: 13,
     height: 1.45,
     fontFeatures: tabular,
@@ -223,7 +223,7 @@ class Desk {
       cardColor: colors.panelSolid,
       fontFamily: Platform.isWindows ? 'Segoe UI' : null,
       fontFamilyFallback: Platform.isWindows
-          ? const ['Microsoft YaHei UI', 'Segoe UI Emoji']
+          ? const ['KazenloFlags', 'Microsoft YaHei UI', 'Segoe UI Emoji']
           : const ['Noto Color Emoji', 'Roboto', 'Noto Sans CJK SC'],
       focusColor: colors.accent.withValues(alpha: 0.18),
       hoverColor: colors.panelHover,

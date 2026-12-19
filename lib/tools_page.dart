@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 import 'design/glass.dart';
 
@@ -28,6 +29,9 @@ enum ToolTab {
 /// Surge iOS-style Tools hub grouping Stats, Connections, Rules, and Logs
 /// so the mobile bottom dock stays at a clean 5 tabs.
 class ToolsPage extends StatelessWidget {
+  // Purity uses AndroidView. Rewrite currently only stores configuration.
+  static const desktopTabs = [ToolTab.stats, ToolTab.speed];
+
   const ToolsPage(
     this.model, {
     required this.activeTab,
@@ -43,6 +47,8 @@ class ToolsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final tabs = Platform.isWindows ? desktopTabs : ToolTab.values;
+    final current = tabs.contains(activeTab) ? activeTab : tabs.first;
     final colors = Desk.of(context);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -58,11 +64,11 @@ class ToolsPage extends StatelessWidget {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                for (final tab in ToolTab.values)
+                for (final tab in tabs)
                   _ToolSegment(
                     label: tab.label,
                     icon: tab.icon,
-                    selected: tab == activeTab,
+                    selected: tab == current,
                     showDot: tab == ToolTab.logs && hasLogError,
                     onTap: () => onSelectTab(tab),
                   ),
@@ -77,8 +83,8 @@ class ToolsPage extends StatelessWidget {
             switchInCurve: Curves.easeOutCubic,
             switchOutCurve: Curves.easeInCubic,
             child: KeyedSubtree(
-              key: ValueKey(activeTab),
-              child: switch (activeTab) {
+              key: ValueKey(current),
+              child: switch (current) {
                 ToolTab.stats => StatsPage(model),
                 ToolTab.speed => NetworkToolsPage(model),
                 ToolTab.purity => IpPurityPage(model),

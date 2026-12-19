@@ -4,6 +4,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:kazenlo/app_model.dart';
 import 'package:kazenlo/main.dart';
+import 'package:prism_ui/prism_ui.dart' show LiquidGlassHost;
 import 'package:prism_ui/navigation_dock.dart' show NavigationDock;
 
 void main() {
@@ -40,6 +41,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
+      if (Platform.isWindows) {
+        expect(find.byType(LiquidGlassHost), findsNothing);
+      }
+
       // The glass dock creates tooltips only for truncated labels. Its
       // accessibility buttons exist at every text scale.
       Finder tab(String label) => find.descendant(
@@ -52,6 +57,18 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.byKey(ValueKey(page)), findsOneWidget);
+        if (Platform.isWindows && page == Destination.tools) {
+          expect(find.text('统计'), findsWidgets);
+          expect(find.text('测速'), findsWidgets);
+          for (final label in ['日志', '规则', '连接', '纯度', '重写']) {
+            expect(find.descendant(of: find.byKey(ValueKey(page)), matching: find.text(label)), findsNothing);
+          }
+        }
+        if (page == Destination.overview) {
+          expect(find.text('当前模式'), findsOneWidget);
+          expect(find.text('内存占用'), findsOneWidget);
+          expect(find.text('内存'), findsNothing);
+        }
       }
 
       // No elevated adapter needed for navigation, focus and text scaling.

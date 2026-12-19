@@ -163,12 +163,8 @@ class _OverviewState extends State<Overview> {
     final primaryNode = model.proxyGroups.isNotEmpty
         ? (model.proxyGroups.first.now ?? model.applied.name)
         : model.applied.name;
-    final memTotalText = model.running
-        ? _formatMemMb(model.coreMemoryBytes)
-        : '0.0 MB';
-    final memDetailText = model.running
-        ? '内核 ${_formatMemMb(model.coreMemoryBytes)} · 界面 ${_formatMemMb(model.appMemoryBytes)}'
-        : '内核未运行 · 界面 ${_formatMemMb(model.appMemoryBytes)}';
+    final modeText = _modeLabel(model.routeMode);
+    final modeHint = model.running ? '当前出站策略' : '内核未运行，显示配置模式';
 
     final (downNum, downUnit) = model.sampled
         ? _splitRate(model.downBytesPerSec)
@@ -242,8 +238,8 @@ class _OverviewState extends State<Overview> {
                 upUnit: upUnit,
                 peakDown: peakDown,
                 peakUp: peakUp,
-                memTotalText: memTotalText,
-                memDetailText: memDetailText,
+                modeText: modeText,
+                modeHint: modeHint,
               );
 
               final networkCard = _buildNetworkCard(
@@ -519,8 +515,8 @@ class _OverviewState extends State<Overview> {
     required String upUnit,
     required double peakDown,
     required double peakUp,
-    required String memTotalText,
-    required String memDetailText,
+    required String modeText,
+    required String modeHint,
   }) {
     final innerWidth = math.max(120.0, cardWidth - 40.0);
     final samples = _resampleColumns(
@@ -743,10 +739,10 @@ class _OverviewState extends State<Overview> {
                       ),
                       Expanded(
                         child: Tooltip(
-                          message: memDetailText,
+                          message: modeHint,
                           child: _FooterMetric(
-                            label: '内存',
-                            value: memTotalText,
+                            label: '当前模式',
+                            value: modeText,
                           ),
                         ),
                       ),
@@ -782,10 +778,10 @@ class _OverviewState extends State<Overview> {
                       SizedBox(
                         width: (innerWidth - 16) / 2,
                         child: Tooltip(
-                          message: memDetailText,
+                          message: modeHint,
                           child: _FooterMetric(
-                            label: '内存',
-                            value: memTotalText,
+                            label: '当前模式',
+                            value: modeText,
                           ),
                         ),
                       ),

@@ -33,7 +33,7 @@ try {
   & cmd.exe /d /c $coreCmd
   if ($LASTEXITCODE -ne 0) { throw 'AvenRoute 构建失败。' }
   $candidate = Join-Path $CoreSource 'target/release/AvenRoute.exe'
-  if ((& $candidate --version) -ne 'AvenRoute 0.3.5+win.063') { throw '需要配套的 Windows 0.3.5+win.063 内核源码。' }
+  if ((& $candidate --version) -ne 'AvenRoute 0.3.6+win.064') { throw '需要配套的 Windows 0.3.6+win.064 内核源码。' }
   Copy-Item -LiteralPath $candidate -Destination "$PSScriptRoot/vendor/AvenRoute.exe" -Force
   $cmd = 'call "%KAZENLO_VS%\VC\Auxiliary\Build\vcvars64.bat" && cargo build --locked --release --target x86_64-pc-windows-msvc --manifest-path native/Cargo.toml' + $cargoMode
   & cmd.exe /d /c $cmd

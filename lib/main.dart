@@ -319,6 +319,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
             lowRam: _lowRam, reduceMotion: MediaQuery.disableAnimationsOf(context));
           final glassEnabled = mode != GlassMode.still;
 
+          Widget backdrop({required Widget child}) {
+            if (Platform.isWindows && !glassEnabled) return child;
+            return prism.LiquidGlassHost(enabled: glassEnabled, child: child);
+          }
+
           return prism.Theme(
             data: prismTheme,
             child: prism.ViewScope(
@@ -327,10 +332,11 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
               child: prism.LiquidGlassScope(
                 enabled: glassEnabled,
                 quality: mode == GlassMode.ultra ? prism.LiquidGlassQuality.ultra : prism.LiquidGlassQuality.standard,
-                child: prism.LiquidGlassHost(
-                  enabled: glassEnabled,
+                child: backdrop(
                   child: GlassScene(mode: mode, child: DecoratedBox(
-                    decoration: BoxDecoration(
+                    decoration: Platform.isWindows && !glassEnabled
+                        ? BoxDecoration(color: colors.canvas)
+                        : BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
@@ -338,7 +344,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                         stops: const [0.0, 0.28, 1.0],
                       ),
                     ),
-                    child: CustomPaint(painter: Aurora(isDark), child: FocusTraversalGroup(
+                    child: CustomPaint(painter: Platform.isWindows ? null : Aurora(isDark), child: FocusTraversalGroup(
                       child: Stack(
                         children: [
                           Column(
@@ -469,8 +475,10 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
                                         inset,
                                         0,
                                       ),
-                                      child: AnimatedSwitcher(
-                                        duration: Platform.isWindows || MediaQuery.disableAnimationsOf(context)
+                                      child: Platform.isWindows
+                                          ? KeyedSubtree(key: ValueKey(effectiveDest), child: content)
+                                          : AnimatedSwitcher(
+                                        duration: MediaQuery.disableAnimationsOf(context)
                                             ? Duration.zero
                                             : const Duration(milliseconds: 220),
                                         switchInCurve: Curves.easeOutCubic,

@@ -58,8 +58,8 @@ class AppModel extends ChangeNotifier {
     core = CoreProcess(native, _onCoreChanged, _log);
   }
 
-  static const appVersion = '0.6.3';
-  static const baseline = '0.3.5+win.063';
+  static const appVersion = '0.6.4';
+  static const baseline = '0.3.6+win.064';
   static String get bundledVersion => Platform.isAndroid ? '0.3.5' : baseline;
   static const logLimit = 1500;
   static const defaultBypass =
@@ -438,7 +438,8 @@ class AppModel extends ChangeNotifier {
         final applied = Profile.fromJson(json['applied'] as Map);
         final mode = ThemeMode.values.byName(json['theme'] as String);
         final storedVersion = json['version'] as String;
-        final version = Platform.isWindows && storedVersion == '0.3.5-rc.1'
+        final version = Platform.isWindows &&
+                const {'0.3.5-rc.1', '0.3.5+win.063'}.contains(storedVersion)
             ? bundledVersion
             : storedVersion;
         if (version != bundledVersion && !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)) {
