@@ -1,3 +1,5 @@
+#[path = "profiles.rs"]
+mod profiles;
 use crate::{
     controller::Result,
     engine::{self, Engine},
@@ -55,6 +57,9 @@ fn model(items: Vec<Item>) -> ModelRc<Entry> {
 pub enum Event {
     Action(String),
     Open(PathBuf),
+    Backup(PathBuf),
+    UpdateInfo(Result<String>),
+    Downloaded(PathBuf, bool, Box<Result<crate::library::Profile>>),
     Visible(bool),
     Quit,
     Delay(u64, String, Option<u64>),
@@ -79,8 +84,18 @@ struct App {
     send: Sender<Event>,
     core: Option<Engine>,
     profile: Option<PathBuf>,
+    profiles: Vec<crate::library::Summary>,
+    retry: HashMap<PathBuf, u64>,
+    checking: bool,
+    auto_start: bool,
+    paused: Option<VecDeque<String>>,
+    fetching: bool,
+    search: String,
+    sort_delay: bool,
+    probe: String,
     page: i32,
     glass: bool,
+    light: bool,
     visible: bool,
     notice: String,
     history: VecDeque<String>,
@@ -99,10 +114,24 @@ struct App {
 }
 impl App {
     fn log(&mut self, s: impl Into<String>) {
-        self.history.push_front(s.into());
+        let stamp = crate::library::now() % 86400;
+        self.history.push_front(format!(
+            "{:02}:{:02}:{:02}   {}",
+            stamp / 3600,
+            stamp / 60 % 60,
+            stamp % 60,
+            s.into()
+        ));
         self.history.truncate(150);
     }
     fn profile_name(&self) -> String {
+        if let Some(v) = self
+            .profiles
+            .iter()
+            .find(|v| Some(&v.file) == self.profile.as_ref())
+        {
+            return v.title.clone();
+        }
         self.profile
             .as_ref()
             .and_then(|p| p.file_name())
@@ -111,6 +140,9 @@ impl App {
     }
     fn read_profile(&self) -> Result<String> {
         if let Some(p) = &self.profile {
+            if crate::library::managed(p) {
+                return crate::library::Profile::load(p)?.runtime(17890);
+            }
             if fs::metadata(p)
                 .map_err(|_| "配置文件已移走，请重新选择")?
                 .len()
@@ -170,7 +202,7 @@ impl App {
                     };
                     if !self.group.is_empty() {
                         button = if self.pending > 0 {
-                            format!("剩余 {}", self.pending)
+                            format!("停止 · {}", self.pending)
                         } else {
                             "全部测速".into()
                         };
@@ -186,37 +218,26 @@ impl App {
                                 .act(format!("group:{g}"), g == self.group),
                         );
                     }
-                    rows.extend(self.members().iter().map(|n| self.node(n)));
+                    let mut members = self.members();
+                    if self.sort_delay {
+                        members.sort_by_key(|n| {
+                            self.delays.get(n).copied().flatten().unwrap_or(u64::MAX)
+                        });
+                    }
+                    rows.extend(members.iter().map(|n| self.node(n)));
                 } else {
                     title = "启动后查看配置中的策略组和节点".into();
                 }
             }
             2 => {
-                title = "选择可信的本地 YAML 文件，原文件保持不变".into();
-                if !running {
-                    button = "选择文件".into();
+                title = if self.fetching {
+                    "正在下载并校验，当前代理保持运行…"
+                } else {
+                    "订阅与本地配置 · 仅导入可信来源"
                 }
-                rows.push(Item::new(
-                    self.profile_name(),
-                    if running { "使用中" } else { "待启动" },
-                ));
-                rows.push(
-                    Item::new("本机直连示例 · Mixed 17890", "使用示例")
-                        .act("sample", self.profile.is_none()),
-                );
-                rows.push(Item::new("仅开放本机 Mixed 入口", "不接管局域网"));
-                rows.push(Item::new(
-                    "独立控制端口 · 不启用独立 DNS 监听",
-                    "运行时副本",
-                ));
-                rows.push(Item::new("代理和 TUN 均需手动开启", "启动策略"));
-                rows.push(Item::new(
-                    "相对路径以运行目录为准，请使用绝对路径",
-                    "本地规则",
-                ));
-                if running {
-                    rows.push(Item::new("请先停止内核再切换配置", ""));
-                }
+                .into();
+                button = "本地文件".into();
+                rows = self.profile_rows();
             }
             3 => {
                 title = if running {
@@ -227,6 +248,9 @@ impl App {
                 return (title, button, std::mem::take(&mut self.rules));
             }
             4 => {
+                if running {
+                    button = "断开全部".into();
+                }
                 title = if running {
                     format!("{} 条活动连接 · 每秒更新", self.count)
                 } else {
@@ -235,12 +259,24 @@ impl App {
                 return (title, button, std::mem::take(&mut self.connections));
             }
             5 => {
-                title = "客户端事件 · 仅保留最近 150 条".into();
+                title = "脱敏事件 · UTC · 最近 150 条".into();
                 button = "清空".into();
-                rows.extend(self.history.iter().map(|s| Item::new(s, "")));
+                rows.extend(
+                    self.paused
+                        .as_ref()
+                        .unwrap_or(&self.history)
+                        .iter()
+                        .map(|s| Item::new(s, "")),
+                );
             }
             6 => {
-                title = "诊断".into();
+                title = "诊断与备份".into();
+                if self.active_file().is_ok() {
+                    rows.push(
+                        Item::new("备份当前订阅 · 仅本机当前 Windows 账户可用", "保存 .kzb")
+                            .act("backup", false),
+                    );
+                }
                 if let Some(c) = &self.core {
                     rows.push(Item::new("内核控制接口", "检查连接").act("ping", false));
                     rows.push(Item::new("Mixed 入口", format!("127.0.0.1:{}", c.port)));
@@ -262,6 +298,10 @@ impl App {
                     .act("glass", self.glass),
                 );
                 rows.push(Item::new("隐藏到系统托盘", "隐藏").act("hide", false));
+                rows.push(
+                    Item::new("界面外观", if self.light { "浅色" } else { "深色" })
+                        .act("theme", false),
+                );
                 if running {
                     for m in ["rule", "global", "direct"] {
                         rows.push(
@@ -272,7 +312,30 @@ impl App {
                 } else {
                     rows.push(Item::new("出站模式", "启动后可切换"));
                 }
+                rows.push(
+                    Item::new(
+                        "打开客户端时启动内核",
+                        if self.auto_start {
+                            "已开启"
+                        } else {
+                            "已关闭"
+                        },
+                    )
+                    .act("startup", self.auto_start),
+                );
                 rows.push(Item::new("AvenRoute", engine::VERSION));
+                rows.push(
+                    Item::new(
+                        "检查 GitHub 内核版本",
+                        if self.checking {
+                            "检查中…"
+                        } else {
+                            "检查更新"
+                        },
+                    )
+                    .act("check", false),
+                );
+                rows.push(Item::new("测速地址", &self.probe));
                 rows.push(Item::new("Kazenlo · Rust 预览", "Slint"));
             }
             _ => {}
@@ -299,11 +362,27 @@ impl App {
         let nodes: Vec<_> = list.iter().take(4).map(|n| self.node(n)).collect();
         let mode = mode_name(&self.mode);
         let msg = self.notice.clone();
+        let fetching = self.fetching;
+        let sorted = self.sort_delay;
+        let managed = self.active_file().is_ok();
+        let can_refresh = self
+            .profiles
+            .iter()
+            .any(|v| v.remote && Some(&v.file) == self.profile.as_ref());
         let glass = self.glass;
+        let light = self.light;
+        let paused = self.paused.is_some();
         let testing = self.pending > 0;
         let page = self.page;
         let data = if page != 0 && (refresh || ![3, 4].contains(&page)) {
-            Some(self.rows())
+            let (sub, tool, mut rows) = self.rows();
+            if !self.search.is_empty() && [1, 3, 4, 5].contains(&page) {
+                rows.retain(|r| {
+                    r.0.to_lowercase().contains(&self.search)
+                        || r.1.to_lowercase().contains(&self.search)
+                });
+            }
+            Some((sub, tool, rows))
         } else {
             None
         };
@@ -319,8 +398,14 @@ impl App {
             w.set_current(current.into());
             w.set_mode(mode.into());
             w.set_message(msg.into());
+            w.global::<crate::ui::Palette>().set_light(light);
             w.set_glass(glass);
+            w.set_paused(paused);
             w.set_testing(testing);
+            w.set_fetching(fetching);
+            w.set_sorted(sorted);
+            w.set_managed(managed);
+            w.set_remote(can_refresh);
             w.set_nodes(model(nodes));
             if w.get_page() == page
                 && let Some((sub, tool, rows)) = data
@@ -355,8 +440,11 @@ impl App {
         self.pending = 0;
     }
     fn test(&mut self) -> Result<()> {
+        self.test_targets(self.members())
+    }
+    fn test_targets(&mut self, targets: Vec<String>) -> Result<()> {
         let ctl = self.core.as_ref().ok_or("请先启动内核")?.ctl.clone();
-        let targets = self.members();
+        let probe = self.probe.clone();
         if targets.is_empty() {
             return Err("当前配置没有可测速的策略组".into());
         }
@@ -368,19 +456,20 @@ impl App {
         self.pending = targets.len();
         let serial = self.serial;
         let queue = Arc::new(std::sync::Mutex::new(targets.into_iter()));
-        for _ in 0..self.pending.min(8) {
+        for _ in 0..self.pending.min(12) {
             let (s, ctl, q, cancel) = (
                 self.send.clone(),
                 ctl.clone(),
                 queue.clone(),
                 self.cancel.clone(),
             );
+            let url = probe.clone();
             thread::spawn(move || {
                 while !cancel.load(Ordering::Acquire) {
                     let Some(name) = q.lock().ok().and_then(|mut it| it.next()) else {
                         break;
                     };
-                    let time = ctl.delay(&name).ok();
+                    let time = ctl.delay(&name, &url).ok();
                     if s.send(Event::Delay(serial, name, time)).is_err() {
                         break;
                     }
@@ -418,7 +507,7 @@ impl App {
         self.mode = text(&c.ctl.get("/configs")?["mode"]).into();
         self.log(format!("内核已就绪 · PID {} · Mixed {}", c.pid(), c.port));
         self.core = Some(c);
-        self.refresh_groups()
+        self.after_change()
     }
     fn plot(&self) {
         if self.visible && self.page == 0 {
@@ -436,8 +525,9 @@ impl App {
             return Ok(());
         };
         if !c.alive() {
+            let code = c.exit_code();
             self.stop()?;
-            return Err("内核意外退出，已尝试恢复系统代理".into());
+            return Err(format!("内核意外退出 · 退出码 {code}，已尝试恢复系统代理"));
         }
         if !self.visible || ![0, 4].contains(&self.page) {
             return Ok(());
@@ -478,45 +568,137 @@ impl App {
         Ok(())
     }
     fn change_profile(&mut self, path: Option<PathBuf>) -> Result<()> {
-        if self.core.is_some() {
-            return Err("请先停止内核".into());
-        }
-        let prev = std::mem::replace(&mut self.profile, path);
-        let result = self
-            .read_profile()
-            .and_then(|s| {
-                engine::snapshot(
-                    &s,
-                    &crate::controller::Controller {
-                        address: "127.0.0.1:1".parse().unwrap(),
-                        token: String::new(),
-                    },
-                )
-            })
-            .and_then(|_| self.save());
-        if result.is_err() {
-            self.profile = prev;
-        } else {
-            self.log("已选择本地配置");
-        }
-        result
+        self.activate(path)
     }
     fn save(&self) -> Result<()> {
         let tmp = self.dir.join("state.new");
         fs::write(
             &tmp,
-            json!({"profile":self.profile,"glass":self.glass}).to_string(),
+            json!({"profile":self.profile,"light":self.light,"glass":self.glass,"probe":self.probe,"start":self.auto_start}).to_string(),
         )
         .and_then(|_| fs::rename(tmp, self.dir.join("state.json")))
         .map_err(|_| "保存设置失败".into())
     }
     fn command(&mut self, s: &str) -> Result<()> {
         if let Some(id) = s.strip_prefix("page:") {
+            if self.core.is_some() && self.groups.is_null() {
+                self.refresh_groups()?;
+            }
             self.page = id.parse().unwrap_or(0);
+            self.search.clear();
+        } else if s == "check" && !self.checking {
+            self.checking = true;
+            let send = self.send.clone();
+            thread::spawn(move || {
+                let v = crate::http::get(
+                    "https://api.github.com/repos/kurumitokisaki12666/AvenRoute/releases/latest",
+                    true,
+                    1024 * 1024,
+                )
+                .and_then(crate::http::Response::ok)
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Json>(&b).ok())
+                .and_then(|v| v["tag_name"].as_str().map(str::to_owned))
+                .filter(|v| {
+                    v.len() < 48
+                        && v.bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
+                })
+                .ok_or_else(|| "无法获取 GitHub 版本".to_string());
+                let _ = send.send(Event::UpdateInfo(v));
+            });
+        } else if s == "pause" {
+            self.paused = if self.paused.is_some() {
+                None
+            } else {
+                Some(self.history.clone())
+            };
+        } else if s == "copy-log" {
+            let data = self
+                .paused
+                .as_ref()
+                .unwrap_or(&self.history)
+                .iter()
+                .filter(|s| s.to_lowercase().contains(&self.search))
+                .cloned()
+                .collect::<Vec<_>>()
+                .join("\n");
+            if data.is_empty() {
+                return Err("没有可复制的事件".into());
+            }
+            arboard::Clipboard::new()
+                .and_then(|mut c| c.set_text(data))
+                .map_err(|_| "剪贴板不可用")?;
+            self.notice = "已复制筛选后的脱敏事件".into();
+        } else if s == "startup" {
+            self.auto_start = !self.auto_start;
+            self.save()?;
+        } else if s == "edit" {
+            let doc = self.read_profile()?;
+            let _ = self.view.upgrade_in_event_loop(move |w| {
+                if w.get_page() == 2 {
+                    w.set_draft(doc.into());
+                    w.set_editing(true);
+                }
+            });
+        } else if let Some(raw) = s.strip_prefix("draft:") {
+            let doc: serde_yaml::Value = serde_yaml::from_str(raw).map_err(|_| "YAML 格式错误")?;
+            if !doc.is_mapping() {
+                return Err("需要 YAML 对象".into());
+            }
+            self.launch_download(raw.into(), None, Some("本地副本".into()))?;
+        } else if s == "paste" {
+            let raw = arboard::Clipboard::new()
+                .and_then(|mut c| c.get_text())
+                .map_err(|_| "剪贴板没有可导入的文本")?;
+            self.launch_download(raw, None, None)?;
+        } else if let Some(raw) = s.strip_prefix("import:") {
+            self.launch_download(raw.to_string(), None, None)?;
+        } else if s.starts_with("use:")
+            || s.starts_with("refresh:")
+            || s.starts_with("rename:")
+            || matches!(s, "delete" | "interval")
+        {
+            self.profile_command(s)?;
+        } else if let Some(query) = s.strip_prefix("find:") {
+            self.search = query.to_lowercase();
+        } else if s == "sort" {
+            self.sort_delay = !self.sort_delay;
+        } else if s == "cancel" {
+            self.clear_test();
+            self.notice = "测速已停止".into();
+        } else if let Some(target) = s.strip_prefix("one:select:") {
+            self.test_targets(vec![target.into()])?;
+        } else if let Some(url) = s.strip_prefix("probe:") {
+            let u = url::Url::parse(url.trim()).map_err(|_| "请输入有效的测速 URL")?;
+            if !matches!(u.scheme(), "http" | "https")
+                || u.host().is_none()
+                || u.password().is_some()
+                || !u.username().is_empty()
+                || u.query().is_some()
+                || u.fragment().is_some()
+            {
+                return Err("仅允许不含凭据、参数或片段的 HTTP(S) 测速地址".into());
+            }
+            self.probe = u.to_string();
+            self.save()?;
+            self.notice = "已保存测速地址".into();
+        } else if s == "close-all" {
+            self.core.as_ref().ok_or("请先启动内核")?.ctl.call(
+                "DELETE",
+                "/connections",
+                Json::Null,
+            )?;
+            self.tick()?;
         } else if s == "tool" {
             match self.page {
+                1 if self.pending > 0 => self.clear_test(),
                 1 => self.test()?,
-                5 => self.history.clear(),
+                4 => return self.command("close-all"),
+                5 => {
+                    self.paused = None;
+                    self.history.clear()
+                }
                 _ => {}
             }
         } else if s == "power" {
@@ -525,6 +707,9 @@ impl App {
             } else {
                 self.start()?;
             }
+        } else if s == "theme" {
+            self.light = !self.light;
+            self.save()?;
         } else if s == "glass" {
             self.glass = !self.glass;
             self.save()?;
@@ -552,7 +737,8 @@ impl App {
             }
             let c = self.core.as_ref().ok_or("请先启动内核")?;
             c.ctl.select(&self.group, name)?;
-            self.refresh_groups()?;
+            self.groups["proxies"][&self.group]["now"] = name.into();
+            self.save_choice(name)?;
             self.log("已切换策略组成员");
         } else if let Some(m) = s.strip_prefix("mode:") {
             let c = self.core.as_ref().ok_or("请先启动内核")?;
@@ -594,12 +780,25 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
         .and_then(|d| serde_json::from_slice(&d).ok())
         .unwrap_or_default();
     let mut app = App {
+        profiles: crate::library::scan(&dir),
+        checking: false,
+        auto_start: saved["start"].as_bool().unwrap_or(false),
+        paused: None,
+        fetching: false,
+        retry: HashMap::new(),
+        search: String::new(),
+        sort_delay: false,
+        probe: saved["probe"]
+            .as_str()
+            .unwrap_or("http://www.gstatic.com/generate_204")
+            .to_owned(),
         view,
         dir,
         send,
         core: None,
         profile: saved["profile"].as_str().map(PathBuf::from),
         page: 0,
+        light: saved["light"].as_bool().unwrap_or(false),
         glass: saved["glass"].as_bool().unwrap_or(true),
         visible: true,
         notice: String::new(),
@@ -622,9 +821,17 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
         app.notice = "上一次系统代理恢复失败，请检查 Windows 设置".into();
     }
     app.log("客户端已就绪");
+    if app.auto_start
+        && app.notice.is_empty()
+        && let Err(e) = app.start()
+    {
+        app.log(e.clone());
+        app.notice = e;
+    }
     app.plot();
     app.present(true);
     let wake = app.dir.join("show");
+    let mut last_progress = Instant::now();
     let mut next = Instant::now() + Duration::from_secs(1);
     loop {
         let mut refresh = true;
@@ -634,13 +841,52 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                 app.notice.clear();
                 app.command(&s)
             }
+            Ok(Event::Backup(p)) => app.backup(&p),
             Ok(Event::Open(p)) => {
                 app.notice.clear();
-                app.change_profile(Some(p))
+                if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("kzb")) {
+                    app.restore_backup(&p)
+                } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("kz")) {
+                    Err("请用 .kzb 备份恢复，不能直接打开内部文件".into())
+                } else if p
+                    .extension()
+                    .and_then(|v| v.to_str())
+                    .is_some_and(|v| v.eq_ignore_ascii_case("toml"))
+                {
+                    crate::library::legacy(&p)
+                        .and_then(|raw| app.launch_download(raw, None, Some("TOML 导入".into())))
+                } else {
+                    app.change_profile(Some(p))
+                }
             }
+            Ok(Event::UpdateInfo(v)) => {
+                app.checking = false;
+                v.map(|tag| {
+                    app.notice = format!(
+                        "GitHub 发行版 {tag} · 本机固定使用随包内核 {}",
+                        engine::VERSION
+                    )
+                })
+            }
+            Ok(Event::Downloaded(f, u, r)) => app.finish_download(f, u, *r),
             Ok(Event::Visible(v)) => {
                 app.visible = v;
-                app.command(&format!("page:{}", app.page))
+                if v {
+                    app.command(&format!("page:{}", app.page))
+                } else {
+                    app.stream = None;
+                    app.rules = Vec::new();
+                    app.connections = Vec::new();
+                    app.groups = Json::Null;
+                    app.clear_test();
+                    // A single trim after dropping models, never an idle polling loop.
+                    unsafe {
+                        windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet(
+                            windows_sys::Win32::System::Threading::GetCurrentProcess(),
+                        );
+                    }
+                    Ok(())
+                }
             }
             Ok(Event::Delay(id, n, d)) => {
                 if id != app.serial {
@@ -650,9 +896,10 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                 app.pending -= 1;
                 if app.pending == 0 {
                     app.log("策略组测速完成");
-                } else if !app.pending.is_multiple_of(8) {
+                } else if last_progress.elapsed() < Duration::from_millis(120) {
                     continue;
                 }
+                last_progress = Instant::now();
                 refresh = false;
                 Ok(())
             }
@@ -666,8 +913,15 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                     let _ = app.command(&format!("page:{}", app.page));
                     app.present(true);
                 }
+                let previous = app.fetching;
+                app.due();
+                let mut dirty = false;
+                while let Some(event) = app.core.as_ref().and_then(|c| c.events.try_recv().ok()) {
+                    app.log(event);
+                    dirty |= app.page == 5 && app.paused.is_none();
+                }
                 let res = app.tick();
-                if res.is_ok() && app.page != 4 {
+                if !dirty && res.is_ok() && app.page != 4 && app.fetching == previous {
                     continue;
                 }
                 res

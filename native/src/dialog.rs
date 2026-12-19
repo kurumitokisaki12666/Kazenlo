@@ -4,18 +4,27 @@ use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 pub fn choose(input: &str) -> Result<Value, String> {
-    let save = input != "open";
+    let save = !matches!(input, "open" | "open-desktop");
     let mut name = vec![0u16; 32_768];
     if save {
         for (slot, unit) in name.iter_mut().zip(input.encode_utf16().take(255)) {
             *slot = unit;
         }
     }
-    let filter: Vec<u16> =
+    let filter: Vec<u16> = if input.ends_with(".kzb") {
+        "Kazenlo (*.kzb)\0*.kzb\0\0".encode_utf16().collect()
+    } else if input == "open-desktop" {
+        "Kazenlo (*.yaml;*.yml;*.toml;*.kzb)\0*.yaml;*.yml;*.toml;*.kzb\0\0"
+            .encode_utf16()
+            .collect()
+    } else {
         "Mihomo / AvenRoute 配置 (*.yaml;*.yml;*.toml)\0*.yaml;*.yml;*.toml\0Mihomo YAML (*.yaml;*.yml)\0*.yaml;*.yml\0TOML 配置 (*.toml)\0*.toml\0所有文件 (*.*)\0*.*\0\0"
             .encode_utf16()
-            .collect();
-    let default_ext = if save && input.ends_with(".toml") {
+            .collect()
+    };
+    let default_ext = if input.ends_with(".kzb") {
+        "kzb\0"
+    } else if save && input.ends_with(".toml") {
         "toml\0"
     } else {
         "yaml\0"

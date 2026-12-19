@@ -91,6 +91,9 @@ fn render(a: char, b: char) -> Option<Pixmap> {
     }
     None
 }
+pub fn clear() {
+    CACHE.with_borrow_mut(|cache| cache.clear());
+}
 pub fn split(name: &str) -> (String, Image) {
     let ri = |c: char| ('\u{1f1e6}'..='\u{1f1ff}').contains(&c);
     for ((start, a), b) in name.char_indices().zip(name.chars().skip(1)) {

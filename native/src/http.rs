@@ -121,7 +121,7 @@ fn get_with_ua(
     request.set(
         WINHTTP_OPTION_REDIRECT_POLICY,
         if redirects {
-            if require_https {
+            if is_https {
                 WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP
             } else {
                 WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS

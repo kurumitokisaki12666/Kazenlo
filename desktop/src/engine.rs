@@ -122,6 +122,7 @@ fn verify(path: &Path, expected: &str) -> Result<fs::File> {
 pub struct Engine {
     _pins: [fs::File; 2],
     child: Child,
+    pub events: std::sync::mpsc::Receiver<&'static str>,
     _job: OwnedHandle,
     pub ctl: Controller,
     pub port: u16,
@@ -138,7 +139,16 @@ impl Engine {
     pub fn alive(&mut self) -> bool {
         matches!(self.child.try_wait(), Ok(None))
     }
-    pub fn start(home: &Path, source: &str) -> Result<Self> {
+    pub fn exit_code(&mut self) -> String {
+        self.child
+            .try_wait()
+            .ok()
+            .flatten()
+            .and_then(|s| s.code())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "未知".into())
+    }
+    fn files() -> Result<(PathBuf, [fs::File; 2])> {
         let exe = std::env::current_exe()
             .map_err(|_| "找不到程序路径")?
             .with_file_name("AvenRoute.exe");
@@ -155,6 +165,57 @@ impl Engine {
                 "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce",
             )?,
         ];
+        Ok((exe, pins))
+    }
+    pub fn check(home: &Path, source: &str) -> Result<()> {
+        let (exe, _pins) = Self::files()?;
+        let ctl = Controller {
+            address: "127.0.0.1:1".parse().unwrap(),
+            token: "check".into(),
+        };
+        let (config, _) = snapshot(source, &ctl)?;
+        let path = home.join("validate.yaml");
+        fs::write(&path, config).map_err(|_| "无法写入校验副本")?;
+        let status = Command::new(&exe)
+            .args(["--check", "--offline", "--check-timeout", "10"])
+            .arg(&path)
+            .current_dir(exe.parent().unwrap())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x08000000)
+            .status();
+        let _ = fs::remove_file(path);
+        if status.is_ok_and(|s| s.success()) {
+            Ok(())
+        } else {
+            Err("内核校验失败，检查节点、认证和分流规则。原配置未更改。".into())
+        }
+    }
+    pub fn reload(&mut self, source: &str) -> Result<()> {
+        let (config, port) = snapshot(source, &self.ctl)?;
+        if port != self.port {
+            return Err("Mixed 入口不同，请先停止再应用".into());
+        }
+        let parsed: Value = serde_yaml::from_str(&config).map_err(|_| "无法解析运行副本")?;
+        let auth = parsed["authentication"]
+            .as_sequence()
+            .is_some_and(|a| !a.is_empty());
+        if auth && self.proxy {
+            return Err("请先关闭系统代理再应用需要认证的入口".into());
+        }
+        let path = self.home.join("reload.yaml");
+        fs::write(&path, config).map_err(|_| "无法写入切换副本")?;
+        let result = self
+            .ctl
+            .call("PUT", "/configs?compatible=1", json!({"path":path}));
+        let _ = fs::remove_file(path);
+        result?;
+        self.authenticated = auth;
+        self.auto_route = parsed["tun"]["auto-route"].as_bool().unwrap_or(false);
+        Ok(())
+    }
+    pub fn start(home: &Path, source: &str) -> Result<Self> {
+        let (exe, pins) = Self::files()?;
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|_| "无法分配控制端口")?;
         let mut key = [0u8; 32];
         getrandom::fill(&mut key).map_err(|_| "无法生成会话凭证")?;
@@ -185,7 +246,7 @@ impl Engine {
             .env_remove("AVENROUTE_TUN_ENABLE")
             .creation_flags(0x08000000)
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn();
         let mut child = spawned.map_err(|_| {
             let _ = fs::remove_file(&path);
@@ -198,7 +259,31 @@ impl Engine {
             return Err("无法保护子进程，已取消启动".into());
         }
         let output = child.stdout.take().unwrap();
+        let errors = child.stderr.take().unwrap();
+        let (sink, events) = std::sync::mpsc::sync_channel(48);
+        let out = sink.clone();
+        thread::spawn(move || {
+            for line in BufReader::new(errors)
+                .lines()
+                .map_while(std::result::Result::ok)
+            {
+                // Classify only. Raw lines can include credentials or destinations.
+                let kind = if line.contains("DNS") {
+                    "stderr · DNS 诊断"
+                } else if line.contains("TUN") {
+                    "stderr · TUN 诊断"
+                } else if line.contains("timeout") {
+                    "stderr · 网络超时"
+                } else if line.contains("provider") {
+                    "stderr · 提供器诊断"
+                } else {
+                    "stderr · 内核诊断（已脱敏）"
+                };
+                let _ = sink.try_send(kind);
+            }
+        });
         let mut engine = Self {
+            events,
             _pins: pins,
             child,
             _job: handle,
@@ -217,7 +302,14 @@ impl Engine {
                 .map_while(std::result::Result::ok)
             {
                 if line.starts_with("MIXED ") || line.starts_with("API ") {
+                    let _ = out.try_send(if line.starts_with("API ") {
+                        "stdout · 控制接口就绪"
+                    } else {
+                        "stdout · Mixed 就绪"
+                    });
                     let _ = tx.send(line);
+                } else if line.starts_with("TUN") {
+                    let _ = out.try_send("stdout · TUN 状态变更");
                 }
             }
         });

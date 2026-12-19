@@ -41,6 +41,8 @@ impl Controller {
     ) -> Result<Json> {
         let timeout = if path == "/tun/windows" {
             60
+        } else if path.starts_with("/configs?") {
+            40
         } else if path.contains("/delay?") {
             7
         } else {
@@ -73,6 +75,9 @@ impl Controller {
                     if !code.starts_with('2') {
                         return Err(match code {
                             "401" => "控制接口鉴权失败",
+                            "409" => {
+                                "当前入口、认证或 TUN 配置不兼容。请先停止再应用，原配置仍保留。"
+                            }
                             "403" => "操作被内核拒绝",
                             "504" => "请求超时",
                             _ if path == "/tun/windows" => {
@@ -114,14 +119,15 @@ impl Controller {
         )?;
         Ok(())
     }
-    pub fn delay(&self, name: &str) -> Result<u64> {
+    pub fn delay(&self, name: &str, url: &str) -> Result<u64> {
         let path = format!(
-            "/proxies/{}/delay?url=http%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=5000",
-            encode(name)
+            "/proxies/{}/delay?url={}&timeout=5000",
+            encode(name),
+            encode(url)
         );
         self.get(&path)?["delay"]
             .as_u64()
-            .filter(|n| *n > 0)
+            .map(|n| n.max(1))
             .ok_or("无响应".into())
     }
 }

@@ -5,6 +5,13 @@ mod controller;
 mod dialog;
 mod engine;
 mod flags;
+mod http {
+    include!("../../native/src/http.rs");
+}
+mod library;
+mod nodes {
+    include!("../../native/src/nodes.rs");
+}
 #[allow(dead_code)]
 #[path = "../../native/src/sysproxy.rs"]
 mod sysproxy;
@@ -40,7 +47,9 @@ fn run() -> Result<(), String> {
         }
         Err(_) => return Err("无法锁定当前会话".into()),
     }
-    let _ = fs::remove_file(home.join("session.yaml"));
+    for name in ["session.yaml", "reload.yaml", "validate.yaml"] {
+        let _ = fs::remove_file(home.join(name));
+    }
     let w = ui::Desktop::new().map_err(|e| e.to_string())?;
     let tray = ui::Tray::new().map_err(|e| e.to_string())?;
     let (tx, rx) = std::sync::mpsc::channel();
@@ -48,8 +57,17 @@ fn run() -> Result<(), String> {
     let sender = tx.clone();
     w.on_command(move |cmd| {
         let Some(w) = weak.upgrade() else { return };
-        if cmd == "tool" && w.get_page() == 2 {
-            match dialog::choose("open") {
+        if cmd == "backup" {
+            match dialog::choose("Kazenlo.kzb") {
+                Ok(v) => {
+                    if let Some(path) = v["path"].as_str() {
+                        let _ = sender.send(Event::Backup(path.into()));
+                    }
+                }
+                Err(e) => w.set_message(e.into()),
+            }
+        } else if cmd == "tool" && w.get_page() == 2 {
+            match dialog::choose("open-desktop") {
                 Ok(v) => {
                     if let Some(p) = v["path"].as_str() {
                         let _ = sender.send(Event::Open(PathBuf::from(p)));
@@ -59,6 +77,10 @@ fn run() -> Result<(), String> {
             }
         } else if cmd == "hide" {
             if w.hide().is_ok() {
+                w.set_entries(Default::default());
+                w.set_nodes(Default::default());
+                w.set_chart(Default::default());
+                crate::flags::clear();
                 let _ = sender.send(Event::Visible(false));
             }
         } else {

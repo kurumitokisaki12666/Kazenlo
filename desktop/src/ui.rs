@@ -1,5 +1,6 @@
 slint::slint! { #[edition = "1.19"]
-import { ListView } from "std-widgets.slint";
+import { ListView, TextEdit } from "std-widgets.slint";
+export global Palette { in-out property<bool> light; }
 export struct Entry { flag:image, name:string, note:string, chosen:bool, action:string, }
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("../../assets/app_icon.png");
@@ -14,16 +15,16 @@ export component Tray inherits SystemTrayIcon {
 }
 
 component Label inherits Text {
-    color:#f3f5fc;
+    color:Palette.light ? #16253c : #f3f5fc;
     font-size:15px;
     vertical-alignment:center;
     overflow:elide;
 }
-component Sub inherits Label { color:#abb6cb; font-size:13px; }
+component Sub inherits Label { color:Palette.light ? #516481 : #abb6cb; font-size:13px; }
 component Panel inherits Rectangle {
     in property <bool> glass:true;
     border-radius:22px;
-    background:glass ? @linear-gradient(135deg,#253249 0%,#1c263a 44%,#1a2438 83%,#222d41 100%) : #1b2231;
+    background:Palette.light ? (glass ? #ffffffed : #ffffff) : glass ? @linear-gradient(135deg,#253249 0%,#1c263a 44%,#1a2438 83%,#222d41 100%) : #1b2231;
     border-width:glass ? 1px : 0px;
     border-color:#ffffff20;
     @children
@@ -41,7 +42,7 @@ component Action inherits Rectangle {
     border-radius:12px;
     border-color:focus.has-focus ? #87c4ff : #00000000;
     border-width:1px;
-    background:mouse.pressed ? #ffffff22 : selected ? #416ac55e : mouse.has-hover && enabled ? #ffffff10 : transparent;
+    background:Palette.light ? (mouse.pressed ? #2464ab30 : selected ? #3574df22 : mouse.has-hover && enabled ? #3478e818 : transparent) : mouse.pressed ? #ffffff22 : selected ? #416ac55e : mouse.has-hover && enabled ? #ffffff10 : transparent;
     opacity:enabled ? 1 : 0.52;
     focus := FocusScope {
             enabled:root.enabled;
@@ -57,6 +58,23 @@ component Action inherits Rectangle {
         clicked => {root.invoke();}
     }
 }
+component Field inherits Rectangle {
+    in property<string> prompt;
+    in property<bool> secret:false;
+    in-out property<string> value <=> editor.text;
+    callback accepted();
+    callback changed(string);
+    border-radius:11px;height:38px;background:Palette.light ? #fafcff : #10192c;
+    border-width:1px;border-color:editor.has-focus ? #5896f8 : Palette.light ? #cadaed : #ffffff24;
+    if value=="": Sub {x:12px;width:parent.width - 24px;height:100%;text:root.prompt;}
+    editor:= TextInput {
+        x:12px;width:parent.width - 24px;height:100%;font-size:14px;color:Palette.light ? #15233a : #f5f7ff;
+        single-line:true;vertical-alignment:center;
+        input-type:root.secret ? password : text;
+        accepted=>{root.accepted();}
+        edited=>{root.changed(self.text);}
+    }
+}
 component Button inherits Action {
     in property <string> caption;
     in property <bool> primary:false;
@@ -65,11 +83,11 @@ component Button inherits Action {
     border-radius:18px;
     Rectangle {
         border-radius:18px;
-        background:root.primary ? #2370df : #ffffff13;
+        background:root.primary ? #1964cf : Palette.light ? #e4edf9 : #ffffff13;
         border-width:1px;
         border-color:#ffffff22;
     }
-    Label {text:root.caption;font-size:14px;font-weight:600;horizontal-alignment:center;}
+    Label {color:root.primary ? white : Palette.light ? #16253c : #f1f5ff;text:root.caption;font-size:14px;font-weight:600;horizontal-alignment:center;}
 }
 component Toggle inherits Rectangle {
     in property <bool> active;
@@ -90,11 +108,11 @@ component Row inherits Action {
     Label {x:root.flag.width>0 ? 43px : 12px;width:parent.width*0.62 - self.x;height:100%;text:root.name;font-size:14px;}
     if !toggle: Sub {
         x:parent.width*0.62;width:parent.width*0.38 - (root.chosen ? 36px : 12px);height:100%;horizontal-alignment:right;
-        text:root.note;color:root.chosen ? #66b3ff : #c4cfe3;
+        text:root.note;color:Palette.light ? (root.chosen ? #075fbe : #415775) : root.chosen ? #66b3ff : #c4cfe3;
     }
-    if chosen && !toggle: Text {x:parent.width - 28px;width:20px;height:100%;vertical-alignment:center;font-family:"Segoe MDL2 Assets";font-size:15px;color:#67b7ff;text:"\u{e73e}";}
+    if chosen && !toggle: Text {x:parent.width - 28px;width:20px;height:100%;vertical-alignment:center;font-family:"Segoe MDL2 Assets";font-size:15px;color:Palette.light ? #0960c8 : #67b7ff;text:"\u{e73e}";}
     if toggle: Toggle { x:parent.width - 56px;y:(parent.height - self.height)/2;active:root.chosen; }
-    if !last: Rectangle {x:12px;y:parent.height - 1px;width:parent.width - 24px;height:1px;background:#ffffff12;}
+    if !last: Rectangle {x:12px;y:parent.height - 1px;width:parent.width - 24px;height:1px;background:Palette.light ? #27325819 : #ffffff12;}
 }
 component Stat inherits VerticalLayout {
     in property <string> name;
@@ -107,7 +125,7 @@ export component Desktop inherits Window {
     title:"Kazenlo · Windows Preview";
     icon:@image-url("../../assets/app_icon.png");
     default-font-family:"Microsoft YaHei UI";
-    background:#0e1422;
+    background:Palette.light ? #edf2f9 : #0e1422;
     preferred-width:1120px; preferred-height:740px; min-width:760px; min-height:620px;
     in-out property <int> page:0;
     in property <bool> running;
@@ -116,6 +134,23 @@ export component Desktop inherits Window {
     in property <bool> tun;
     in property <bool> glass:true;
     in property <bool> testing;
+    in property<bool> fetching;
+    in property<bool> paused;
+    in-out property<bool> editing;
+    in-out property<string> draft;
+    in property<bool> sorted;
+    in property<bool> managed;
+    in property<bool> remote;
+    private property<string> input;
+    private property<bool> renaming;
+    private property<bool> removing;
+    private property<length> list-top:page==2 ? 164px : page==7 || page==1 || page==3 || page==4 || page==5 ? 112px : 62px;
+    function submit(){
+        if(root.input!="" && !root.fetching){
+            root.command((root.page==7 ? "probe:" : root.renaming ? "rename:" : "import:")+root.input);
+            root.input="";root.renaming=false;
+        }
+    }
     in property <string> status:"已停止";
     in property <string> message;
     in property <string> mode:"规则模式";
@@ -145,12 +180,12 @@ export component Desktop inherits Window {
     private property <length> bottom:max(194px,min(254px,self.height*0.34));
     private property <length> item-h:(bottom - 12px)/4;
     private property <bool> ready:running && !busy;
-    function go(n:int) {root.page=n;root.command("page:"+n);}
-    if glass: Rectangle {background:@linear-gradient(128deg,#172545 0%,#0d1424 43%,#101724 76%,#113039 100%);}
+    function go(n:int) {if root.editing {return;}root.input="";root.renaming=false;root.removing=false;root.page=n;root.command("page:"+n);}
+    if glass: Rectangle {background:Palette.light ? @linear-gradient(128deg,#dae7ff,#edf3fa,#dcf4ef) : @linear-gradient(128deg,#172545 0%,#0d1424 43%,#101724 76%,#113039 100%);}
     Panel {
         x:10px;y:10px;width:root.rail - 10px;height:root.height - 20px;
         glass:root.glass;
-        background:root.glass ? @linear-gradient(163deg,#253557 0%,#17233a 39%,#17213a 76%,#343163 100%) : #161e2e;
+        background:Palette.light ? #f8faffdd : root.glass ? @linear-gradient(163deg,#253557 0%,#17233a 39%,#17213a 76%,#343163 100%) : #161e2e;
         border-color:#ffffff27;
         Image {x:root.slim ? 11px : 18px;y:23px;width:30px;height:30px;source:@image-url("../../assets/app_icon.png");}
         Label {x:root.slim ? 46px : 58px;y:20px;height:36px;font-size:root.slim ? 16px : 21px;font-weight:700;text:"Kazenlo";}
@@ -182,7 +217,7 @@ export component Desktop inherits Window {
         }
         if root.message!="": Action {
             y:71px;width:parent.width;height:34px;hint:root.message;
-            Label {x:6px;width:parent.width - 12px;height:100%;font-size:13px;color:#ffc781;text:root.message+"   ×";}
+            Label {x:6px;width:parent.width - 12px;height:100%;font-size:13px;color:Palette.light ? #894306 : #ffc781;text:root.message+"   ×";}
             invoke=>{root.command("dismiss");}
         }
         if root.page==0: Panel {
@@ -190,7 +225,7 @@ export component Desktop inherits Window {
             glass:root.glass;
             for name[i] in ["↓  下载","↑  上传"]: Rectangle {
                 x:22px + i*parent.width*0.43;y:15px;width:parent.width*0.42;height:78px;
-                Label {x:0;y:0;text:name;color:i==0 ? #68b4ff : #ffb259;font-size:14px;font-weight:600;height:22px;}
+                Label {x:0;y:0;text:name;color:Palette.light ? (i==0 ? #095ab7 : #a44404) : i==0 ? #68b4ff : #ffb259;font-size:14px;font-weight:600;height:22px;}
                 Label {y:23px;height:46px;width:100%;text:i==0 ? root.download : root.upload;font-size:root.slim ? 27px : 34px;font-weight:600;}
             }
             Sub {x:parent.width - 106px;y:15px;height:22px;text:"最近 60 秒";}
@@ -207,7 +242,7 @@ export component Desktop inherits Window {
             Label {x:0;y:0;height:54px;text:"网络";font-size:18px;font-weight:600;}
             Label {x:root.half + root.gap;y:0;height:54px;text:"常用节点";font-size:18px;font-weight:600;}
             Action {x:parent.width - 84px;y:9px;width:84px;height:36px;hint:"测速";enabled:root.ready && !root.testing && root.nodes.length>0;
-                Label {text:root.testing ? "测速中" : "测速";color:#6ab6ff;horizontal-alignment:center;}
+                Label {text:root.testing ? "测速中" : "测速";color:Palette.light ? #095ab7 : #6ab6ff;horizontal-alignment:center;}
                 invoke=>{root.command("test");}
             }
             Panel {
@@ -228,23 +263,64 @@ export component Desktop inherits Window {
                 }
                 if root.nodes.length==0: Action {
                     x:8px;y:8px;width:parent.width - 16px;height:parent.height - 16px;hint:"打开配置";
-                    Label {text:root.running ? "暂无策略组，打开配置  ›" : "打开配置  ›";horizontal-alignment:center;color:#75baff;}
+                    Label {text:root.running ? "暂无策略组，打开配置  ›" : "打开配置  ›";horizontal-alignment:center;color:Palette.light ? #095ab7 : #75baff;}
                     invoke=>{root.go(2);}
                 }
             }
         }
-        if root.page!=0: Panel {
+        if root.editing: Panel {
+            y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
+            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:"本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
+            TextEdit{x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;text<=>root.draft;font-family:"Consolas";font-size:14px;}
+            Button{x:parent.width - 288px;y:parent.height - 52px;width:96px;caption:"取消";enabled:!root.fetching;invoke=>{root.draft="";root.editing=false;}}
+            Button{x:parent.width - 180px;y:parent.height - 52px;width:162px;primary:true;caption:root.fetching ? "校验中" : "校验并另存";enabled:!root.fetching;invoke=>{root.command("draft:"+root.draft);}}
+        }
+        if root.page!=0 && !root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
             Sub {x:21px;y:8px;height:48px;width:parent.width - 156px;text:root.subtitle;}
             if root.tool!="": Button {
                 x:parent.width - 122px;y:14px;width:102px;caption:root.tool;
-                enabled:!root.busy && !root.testing;invoke=>{root.command("tool");}
+                enabled:!root.busy && !root.fetching;invoke=>{root.command("tool");}
+            }
+            if root.page==2 || root.page==7: Rectangle{
+                x:18px;y:60px;width:parent.width - 36px;height:40px;
+                Field {x:0;width:parent.width - 110px;secret:root.page==2 && !root.renaming;
+                    prompt:root.page==7 ? "测速地址 · HTTP(S) 204 或空响应" : root.renaming ? "输入新名称" : "粘贴订阅 URL、Base64 或节点链接";
+                    value<=>root.input;accepted=>{root.submit();}
+                }
+                Button{x:parent.width - 98px;width:98px;primary:true;caption:root.page==7 ? "保存测速" : root.renaming ? "保存名称" : "导入";
+                    enabled:!root.fetching && root.input!="";invoke=>{root.submit();}}
+            }
+            if root.page==2: HorizontalLayout {
+                x:18px;y:112px;width:parent.width - 36px;height:36px;spacing:8px;
+                Button{caption:"编辑副本";enabled:!root.fetching;invoke=>{root.command("edit");}}
+                Button{caption:"批量粘贴";enabled:!root.fetching;invoke=>{root.command("paste");}}
+                Button{caption:root.renaming ? "取消" : "重命名";enabled:root.managed;invoke=>{root.input="";root.renaming=!root.renaming;}}
+                Button{caption:"定时更新";enabled:root.remote;invoke=>{root.command("interval");}}
+                Button{caption:root.removing ? "确认删除" : "删除当前";enabled:root.managed && !root.running && !root.fetching;invoke=>{
+                    if root.removing{root.command("delete");}root.removing=!root.removing;
+                }}
+            }
+            if root.page==1 || root.page==3 || root.page==4 || root.page==5: Rectangle {
+                x:18px;y:60px;height:40px;width:parent.width - 36px;
+                Field {x:0;width:parent.width - (root.page==1 ? 122px : root.page==5 ? 194px : 0px);prompt:"搜索";value<=>root.input;
+                    changed(s)=>{root.command("find:"+s);}}
+                if root.page==5: Button {x:parent.width - 184px;width:88px;caption:root.paused ? "继续" : "暂停";invoke=>{root.command("pause");}}
+                if root.page==5: Button {x:parent.width - 88px;width:88px;caption:"复制";invoke=>{root.command("copy-log");}}
+                if root.page==1: Button {x:parent.width - 110px;width:110px;caption:root.sorted ? "恢复顺序" : "延迟排序";invoke=>{root.command("sort");}}
             }
             ListView {
-                x:8px;y:62px;width:parent.width - 16px;height:parent.height - 76px;
-                for entry[i] in root.entries: Row {
-                    flag:entry.flag;name:entry.name;note:entry.note;chosen:entry.chosen;last:i==root.entries.length - 1;
-                    enabled:!root.busy;invoke=>{if(entry.action!=""){root.command(entry.action);}}
+                x:8px;y:root.list-top;width:parent.width - 16px;height:parent.height - root.list-top - 12px;
+                for entry[i] in root.entries: Rectangle {
+                    height:50px;
+                    Row {x:0;width:parent.width - (entry.action.starts-with("select:") ? 78px : 0px);
+                        flag:entry.flag;name:entry.name;note:entry.note;chosen:entry.chosen;last:i==root.entries.length - 1;
+                        enabled:!root.busy;invoke=>{root.removing=false;if(entry.action!=""){root.command(entry.action);}}
+                    }
+                    if entry.action.starts-with("select:"): Button{
+                        x:parent.width - 73px;width:68px;caption:"测速";enabled:!root.testing;
+                        invoke=>{root.command("one:"+entry.action);}
+                    }
                 }
             }
         }

@@ -92,8 +92,7 @@ rules:
         pos = round(x*scale) + (round(y*scale) << 16)
         for msg in [512,513,514]:
             assert user.PostMessageW(wt.HWND(h), msg, int(msg==513), pos)
-            time.sleep(.08)
-        time.sleep(.45)
+        time.sleep(.55)
 
     def connect(allowed):
         with socket.create_connection(addr, timeout=3) as s:
@@ -118,16 +117,45 @@ rules:
             return r.right/scale, r.bottom/scale
         width,height = resize(round(1120*scale),round(740*scale))
         print("DPI",scale*96,"idle",sample(p))
+        def status_color(row=None):
+            # Sample the test client's status dot, even when another window
+            # covers it. Never capture the desktop or save a bitmap.
+            gdi=ct.WinDLL("gdi32")
+            for f in (user.GetDC,gdi.CreateCompatibleDC,gdi.CreateCompatibleBitmap,gdi.SelectObject):
+                f.restype=wt.HANDLE
+            hwnd=wt.HWND(h)
+            screen=wt.HANDLE(user.GetDC(hwnd))
+            dc=wt.HANDLE(gdi.CreateCompatibleDC(screen))
+            bmp=wt.HANDLE(gdi.CreateCompatibleBitmap(screen,round(width*scale),round(height*scale)))
+            old=wt.HANDLE(gdi.SelectObject(dc,bmp))
+            try:
+                assert user.PrintWindow(hwnd,dc,3)
+                if row is not None:
+                    # Verify the blue check mark of the specified member,
+                    # not a sleep or the control API alone.
+                    return any((pixel >> 16) > 206 and (pixel & 255) < 151
+                               for x in range(round((width-141)*scale),round((width-113)*scale))
+                               for y in range(round((row-10)*scale),round((row+10)*scale))
+                               for pixel in [gdi.GetPixel(dc,x,y)])
+                return gdi.GetPixel(dc,round((width-220.5)*scale),round(39.5*scale))
+            finally:
+                gdi.SelectObject(dc,old)
+                gdi.DeleteObject(bmp)
+                gdi.DeleteDC(dc)
+                user.ReleaseDC(hwnd,screen)
         def power():
-            click(width-66,39)
+            click(width-70,39)
+        wait(lambda:status_color()==0xa39184)
+
         with closing(socket.socket()) as blocker:
             blocker.bind(addr)
             blocker.listen()
             power()
-            time.sleep(.6)
+            wait(lambda:status_color()==0xa39184)
         assert not listening()
         power()
         wait(listening)
+        wait(lambda:status_color()==0x98e152)
         connect(True)
         with socket.create_connection(addr,timeout=3) as s:
             s.sendall(b'\x05\x01\x00')
@@ -139,25 +167,40 @@ rules:
             assert read_exact(s,len(data))==data
         print("PASS occupied port recovery, HTTP CONNECT 2 MiB + SOCKS5 echo", sample(p))
         click(87,167) # proxies
-        click(415,78+62+50*2+25)
+        wait(lambda:status_color(265))
+        click(415,78+112+50*2+25)
+        wait(lambda:status_color(315))
         connect(False)
-        click(415,78+62+50+25)
+        click(415,78+112+50+25)
+        wait(lambda:status_color(265))
         connect(True)
         print("PASS selector DIRECT -> REJECT -> DIRECT")
         click(80,113)
         power()
         wait(lambda: not listening())
+        wait(lambda:status_color()==0xa39184)
         power()
         wait(listening)
+        wait(lambda:status_color()==0x98e152)
         connect(True)
         print("PASS stop + restart")
         click(82,height-39)
-        click(390,78+62+75)
+        click(390,78+112+125)
+        def settings():
+            return json.loads((base/'state.json').read_text(encoding="utf8"))
+        wait(lambda:settings().get("light") is True)
+        click(390,78+112+125)
+        wait(lambda:settings().get("light") is False)
+        print("PASS switch light + dark and persist setting")
+        click(390,78+112+75)
         wait(lambda: not user.IsWindowVisible(wt.HWND(h)))
         time.sleep(2)
         assert p.poll() is None
         connect(True)
         print("PASS tray forwarding",sample(p))
+        time.sleep(8)
+        connect(True)
+        print("PASS tray forwarding after 10s",sample(p))
         subprocess.run([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home)),timeout=6,check=True)
         h=wait(lambda: window(p.pid))
         wait(lambda: user.IsWindowVisible(wt.HWND(h)))
