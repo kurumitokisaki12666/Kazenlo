@@ -186,6 +186,16 @@ impl App {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "本机直连示例".into())
     }
+    fn native_source(&self) -> Result<Option<String>> {
+        let Some(file) = self.profile.as_ref().filter(|p| library::managed(p)) else {
+            return Ok(None);
+        };
+        let p = library::Profile::load(file)?;
+        if p.toml_source.is_some() && p.overrides.is_some() {
+            return Err("此 TOML 有旧版规则覆盖，请先恢复原规则或导出 YAML".into());
+        }
+        Ok(p.toml_source)
+    }
     fn read_profile(&self) -> Result<String> {
         if let Some(p) = &self.profile {
             if crate::library::managed(p) {
@@ -359,7 +369,17 @@ impl App {
                 }
                 if let Some(c) = &self.core {
                     rows.push(Item::new("内核控制接口", "检查连接").act("ping", false));
-                    rows.push(Item::new("Mixed 入口", format!("127.0.0.1:{}", c.port)));
+                    if let Some(n) = c.native {
+                        rows.push(Item::new("SOCKS5 入口", n.socks5.to_string()));
+                    }
+                    rows.push(Item::new(
+                        if c.native.is_some() {
+                            "HTTP CONNECT"
+                        } else {
+                            "Mixed 入口"
+                        },
+                        c.http_addr().to_string(),
+                    ));
                     rows.push(Item::new("内核进程", format!("PID {}", c.pid())));
                     rows.push(
                         Item::new("当前策略组 · 通过各节点访问测试站", "测速").act("test", false),
@@ -507,20 +527,30 @@ impl App {
             return;
         }
         let running = self.core.is_some();
+        let socks = self
+            .core
+            .as_ref()
+            .and_then(|c| c.native)
+            .map(|n| n.socks5.to_string())
+            .unwrap_or_default();
         let (mixed, control, kernel) = self
             .core
             .as_ref()
             .map(|c| {
                 (
-                    format!(
-                        "{}:{}",
-                        if c.prefs.allow_lan {
-                            "0.0.0.0"
-                        } else {
-                            "127.0.0.1"
-                        },
-                        c.port
-                    ),
+                    if c.native.is_some() {
+                        c.http_addr().to_string()
+                    } else {
+                        format!(
+                            "{}:{}",
+                            if c.prefs.allow_lan {
+                                "0.0.0.0"
+                            } else {
+                                "127.0.0.1"
+                            },
+                            c.port
+                        )
+                    },
                     c.ctl.address.to_string(),
                     c.version.clone(),
                 )
@@ -529,7 +559,16 @@ impl App {
         let endpoint = if self.mask_hosts {
             "隐私显示".to_owned()
         } else if let Some(c) = &self.core {
-            format!("{}   ·   Mixed {}", self.profile_name(), c.port)
+            if let Some(n) = c.native {
+                format!(
+                    "{} · SOCKS5 {} · HTTP {}",
+                    self.profile_name(),
+                    n.socks5.port(),
+                    n.http_connect.port()
+                )
+            } else {
+                format!("{}   ·   Mixed {}", self.profile_name(), c.port)
+            }
         } else {
             self.profile_name()
         };
@@ -576,6 +615,7 @@ impl App {
         let _ = self.view.upgrade_in_event_loop(move |w| {
             w.set_network(network);
             w.set_measuring(measuring);
+            w.set_socks(socks.into());
             w.set_mixed(mixed.into());
             w.set_control(control.into());
             w.set_kernel(kernel.into());
@@ -713,9 +753,18 @@ impl App {
         result
     }
     fn start(&mut self) -> Result<()> {
-        let c = Engine::start(&self.dir, &self.read_profile()?)?;
+        let raw = self.native_source()?;
+        let c = Engine::start(&self.dir, &self.read_profile()?, raw.as_deref())?;
         self.mode = text(&c.ctl.get("/configs")?["mode"]).into();
-        self.log(format!("内核已就绪 · PID {} · Mixed {}", c.pid(), c.port));
+        self.log(format!(
+            "内核已就绪 · PID {} · {}",
+            c.pid(),
+            if c.native.is_some() {
+                "TOML 双端口"
+            } else {
+                "Mixed"
+            }
+        ));
         self.core = Some(c);
         if let Err(e) = self.restore_rewrite() {
             self.stop()?;
@@ -990,6 +1039,9 @@ impl App {
             } else {
                 task.to_owned()
             };
+            if c.http_addr().ip() != std::net::Ipv4Addr::LOCALHOST {
+                return Err("检测工具只支持 127.0.0.1 入口".into());
+            }
             let (port, pid, mask, send) = (c.port, c.pid(), self.mask_hosts, self.send.clone());
             self.results.clear();
             self.measuring = true;
@@ -1013,12 +1065,14 @@ impl App {
         } else if s == "trim" {
             self.memory(true)?;
             self.notice = "已请求释放两个进程的空闲工作集，活跃页面会重新载入".into();
-        } else if s == "copy-control" || s == "copy-mixed" {
+        } else if s == "copy-control" || s == "copy-mixed" || s == "copy-socks" {
             let c = self.core.as_ref().ok_or("未监听")?;
-            let data = if s == "copy-control" {
+            let data = if s == "copy-socks" {
+                c.native.ok_or("未监听")?.socks5.to_string()
+            } else if s == "copy-control" {
                 c.ctl.address.to_string()
             } else {
-                format!("127.0.0.1:{}", c.port)
+                c.http_addr().to_string()
             };
             arboard::Clipboard::new()
                 .and_then(|mut c| c.set_text(data))
@@ -1122,6 +1176,9 @@ impl App {
             .strip_prefix("toml:")
             .or_else(|| s.strip_prefix("apply-toml:"))
         {
+            if s.starts_with("apply-toml:") && self.core.is_some() {
+                return Err("请先停止内核，或仅另存 TOML".into());
+            }
             self.launch_profile(
                 library::convert_toml(raw)?,
                 None,

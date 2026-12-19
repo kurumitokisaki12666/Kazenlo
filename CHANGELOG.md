@@ -1,5 +1,9 @@
 # Kazenlo
 
+## Rust Desktop 0.6.9 Windows x64 本地候选
+
+- AvenRoute 0.4.0+win.069，原生 TOML 双端口、指定自有域名 HTTPS 调试、文本正文和间隔脚本。Flutter 和 Android 版本不变。
+
 ## Rust Desktop 0.6.8 Windows x64 本地候选
 
 - AvenRoute 0.3.9+win.068，增加回环 HTTPS 调试、QuickJS 请求和响应标头脚本、停机时关闭重写。

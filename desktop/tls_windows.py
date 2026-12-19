@@ -25,6 +25,18 @@ class Fixture(Origin):
             if getattr(self, "requestline", ""):
                 raise
 
+    def do_POST(self):
+        data = self.rfile.read(int(self.headers["Content-Length"]))
+        self.server.received.append((self.path, data))
+        if self.path == "/job":
+            self.server.refresh = self.headers.get("X-Refresh")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("ETag", '"old"')
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self):
         self.server.received.append(self.path)
         super().do_GET()
@@ -42,7 +54,7 @@ def certificates(d):
         run("req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
             "-subj", "/CN=LocalQA", "-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign,cRLSign",
             "-keyout", prefix+".key", "-out", prefix+"-ca.pem")
-    (d/"ext").write_text("subjectAltName=IP:127.0.0.1\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")
+    (d/"ext").write_text("subjectAltName=IP:127.0.0.1,DNS:localhost\nextendedKeyUsage=serverAuth\nbasicConstraints=CA:FALSE\n")
     for prefix in ["server", "backend"]:
         run("req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=localhost",
             "-keyout", prefix+"-key.pem", "-out", "request.csr")
@@ -57,10 +69,10 @@ def exercise(exe, d, port):
     ctx = ssl.create_default_context(cafile=str(d/"origin-ca.pem"))
     authority = f"{HOST}:{port}"
 
-    def api(data=None, expected=204):
+    def api(data=None, expected=204, url="/rewrite"):
         c = http.client.HTTPConnection(HOST, ctl, timeout=4)
         try:
-            c.request("PUT" if data else "GET", "/rewrite", json.dumps(data) if data else None,
+            c.request("PUT" if data else "GET", url, json.dumps(data) if data else None,
                       {"Content-Type": "application/json"})
             r = c.getresponse()
             assert r.status == expected, r.status
@@ -102,6 +114,60 @@ def exercise(exe, d, port):
             api(dict(rules, mitm=bad), 400)
         api(dict(rules, scripts=[dict(rules["scripts"][0], script="js: return {")]), 400)
         assert get("/js") == (200, b"get", "201")
+        def post(secure, endpoint):
+            if secure:
+                conn = http.client.HTTPSConnection(HOST, mixed, context=ctx, timeout=4)
+                conn.set_tunnel("localhost", port)
+                url = "/body"
+            else:
+                conn = http.client.HTTPConnection(HOST, mixed, timeout=4)
+                url = f"http://{endpoint}/body"
+            try:
+                conn.request("POST", url, body=b'{"v":"before"}',
+                             headers={"Host": f"localhost:{port}" if secure else endpoint, "Content-Type": "application/json"})
+                reply = conn.getresponse()
+                data = reply.read()
+                assert reply.status == 200 and data == '{"v":"完成"}'.encode(), data
+                assert int(reply.getheader("Content-Length")) == len(data)
+                assert not reply.getheader("ETag")
+            finally:
+                conn.close()
+
+        before = dict(id="in", name="in", pattern="/body$", hook_type="request-body",
+                      script="js: return body.replace('before','after-in')")
+        after = dict(id="out", name="out", pattern="/body$", hook_type="response-body",
+                     script="js: return body.replace('after-in','完成')")
+        job = dict(id="clock", name="clock", pattern="/clock$", hook_type="cron", interval_seconds=1,
+                   script="js: return {'X-QA':String(Date.now())}")
+        api(dict(enabled=True, mitm=dict(enabled=True, hostnames=[f"localhost:{port}",authority]),
+                 scripts=[before, after, job]))
+        post(True,authority)
+        with ThreadingHTTPServer((HOST,0),Fixture) as plain:
+            plain.received = []
+            threading.Thread(target=plain.serve_forever,daemon=True).start()
+            try:
+                post(False, f"{HOST}:{plain.server_port}")
+                assert plain.received == [("/body", b'{"v":"after-in"}')]
+            finally:
+                plain.shutdown()
+        print("PASS plain HTTP loopback bodies and framing")
+        def jobs():
+            return json.loads(api(expected=200, url="/rewrite/jobs"))
+        def until(n):
+            for _ in range(50):
+                if jobs()[0]["runs"] >= n:
+                    return
+                time.sleep(.1)
+            raise AssertionError("timer did not fire")
+        until(1)
+        first = int(get("/clock")[1])
+        until(2)
+        assert int(get("/clock")[1]) > first and jobs()[0]["errors"] == 0
+        api(dict(enabled=True, scripts=[dict(job, interval_seconds=0)]), 400)
+        assert jobs()[0]["runs"] >= 2
+        api(rules)
+        assert not jobs()
+        print("PASS localhost DNS SAN, JS request and response bodies, timer refresh and cancellation")
         (d/"origin-ca.pem").write_bytes((d/"other-ca.pem").read_bytes())
         api(rules)
         try:
@@ -129,6 +195,6 @@ if __name__ == "__main__":
         threading.Thread(target=server.serve_forever, daemon=True).start()
         try:
             exercise(Path(sys.argv[1]).resolve(), d, server.server_port)
-            assert server.received == ["/js"] * 4, server.received
+            assert server.received == ["/js"] * 3 + [("/body", b'{"v":"after-in"}'), "/clock", "/clock", "/js"], server.received
         finally:
             server.shutdown()

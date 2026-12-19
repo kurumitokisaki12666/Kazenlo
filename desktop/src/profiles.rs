@@ -123,6 +123,7 @@ impl App {
                 };
                 let local = title.as_deref() == Some("本地副本") && previous.is_none();
                 if let Some(raw) = &toml_source {
+                    engine::NativePorts::parse(raw)?;
                     Engine::check_toml(&dir, raw)?;
                 }
                 let mut profile = if local {
@@ -329,6 +330,9 @@ impl App {
         self.profile = path;
         let switch = (|| {
             let next = self.read_profile()?;
+            if self.core.is_some() && self.native_source()?.is_some() {
+                return Err("TOML 双端口需要停止后再切换".into());
+            }
             if let Some(c) = &mut self.core {
                 c.reload(&next)?;
             } else {

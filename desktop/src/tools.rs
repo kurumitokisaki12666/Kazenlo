@@ -93,6 +93,9 @@ impl App {
                 .filter(|v| *v != 0);
             p
         };
+        if profile.toml_source.is_some() && override_rules.is_some() {
+            return Err("原生 TOML 请用配置页「编辑副本」修改规则".into());
+        }
         profile.overrides = override_rules;
         let next = profile.runtime(17890)?;
         Engine::check(&self.dir, &next)?;
@@ -163,7 +166,7 @@ impl App {
         if c.ctl.call("PUT", "/rewrite", submitted).is_err() {
             let _ = fs::remove_file(tmp);
             return Err(
-                "未应用，请核对正则、脚本和标头。HTTPS 仅支持本机 IP:端口及配套证书".into(),
+                "未应用，请核对正则、脚本和标头。请确认域名及端口、证书范围和脚本格式".into(),
             );
         }
         if fs::rename(tmp, self.dir.join("http.rules")).is_err() {
@@ -234,7 +237,7 @@ impl App {
                     items.push(Item::new(k, v));
                 }
                 items.push(
-                    Item::new("网站连通性 · 通过 Mixed 访问 10 个站点", "开始检测")
+                    Item::new("网站连通性 · 通过本机代理访问 10 个站点", "开始检测")
                         .act("measure:matrix", false),
                 );
                 items.push(
@@ -264,7 +267,7 @@ impl App {
                 let v = &self.rewrites;
                 items.push(
                     Item::new(
-                        "HTTP 与本机 HTTPS 重写",
+                        "HTTP / HTTPS 重写",
                         if v["enabled"] == true {
                             "已开启"
                         } else {
@@ -298,7 +301,7 @@ impl App {
                 items.push(Item::new("JavaScript · 请求标头", "添加示例").act("ext:new:js", false));
                 items.push(
                     Item::new(
-                        "HTTPS 调试 · 仅本机回环",
+                        "HTTPS 调试 · 域名与证书",
                         if v["mitm"]["enabled"] == true {
                             "已配置"
                         } else {
@@ -307,7 +310,15 @@ impl App {
                     )
                     .act("ext:tls", false),
                 );
-                "仅首个 HTTP/1.1 请求 · HTTPS 需自备证书，详见 README".into()
+                for (key, title) in [
+                    ("request-body", "JavaScript · 请求正文"),
+                    ("response-body", "JavaScript · 响应正文"),
+                    ("cron", "定时脚本 · 刷新标头"),
+                ] {
+                    items.push(Item::new(title, "添加示例").act(format!("ext:new:{key}"), false));
+                }
+                items.push(Item::new("定时任务运行情况", "查看").act("ext:jobs", false));
+                "仅 HTTP/1.1 · 正文上限 64 KiB · HTTPS 请自备证书".into()
             }
             _ => String::new(),
         }
@@ -352,7 +363,7 @@ impl App {
                     if c.authenticated {
                         return Err("认证入口不生成含凭据的命令".into());
                     }
-                    let url = format!("http://127.0.0.1:{}", c.port);
+                    let url = format!("http://{}", c.http_addr());
                     match cmd {
                         "cmd" => format!("set HTTP_PROXY={url}&& set HTTPS_PROXY={url}"),
                         "bash" => format!("export http_proxy='{url}' https_proxy='{url}'"),
@@ -377,6 +388,22 @@ impl App {
             "advanced" => {
                 let p = crate::prefs::Prefs::read(&self.dir)?;
                 self.open_editor("prefs",format!("# delay_timeout_ms 测速 1000–15000 毫秒\n# guard 守卫仅在系统代理开启时生效，bypass 用分号分隔\n# allow_lan 局域网必须配置 authentication\n# override_yaml 可覆盖 mode、rules、dns、hosts、mixed-port 等\n# auto_kernel 每日检查，普通权限下下次启动优先使用新版\n{}",serde_yaml::to_string(&p).map_err(|_|"设置读取失败")?));
+            }
+            "jobs" => {
+                let stats = self
+                    .core
+                    .as_ref()
+                    .ok_or("请先启动内核")?
+                    .ctl
+                    .get("/rewrite/jobs")?;
+                let jobs = stats.as_array().ok_or("无法读取定时任务")?;
+                let (runs, errors) = jobs.iter().fold((0u64, 0u64), |(n, e), j| {
+                    (n + number(&j["runs"]), e + number(&j["errors"]))
+                });
+                self.notice = format!(
+                    "定时任务 {} 个 · 本次应用以来执行 {runs} 次，失败 {errors} 次",
+                    jobs.len()
+                );
             }
             "tls" => {
                 let mut cfg = self.rewrites.clone();
@@ -487,6 +514,12 @@ impl App {
                         "header_rewrites" => {
                             json!({"header":"X-Example","value":"test","scope":"request","action":"set"})
                         }
+                        "request-body" | "response-body" => {
+                            json!({"name":"文本替换","hook_type":key,"script":"js: return body.replaceAll('before','after');"})
+                        }
+                        "cron" => {
+                            json!({"name":"定时刷新","hook_type":"cron","interval_seconds":60,"script":"js: return {'X-Refresh':String(Date.now())};"})
+                        }
                         "js" => {
                             json!({"name":"本机示例","hook_type":"http-request","script":"js: if (method === 'GET') return {'X-Example': 'yes'};"})
                         }
@@ -497,7 +530,7 @@ impl App {
                         _ => return Err("类型无效".into()),
                     };
                     row["pattern"] = json!("^http://example[.]invalid/");
-                    let key = if key == "js" {
+                    let key = if matches!(key, "js" | "request-body" | "response-body" | "cron") {
                         row["pattern"] = json!("^https?://127[.]0[.]0[.]1:8443/");
                         "scripts"
                     } else {

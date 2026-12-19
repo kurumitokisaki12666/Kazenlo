@@ -7,7 +7,7 @@ use serde_yaml::Value;
 use std::{
     fs,
     io::{BufRead, BufReader},
-    net::{TcpListener, TcpStream},
+    net::{SocketAddr, TcpListener, TcpStream},
     os::windows::{
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
         process::CommandExt,
@@ -19,7 +19,7 @@ use std::{
 };
 use windows_sys::Win32::System::JobObjects::*;
 
-pub const VERSION: &str = "0.3.9+win.068";
+pub const VERSION: &str = "0.4.0+win.069";
 pub const SAMPLE: &str = "mixed-port: 17890\nmode: rule\nrules:\n  - MATCH,DIRECT\n";
 
 pub fn snapshot(source: &str, api: &Controller) -> Result<(String, u16)> {
@@ -135,6 +135,24 @@ pub(crate) fn verify(path: &Path, expected: &str) -> Result<fs::File> {
     }
     Ok(f)
 }
+#[derive(Clone, Copy, serde::Deserialize)]
+pub struct NativePorts {
+    pub socks5: SocketAddr,
+    pub http_connect: SocketAddr,
+}
+impl NativePorts {
+    pub fn parse(raw: &str) -> Result<Self> {
+        let ports: Self = toml::from_str(raw).map_err(|_| "TOML 缺少有效监听地址")?;
+        if ports.socks5 == ports.http_connect
+            || [ports.socks5, ports.http_connect]
+                .iter()
+                .any(|a| !a.ip().is_loopback() || a.port() == 0)
+        {
+            return Err("请为 SOCKS5 和 HTTP CONNECT 设置两个不同的本机非零监听地址".into());
+        }
+        Ok(ports)
+    }
+}
 pub struct Engine {
     _pins: [fs::File; 2],
     pub version: String,
@@ -143,6 +161,7 @@ pub struct Engine {
     _job: OwnedHandle,
     pub ctl: Controller,
     pub port: u16,
+    pub native: Option<NativePorts>,
     pub proxy: bool,
     pub prefs: crate::prefs::Prefs,
     guard_at: std::time::Instant,
@@ -187,7 +206,7 @@ impl Engine {
         let pins = [
             verify(
                 &exe,
-                "de6d9932c8e09d6fa7b262e633e9eeffd8aa913851a8ec9f0285039dd64859f8",
+                "48bc0ac4168ea8530399cfda22be95ba002c1303a11fc1d84451f3fcca8baca6",
             )?,
             verify(
                 &exe.with_file_name("wintun.dll"),
@@ -281,6 +300,9 @@ impl Engine {
         }
     }
     pub fn reload(&mut self, source: &str) -> Result<()> {
+        if self.native.is_some() {
+            return Err("TOML 双端口运行中，请先停止再切换配置".into());
+        }
         let (config, port) = configured(source, &self.ctl, &self.prefs)?;
         if port != self.port {
             return Err("Mixed 入口不同，请先停止再应用".into());
@@ -303,7 +325,12 @@ impl Engine {
         self.auto_route = parsed["tun"]["auto-route"].as_bool().unwrap_or(false);
         Ok(())
     }
-    pub fn start(home: &Path, source: &str) -> Result<Self> {
+    pub fn http_addr(&self) -> SocketAddr {
+        self.native
+            .map(|n| n.http_connect)
+            .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], self.port)))
+    }
+    pub fn start(home: &Path, source: &str, raw: Option<&str>) -> Result<Self> {
         let (exe, pins, version) = Self::files(home)?;
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|_| "无法分配控制端口")?;
         let mut key = [0u8; 32];
@@ -318,22 +345,51 @@ impl Engine {
         } else {
             "127.0.0.1"
         };
-        let (config, port) = configured(source, &ctl, &prefs)?;
-        let parsed: Value = serde_yaml::from_str(&config).map_err(|_| "配置读取失败")?;
+        let raw = raw.map(|s| s.strip_prefix('\u{feff}').unwrap_or(s));
+        let native = raw.map(NativePorts::parse).transpose()?;
+        let (config, port, parsed) = if let (Some(ports), Some(text)) = (native, raw) {
+            (text.to_owned(), ports.http_connect.port(), Value::Null)
+        } else {
+            let (cfg, port) = configured(source, &ctl, &prefs)?;
+            let parsed = serde_yaml::from_str(&cfg).map_err(|_| "配置读取失败")?;
+            (cfg, port, parsed)
+        };
         let authenticated = parsed["authentication"]
             .as_sequence()
             .is_some_and(|v| !v.is_empty());
-        let check = TcpListener::bind(("127.0.0.1", port))
-            .map_err(|_| format!("端口 {port} 不可用，请检查占用或修改 mixed-port"))?;
+        let http = native
+            .map(|n| n.http_connect)
+            .unwrap_or_else(|| SocketAddr::from(([127, 0, 0, 1], port)));
+        let check = TcpListener::bind(http)
+            .map_err(|_| format!("HTTP 入口 {http} 不可用，请检查端口占用"))?;
+        let socks = native
+            .map(|n| {
+                TcpListener::bind(n.socks5)
+                    .map_err(|_| format!("SOCKS5 入口 {} 不可用，请检查端口占用", n.socks5))
+            })
+            .transpose()?;
         let handle = job()?;
-        let path = home.join("session.yaml");
+        let path = home.join(if native.is_some() {
+            "session.toml"
+        } else {
+            "session.yaml"
+        });
         let stop = home.join("stop");
         if stop.exists() {
             fs::remove_file(&stop).map_err(|_| "无法清理旧停止信号")?;
         }
         fs::write(&path, config).map_err(|_| "无法写入运行配置")?;
-        drop((listener, check));
-        let spawned = Command::new(&exe)
+        drop((listener, check, socks));
+        let mut command = Command::new(&exe);
+        command
+            .env_remove("AVENROUTE_DESKTOP_API")
+            .env_remove("AVENROUTE_DESKTOP_TOKEN");
+        if native.is_some() {
+            command
+                .env("AVENROUTE_DESKTOP_API", ctl.address.to_string())
+                .env("AVENROUTE_DESKTOP_TOKEN", &ctl.token);
+        }
+        let spawned = command
             .arg(&path)
             .current_dir(exe.parent().unwrap())
             .env("AVENROUTE_STOP_FILE", &stop)
@@ -386,6 +442,7 @@ impl Engine {
             _job: handle,
             ctl,
             port,
+            native,
             home: home.into(),
             tun: false,
             proxy: false,
@@ -400,11 +457,15 @@ impl Engine {
                 .lines()
                 .map_while(std::result::Result::ok)
             {
-                if line.starts_with("MIXED ") || line.starts_with("API ") {
+                if line.starts_with("MIXED ")
+                    || line.starts_with("API ")
+                    || line.starts_with("SOCKS5 ")
+                    || line.starts_with("HTTP CONNECT ")
+                {
                     let _ = out.try_send(if line.starts_with("API ") {
                         "stdout · 控制接口就绪"
                     } else {
-                        "stdout · Mixed 就绪"
+                        "stdout · 监听入口就绪"
                     });
                     let _ = tx.send(line);
                 } else if line.starts_with("TUN") {
@@ -413,21 +474,29 @@ impl Engine {
             }
         });
         let start = Instant::now();
-        let (mut mixed, mut control) = (false, false);
+        let (mut mixed, mut control, mut socks_ready) = (false, false, native.is_none());
         while start.elapsed() < Duration::from_secs(30) {
             if !engine.alive() {
                 return Err("内核提前退出，请检查 YAML、规则引用或端口冲突".into());
             }
             if let Ok(line) = rx.recv_timeout(Duration::from_millis(80)) {
-                mixed |= line == format!("MIXED {host}:{port}");
+                if let Some(ports) = native {
+                    mixed |= line == format!("HTTP CONNECT {}", ports.http_connect);
+                    socks_ready |= line == format!("SOCKS5 {}", ports.socks5);
+                } else {
+                    mixed |= line == format!("MIXED {host}:{port}");
+                }
                 control |= line == format!("API http://{}", engine.ctl.address);
             }
-            if mixed && control {
+            if mixed && control && socks_ready {
                 let info = engine.ctl.get("/version")?;
                 if info["version"] != engine.version || info["core"] != "AvenRoute" {
                     return Err("随包内核版本不匹配".into());
                 }
-                if TcpStream::connect(("127.0.0.1", port)).is_ok() && engine.alive() {
+                if TcpStream::connect(http).is_ok()
+                    && native.is_none_or(|p| TcpStream::connect(p.socks5).is_ok())
+                    && engine.alive()
+                {
                     fs::remove_file(&path).map_err(|_| "无法清除临时配置")?;
                     return Ok(engine);
                 }
@@ -439,7 +508,7 @@ impl Engine {
         if self.proxy && self.prefs.guard && self.guard_at.elapsed().as_secs() >= 20 {
             self.guard_at = std::time::Instant::now();
             sysproxy::guard_check(
-                &json!({"server":format!("127.0.0.1:{}",self.port),"bypass":self.prefs.bypass})
+                &json!({"server":self.http_addr().to_string(),"bypass":self.prefs.bypass})
                     .to_string(),
             )?;
         }
@@ -452,7 +521,7 @@ impl Engine {
         if enable && self.authenticated {
             return Err("该入口需要认证，不能直接设为系统代理".into());
         }
-        let req = json!({"enable":enable,"bypass":self.prefs.bypass,"server":format!("127.0.0.1:{}",self.port),"state_path":self.home.join("proxy.json")});
+        let req = json!({"enable":enable,"bypass":self.prefs.bypass,"server":self.http_addr().to_string(),"state_path":self.home.join("proxy.json")});
         if let Err(e) = sysproxy::apply(&req.to_string()) {
             if enable {
                 let restore = json!({"enable":false,"state_path":self.home.join("proxy.json")});
@@ -522,7 +591,7 @@ impl Engine {
 impl Drop for Engine {
     fn drop(&mut self) {
         let _ = self.shutdown();
-        for name in ["session.yaml", "stop"] {
+        for name in ["session.yaml", "session.toml", "stop"] {
             let _ = fs::remove_file(self.home.join(name));
         }
     }

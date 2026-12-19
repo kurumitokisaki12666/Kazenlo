@@ -146,6 +146,7 @@ export component Desktop inherits Window {
     in property <string> mem-core:"—";
     in property <string> mem-ui:"—";
     in property <float> fraction;
+    in property <string> socks;
     in property <string> mixed;
     in property <string> control;
     in property <string> kernel;
@@ -295,13 +296,13 @@ export component Desktop inherits Window {
                 Label {width:100%;horizontal-alignment:right;font-size:12px;text:i==0 ? root.mem-core : root.mem-ui;}
             }
             Rectangle {x:parent.pad;y:90px + 2*parent.step;width:parent.width - 2*parent.pad;height:1px;background:Palette.light ? #26375622 : #ffffff22;}
-            for name[i] in ["Mixed","控制","内核"]: Action {
+            for name[i] in [root.socks=="" ? "Mixed" : "HTTP",root.socks=="" ? "控制" : "SOCKS5","内核"]: Action {
                 x:parent.pad - 4px;y:95px + (i+2)*parent.step;width:parent.width - 2*parent.pad + 8px;height:parent.step;
                 hint:i==2 ? "检查更新" : "复制"+name;enabled:i==2 || root.running;
                 Sub{x:4px;width:49px;font-size:12px;text:name;}
                 Label {x:48px;width:parent.width - 52px;font-size:root.slim ? 11px : 12px;horizontal-alignment:right;
-                    text:i==2 ? root.kernel+"  ↻" : root.running ? (i==0 ? root.mixed : root.control)+"  ⧉" : "未监听";}
-                invoke=>{root.command(i==2 ? "check" : i==0 ? "copy-mixed" : "copy-control");}
+                    text:i==2 ? root.kernel+"  ↻" : root.running ? (i==0 ? root.mixed : root.socks=="" ? root.control : root.socks)+"  ⧉" : "未监听";}
+                invoke=>{root.command(i==2 ? "check" : i==0 ? "copy-mixed" : root.socks=="" ? "copy-control" : "copy-socks");}
             }
         }
         if root.page==0: Rectangle {
@@ -341,7 +342,7 @@ export component Desktop inherits Window {
         }
         if root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
-            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · HTTP 与本机 HTTPS 调试 · js: 脚本返回 X- 标头对象" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "TOML · 保存原文保留全部字段，另存与应用使用 Mixed 副本" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
+            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 域名:端口需匹配证书 · 正文脚本返回字符串，定时脚本返回 X- 标头" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "TOML · 原生 SOCKS5 与 HTTP CONNECT 双端口 · 切换前先停止内核" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
             if root.kind=="rules" && !root.raw-mode: ListView{
                 x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;
                 for line[i] in root.rule-lines: Rectangle {

@@ -75,13 +75,15 @@ fn register(home: &Path, info: &Value, current: &str) -> Result<String> {
 }
 #[test]
 fn refuse_paths_and_downgrades() {
-    let mut v = json!({"version":"0.4.0","path":"external","exe_hash":"a".repeat(64),"dll_hash":"b".repeat(64)});
+    let mut v = json!({"version":"0.4.1","path":"external","exe_hash":"a".repeat(64),"dll_hash":"b".repeat(64)});
     let root = Path::new("sandbox");
     assert_eq!(
         candidate(root, &v, VERSION).unwrap().file,
-        root.join("kernels/0.4.0/AvenRoute.exe")
+        root.join("kernels/0.4.1/AvenRoute.exe")
     );
-    for invalid in ["0.3.7", "0.3.8", "../test", "1.1.1-rc", "1.2.3/"] {
+    for invalid in [
+        "0.3.7", "0.3.8", "0.3.9", "0.4.0", "../test", "1.1.1-rc", "1.2.3/",
+    ] {
         v["version"] = invalid.into();
         assert!(candidate(root, &v, VERSION).is_err());
     }

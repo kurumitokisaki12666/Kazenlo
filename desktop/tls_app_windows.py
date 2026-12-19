@@ -30,9 +30,17 @@ def run(exe, home, server):
     profile = base/"test.yaml"
     profile.write_text(f"mixed-port: {port}\nrules: ['MATCH,DIRECT']\n")
     state = base/"state.json"
-    rules = dict(enabled=True, mitm=dict(enabled=True, hostnames=[authority]),
+    rules = dict(enabled=True, mitm=dict(enabled=True, hostnames=[authority, f"localhost:{server.server_port}"]),
                  scripts=[dict(id="a", name="test", pattern="/verify$", hook_type="http-request",
                                script="js: return {'X-QA':'app-'+method}")])
+    rules["scripts"].extend([
+        dict(id="t", name="t", pattern="/job$", hook_type="cron", interval_seconds=1,
+             script="js: return {'X-Refresh':'tick'}"),
+        dict(id="i", name="i", pattern="/job$", hook_type="request-body",
+             script="js: return body.toUpperCase()"),
+        dict(id="o", name="o", pattern="/job$", hook_type="response-body",
+             script="js: return body+'!'")
+    ])
     policy = base/"http.rules"
     policy.write_bytes(crypt(json.dumps(rules).encode(), True))
     client = ssl.create_default_context(cafile=str(tls/"origin-ca.pem"))
@@ -63,6 +71,18 @@ def run(exe, home, server):
                     assert response.read() == (b"app-GET" if mode == "enabled" else b"none")
                 finally:
                     c.close()
+            if mode == "enabled":
+                conn = http.client.HTTPSConnection(HOST, port, context=client, timeout=5)
+                try:
+                    conn.set_tunnel("localhost", server.server_port)
+                    conn.request("POST", "/job", body=b"test", headers={
+                        "Host": f"localhost:{server.server_port}", "Content-Type": "text/plain"})
+                    r = conn.getresponse()
+                    assert r.status == 200 and r.read() == b"TEST!"
+                    assert server.refresh == "tick"
+                    print("PASS desktop restored timer and both body hooks on localhost TLS")
+                finally:
+                    conn.close()
             print("PASS app TLS", mode)
         finally:
             if window(p.pid):
@@ -73,7 +93,7 @@ def run(exe, home, server):
                 p.kill()
                 p.wait()
                 raise
-    assert server.received == ["/verify"]*2
+    assert server.received == ["/verify", ("/job", b"TEST"), "/verify"]
 
 
 if __name__ == "__main__":
