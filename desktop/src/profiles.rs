@@ -128,6 +128,7 @@ impl App {
         let active = self.profile.as_ref() == Some(&file);
         if update {
             let old = Profile::load(&file)?;
+            p.overrides = old.overrides;
             p.choices = old.choices;
             p.interval = old.interval;
             p.title = old.title;
@@ -172,7 +173,7 @@ impl App {
         self.log(self.notice.clone());
         Ok(())
     }
-    fn upsert(&mut self, s: Summary) {
+    pub(super) fn upsert(&mut self, s: Summary) {
         if let Some(v) = self.profiles.iter_mut().find(|v| v.file == s.file) {
             *v = s
         } else {

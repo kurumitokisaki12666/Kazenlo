@@ -17,6 +17,10 @@ const LIMIT: usize = 8 * 1024 * 1024;
 pub struct Profile {
     pub title: String,
     pub yaml: String,
+    #[serde(default)]
+    pub overrides: Option<Vec<String>>,
+    #[serde(default)]
+    pub local_port: Option<u16>,
     pub url: Option<String>,
     pub updated: u64,
     pub count: u64,
@@ -94,7 +98,7 @@ pub fn legacy(path: &Path) -> Result<String> {
     }
     serde_yaml::to_string(&doc).map_err(|_| "转换 TOML 失败".into())
 }
-fn crypt(data: &[u8], protect: bool) -> Result<Vec<u8>> {
+pub fn crypt(data: &[u8], protect: bool) -> Result<Vec<u8>> {
     use std::ptr::{null, null_mut};
     let input = CRYPT_INTEGER_BLOB {
         cbData: data.len().try_into().map_err(|_| "配置过大")?,
@@ -154,7 +158,39 @@ impl Profile {
             return Err("需要 YAML 对象".into());
         }
         doc.apply_merge().map_err(|_| "YAML 合并键无效")?;
-        doc["mixed-port"] = port.into();
+        if let Some(r) = &self.overrides {
+            doc["rules"] = serde_yaml::to_value(r).map_err(|_| "规则格式无效")?;
+        }
+        // Remote provider caches cannot choose arbitrary filesystem destinations.
+        if self.url.is_some() {
+            use sha2::{Digest, Sha256};
+            for section in ["proxy-providers", "rule-providers"] {
+                if let Some(entries) = doc[section].as_mapping_mut() {
+                    for (key, item) in entries {
+                        if item["type"]
+                            .as_str()
+                            .is_some_and(|v| v.eq_ignore_ascii_case("http"))
+                        {
+                            let origin = item["url"].as_str().ok_or("缺少远程提供器地址")?;
+                            let scoped = format!(
+                                "{section}\n{}\n{origin}",
+                                key.as_str().unwrap_or_default()
+                            );
+                            item["path"] = format!(
+                                "provider_cache/{:x}.cache",
+                                Sha256::digest(scoped.as_bytes())
+                            )
+                            .into();
+                        }
+                    }
+                }
+            }
+        }
+        doc["mixed-port"] = self
+            .local_port
+            .filter(|_| self.url.is_none())
+            .unwrap_or(port)
+            .into();
         serde_yaml::to_string(&doc).map_err(|_| "无法创建运行副本".into())
     }
     pub fn load(p: &Path) -> Result<Self> {
@@ -223,6 +259,8 @@ impl Profile {
                 .or_else(|| old.map(|p| p.title.clone()))
                 .unwrap_or(title),
             yaml,
+            local_port: None,
+            overrides: old.and_then(|o| o.overrides.clone()),
             url,
             updated: now(),
             count,
@@ -279,4 +317,40 @@ mod tests {
             assert!(Profile::import(bad, None, None).is_err())
         }
     }
+}
+
+#[test]
+fn subscription_integration_when_requested() {
+    if std::env::var_os("KAZENLO_QA_LIVE").is_none() {
+        return;
+    }
+    let root = PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap());
+    let data = fs::read(root.join("Kazenlo/settings.json")).unwrap();
+    let settings: serde_json::Value = serde_json::from_slice(&data).unwrap();
+    let item = settings["profiles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["id"] == settings["activeProfileId"])
+        .unwrap();
+    let url = item["sourceUrl"].as_str().unwrap();
+    assert!(url.starts_with("https://"));
+    let first = Profile::import(url, None, None).unwrap();
+    assert!(first.count > 0);
+    let fresh = Profile::import(url, Some(&first), None).unwrap();
+    assert!(fresh.count > 0);
+    let file = new_path(&std::env::temp_dir()).unwrap();
+    fresh.save(&file).unwrap();
+    let saved = Profile::load(&file);
+    fs::remove_file(&file).unwrap();
+    let doc = saved.unwrap().runtime(17890).unwrap();
+    let dir = new_path(&std::env::temp_dir()).unwrap();
+    fs::create_dir(&dir).unwrap();
+    let result = crate::engine::Engine::check(&dir, &doc);
+    fs::remove_dir(&dir).unwrap();
+    result.unwrap();
+    println!(
+        "HTTPS import={} refresh={} DPAPI and kernel check passed",
+        first.count, fresh.count
+    );
 }

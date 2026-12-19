@@ -17,6 +17,7 @@ mod nodes {
 mod sysproxy;
 mod traffic;
 mod ui;
+mod upgrade;
 use app::Event;
 use slint::ComponentHandle;
 use std::{fs, path::PathBuf};
@@ -51,6 +52,55 @@ fn run() -> Result<(), String> {
         let _ = fs::remove_file(home.join(name));
     }
     let w = ui::Desktop::new().map_err(|e| e.to_string())?;
+    let weak_editor = w.as_weak();
+    w.on_rule_op(move |op, i, line| {
+        use slint::Model;
+        let Some(w) = weak_editor.upgrade() else {
+            return;
+        };
+        let model = w.get_rule_lines();
+        let i = i as usize;
+        if op == "change" {
+            if i < model.row_count() {
+                model.set_row_data(i, line);
+            }
+            return;
+        }
+        let mut rows: Vec<_> = model.iter().collect();
+        match op.as_str() {
+            "clear" => rows.clear(),
+            "add" => rows.insert(0, "DOMAIN,example.invalid,REJECT".into()),
+            "up" if i > 0 && i < rows.len() => rows.swap(i, i - 1),
+            "down" if i + 1 < rows.len() => rows.swap(i, i + 1),
+            "delete" if i < rows.len() => {
+                rows.remove(i);
+            }
+            "swap" if w.get_raw_mode() => {
+                rows = w
+                    .get_draft()
+                    .lines()
+                    .map(slint::SharedString::from)
+                    .collect();
+                w.set_raw_mode(false);
+            }
+            "save" | "swap" => {
+                let doc = rows
+                    .iter()
+                    .map(|r| r.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                if op == "save" {
+                    w.invoke_command(format!("ext:rules:{doc}").into());
+                } else {
+                    w.set_draft(doc.into());
+                    w.set_raw_mode(true);
+                }
+                return;
+            }
+            _ => return,
+        }
+        w.set_rule_lines(slint::ModelRc::new(slint::VecModel::from(rows)));
+    });
     let tray = ui::Tray::new().map_err(|e| e.to_string())?;
     let (tx, rx) = std::sync::mpsc::channel();
     let weak = w.as_weak();

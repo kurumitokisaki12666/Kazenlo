@@ -1,5 +1,7 @@
 #[path = "profiles.rs"]
 mod profiles;
+#[path = "tools.rs"]
+mod tools;
 use crate::{
     controller::Result,
     engine::{self, Engine},
@@ -23,7 +25,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Item(String, String, bool, String);
 impl Item {
     fn new(name: impl Into<String>, note: impl Into<String>) -> Self {
@@ -86,7 +88,13 @@ struct App {
     profile: Option<PathBuf>,
     profiles: Vec<crate::library::Summary>,
     retry: HashMap<PathBuf, u64>,
+    tool_view: String,
+    stats: Json,
+    rewrites: Json,
     checking: bool,
+    automatic: bool,
+    mask_hosts: bool,
+    next_check: u64,
     auto_start: bool,
     paused: Option<VecDeque<String>>,
     fetching: bool,
@@ -240,12 +248,13 @@ impl App {
                 rows = self.profile_rows();
             }
             3 => {
+                button = "编辑规则".into();
                 title = if running {
                     format!("已加载 {} 条规则 · 按配置顺序", self.rules.len())
                 } else {
                     "启动后查看分流规则".into()
                 };
-                return (title, button, std::mem::take(&mut self.rules));
+                return (title, button, self.rules.clone());
             }
             4 => {
                 if running {
@@ -270,7 +279,19 @@ impl App {
                 );
             }
             6 => {
-                title = "诊断与备份".into();
+                if self.tool_view != "home" {
+                    title = self.tools(&mut rows);
+                    return (title, "返回工具".into(), rows);
+                }
+                title = "工具与诊断".into();
+                for (name, action, note) in [
+                    ("流量统计", "stats", "策略与 24 小时"),
+                    ("IP 纯度", "purity", "6 个检测站点"),
+                    ("HTTP 重写", "rewrite", "管理规则"),
+                    ("从 Flutter 版导入当前订阅", "migrate", "重新拉取"),
+                ] {
+                    rows.push(Item::new(name, note).act(format!("ext:{action}"), false));
+                }
                 if self.active_file().is_ok() {
                     rows.push(
                         Item::new("备份当前订阅 · 仅本机当前 Windows 账户可用", "保存 .kzb")
@@ -323,10 +344,30 @@ impl App {
                     )
                     .act("startup", self.auto_start),
                 );
+                rows.push(
+                    Item::new(
+                        "隐藏连接目标与标题栏配置名",
+                        if self.mask_hosts {
+                            "已开启"
+                        } else {
+                            "关闭"
+                        },
+                    )
+                    .act("privacy", self.mask_hosts),
+                );
+                rows.push(Item::new("Kazenlo Rust", env!("CARGO_PKG_VERSION")));
+                rows.push(
+                    Item::new(
+                        "自动检查并下载 Windows 更新",
+                        if self.automatic { "每日" } else { "关闭" },
+                    )
+                    .act("auto-update", self.automatic),
+                );
+                rows.push(Item::new("更新目录", "打开").act("folder", false));
                 rows.push(Item::new("AvenRoute", engine::VERSION));
                 rows.push(
                     Item::new(
-                        "检查 GitHub 内核版本",
+                        "检查 Windows 客户端和随包内核",
                         if self.checking {
                             "检查中…"
                         } else {
@@ -336,7 +377,6 @@ impl App {
                     .act("check", false),
                 );
                 rows.push(Item::new("测速地址", &self.probe));
-                rows.push(Item::new("Kazenlo · Rust 预览", "Slint"));
             }
             _ => {}
         }
@@ -347,7 +387,9 @@ impl App {
             return;
         }
         let running = self.core.is_some();
-        let endpoint = if let Some(c) = &self.core {
+        let endpoint = if self.mask_hosts {
+            "隐私显示".to_owned()
+        } else if let Some(c) = &self.core {
             format!("{}   ·   Mixed {}", self.profile_name(), c.port)
         } else {
             self.profile_name()
@@ -355,7 +397,11 @@ impl App {
         let proxy = self.core.as_ref().is_some_and(|c| c.proxy);
         let tun = self.core.as_ref().is_some_and(|c| c.tun);
         let current = self.current().to_owned();
-        let mut list = self.members();
+        let mut list = if self.page == 0 {
+            self.members()
+        } else {
+            Vec::new()
+        };
         if let Some(i) = list.iter().position(|v| *v == current) {
             list.swap(0, i);
         }
@@ -491,6 +537,7 @@ impl App {
         }
         self.core = None;
         self.groups = Json::Null;
+        self.stats = Json::Null;
         self.group.clear();
         self.delays.clear();
         self.mode.clear();
@@ -507,6 +554,10 @@ impl App {
         self.mode = text(&c.ctl.get("/configs")?["mode"]).into();
         self.log(format!("内核已就绪 · PID {} · Mixed {}", c.pid(), c.port));
         self.core = Some(c);
+        if let Err(e) = self.restore_rewrite() {
+            self.stop()?;
+            return Err(e);
+        }
         self.after_change()
     }
     fn plot(&self) {
@@ -528,6 +579,17 @@ impl App {
             let code = c.exit_code();
             self.stop()?;
             return Err(format!("内核意外退出 · 退出码 {code}，已尝试恢复系统代理"));
+        }
+        if self.visible && self.page == 6 && self.tool_view == "stats" {
+            let next = c.ctl.get("/stats/policies")?;
+            if next["policies"] != self.stats["policies"]
+                || next["downloadTotal"] != self.stats["downloadTotal"]
+                || next["uploadTotal"] != self.stats["uploadTotal"]
+            {
+                self.stats = next;
+                self.present(true);
+            }
+            return Ok(());
         }
         if !self.visible || ![0, 4].contains(&self.page) {
             return Ok(());
@@ -554,7 +616,15 @@ impl App {
                         .filter(|s| !s.is_empty())
                         .unwrap_or(text(&m["destinationIP"]));
                     Item::new(
-                        format!("{}   {}", text(&m["network"]), host),
+                        format!(
+                            "{}   {}",
+                            text(&m["network"]),
+                            if self.mask_hosts {
+                                "••••••"
+                            } else {
+                                host
+                            }
+                        ),
                         format!(
                             "↓ {}   ↑ {}",
                             human(number(&v["download"])),
@@ -574,37 +644,44 @@ impl App {
         let tmp = self.dir.join("state.new");
         fs::write(
             &tmp,
-            json!({"profile":self.profile,"light":self.light,"glass":self.glass,"probe":self.probe,"start":self.auto_start}).to_string(),
+            json!({"profile":self.profile,"light":self.light,"glass":self.glass,"probe":self.probe,"start":self.auto_start,"mask_hosts":self.mask_hosts,"automatic":self.automatic,"next_check":self.next_check}).to_string(),
         )
         .and_then(|_| fs::rename(tmp, self.dir.join("state.json")))
         .map_err(|_| "保存设置失败".into())
     }
     fn command(&mut self, s: &str) -> Result<()> {
-        if let Some(id) = s.strip_prefix("page:") {
+        if let Some(cmd) = s.strip_prefix("ext:") {
+            self.extra(cmd)?;
+        } else if let Some(id) = s.strip_prefix("page:") {
             if self.core.is_some() && self.groups.is_null() {
                 self.refresh_groups()?;
             }
+            self.tool_view = "home".into();
             self.page = id.parse().unwrap_or(0);
             self.search.clear();
+        } else if s == "privacy" {
+            self.mask_hosts = !self.mask_hosts;
+            self.save()?;
+        } else if s == "folder" {
+            let dir = self.dir.join("updates");
+            fs::create_dir_all(&dir).map_err(|_| "无法创建目录")?;
+            let root = std::env::var_os("SystemRoot").ok_or("找不到系统目录")?;
+            std::process::Command::new(PathBuf::from(root).join("explorer.exe"))
+                .arg(dir)
+                .spawn()
+                .map_err(|_| "无法打开更新目录")?;
+        } else if s == "auto-update" {
+            self.automatic = !self.automatic;
+            self.next_check = 0;
+            self.save()?;
         } else if s == "check" && !self.checking {
-            self.checking = true;
             let send = self.send.clone();
+            let dir = self.dir.join("updates");
+            self.next_check = crate::library::now() + 86400;
+            self.save()?;
+            self.checking = true;
             thread::spawn(move || {
-                let v = crate::http::get(
-                    "https://api.github.com/repos/kurumitokisaki12666/AvenRoute/releases/latest",
-                    true,
-                    1024 * 1024,
-                )
-                .and_then(crate::http::Response::ok)
-                .ok()
-                .and_then(|b| serde_json::from_slice::<Json>(&b).ok())
-                .and_then(|v| v["tag_name"].as_str().map(str::to_owned))
-                .filter(|v| {
-                    v.len() < 48
-                        && v.bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || b".-+".contains(&c))
-                })
-                .ok_or_else(|| "无法获取 GitHub 版本".to_string());
+                let v = crate::upgrade::check(dir);
                 let _ = send.send(Event::UpdateInfo(v));
             });
         } else if s == "pause" {
@@ -637,6 +714,7 @@ impl App {
             let doc = self.read_profile()?;
             let _ = self.view.upgrade_in_event_loop(move |w| {
                 if w.get_page() == 2 {
+                    w.set_kind("yaml".into());
                     w.set_draft(doc.into());
                     w.set_editing(true);
                 }
@@ -694,6 +772,8 @@ impl App {
             match self.page {
                 1 if self.pending > 0 => self.clear_test(),
                 1 => self.test()?,
+                3 => self.extra("rules")?,
+                6 => self.tool_view = "home".into(),
                 4 => return self.command("close-all"),
                 5 => {
                     self.paused = None;
@@ -745,7 +825,18 @@ impl App {
             c.ctl.call("PATCH", "/configs", json!({"mode":m}))?;
             self.mode = text(&c.ctl.get("/configs")?["mode"]).to_owned();
         }
+        if self.page == 6 {
+            if self.tool_view == "rewrite" {
+                self.rewrites = self.rewrite_config()?;
+            }
+            if matches!(self.tool_view.as_str(), "stats" | "confirm")
+                && let Some(c) = &self.core
+            {
+                self.stats = c.ctl.get("/stats/policies")?;
+            }
+        }
         if self.page == 3
+            && !s.starts_with("find:")
             && let Some(c) = &self.core
         {
             let res = c.ctl.get("/rules")?;
@@ -781,7 +872,13 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
         .unwrap_or_default();
     let mut app = App {
         profiles: crate::library::scan(&dir),
+        tool_view: "home".into(),
+        stats: Json::Null,
+        rewrites: Json::Null,
         checking: false,
+        mask_hosts: saved["mask_hosts"].as_bool().unwrap_or(false),
+        automatic: saved["automatic"].as_bool().unwrap_or(false),
+        next_check: saved["next_check"].as_u64().unwrap_or(0),
         auto_start: saved["start"].as_bool().unwrap_or(false),
         paused: None,
         fetching: false,
@@ -861,11 +958,9 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
             }
             Ok(Event::UpdateInfo(v)) => {
                 app.checking = false;
-                v.map(|tag| {
-                    app.notice = format!(
-                        "GitHub 发行版 {tag} · 本机固定使用随包内核 {}",
-                        engine::VERSION
-                    )
+                v.map(|message| {
+                    app.log(message.clone());
+                    app.notice = message
                 })
             }
             Ok(Event::Downloaded(f, u, r)) => app.finish_download(f, u, *r),
@@ -878,6 +973,8 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                     app.rules = Vec::new();
                     app.connections = Vec::new();
                     app.groups = Json::Null;
+                    app.stats = Json::Null;
+                    app.rewrites = Json::Null;
                     app.clear_test();
                     // A single trim after dropping models, never an idle polling loop.
                     unsafe {
@@ -914,8 +1011,12 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                     app.present(true);
                 }
                 let previous = app.fetching;
-                app.due();
                 let mut dirty = false;
+                app.due();
+                if app.automatic && !app.checking && crate::library::now() >= app.next_check {
+                    let _ = app.command("check");
+                    dirty = true;
+                }
                 while let Some(event) = app.core.as_ref().and_then(|c| c.events.try_recv().ok()) {
                     app.log(event);
                     dirty |= app.page == 5 && app.paused.is_none();

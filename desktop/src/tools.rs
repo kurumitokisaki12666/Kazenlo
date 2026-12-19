@@ -1,0 +1,410 @@
+use super::*;
+use crate::library::{self, Profile};
+
+const SITES: [(&str, &str); 6] = [
+    ("IPPure · 纯净度", "https://ippure.com/"),
+    ("Ping0 · 风险与网络类型", "https://ping0.cc/"),
+    ("Scamalytics · 欺诈风险", "https://scamalytics.com/ip"),
+    ("IPCheck.ing · 泄漏检测", "https://ipcheck.ing/"),
+    ("Sukka · 分流对照", "https://ip.skk.moe/"),
+    ("BrowserLeaks · 浏览器泄漏", "https://browserleaks.com/ip"),
+];
+
+fn rules(doc: &str) -> Result<Vec<String>> {
+    let mut yaml: serde_yaml::Value = serde_yaml::from_str(doc).map_err(|_| "配置格式无效")?;
+    yaml.apply_merge().map_err(|_| "配置合并失败")?;
+    if yaml["rules"].is_null() {
+        return Ok(vec![]);
+    }
+    serde_yaml::from_value(yaml["rules"].clone())
+        .map_err(|_| "存在复杂规则，请使用 YAML 编辑副本".into())
+}
+fn check_rule(line: &str) -> Result<()> {
+    if line.contains(['\n', '\r', '\0']) || line.len() > 4096 {
+        return Err("规则长度或字符无效".into());
+    }
+    let parts: Vec<_> = line.split(',').map(str::trim).collect();
+    let catch = matches!(parts[0], "MATCH" | "FINAL");
+    if parts.len() < if catch { 2 } else { 3 } || parts.contains(&"") || (catch && parts.len() != 2)
+    {
+        return Err("请填写 匹配方式,匹配值,动作 或 MATCH,动作".into());
+    }
+    Ok(())
+}
+impl App {
+    pub(super) fn open_editor(&self, kind: &'static str, data: String) {
+        let page = self.page;
+        let _ = self.view.upgrade_in_event_loop(move |w| {
+            if w.get_page() == page {
+                w.set_kind(kind.into());
+                if kind == "rules" {
+                    w.set_raw_mode(false);
+                    w.set_rule_lines(ModelRc::new(slint::VecModel::from(
+                        data.lines()
+                            .map(slint::SharedString::from)
+                            .collect::<Vec<_>>(),
+                    )));
+                }
+                w.set_draft(data.into());
+                w.set_editing(true);
+            }
+        });
+    }
+    fn close_editor(&self) {
+        let _ = self.view.upgrade_in_event_loop(|w| {
+            w.set_editing(false);
+            w.set_draft("".into());
+            w.set_kind("".into());
+            w.set_rule_lines(Default::default());
+        });
+    }
+    pub(super) fn save_rules(&mut self, override_rules: Option<Vec<String>>) -> Result<()> {
+        if self.fetching {
+            return Err("请等待订阅更新完成".into());
+        }
+        if let Some(items) = &override_rules {
+            if items.is_empty() {
+                return Err("规则为空，未应用".into());
+            }
+            for line in items {
+                check_rule(line)?;
+            }
+            if items
+                .iter()
+                .rev()
+                .skip(1)
+                .any(|s| matches!(s.split(',').next().map(str::trim), Some("MATCH" | "FINAL")))
+            {
+                return Err("兜底规则必须放在最后".into());
+            }
+        }
+        let managed = self.active_file().ok();
+        let mut profile = if let Some(file) = &managed {
+            Profile::load(file)?
+        } else {
+            let mut p = Profile::import(&self.read_profile()?, None, Some("本地规则副本".into()))?;
+            p.url = None;
+            let source: serde_yaml::Value =
+                serde_yaml::from_str(&p.yaml).map_err(|_| "YAML 无效")?;
+            p.local_port = source["mixed-port"]
+                .as_u64()
+                .and_then(|v| u16::try_from(v).ok())
+                .or_else(|| source["mixed-port"].as_str().and_then(|s| s.parse().ok()))
+                .filter(|v| *v != 0);
+            p
+        };
+        profile.overrides = override_rules;
+        let next = profile.runtime(17890)?;
+        Engine::check(&self.dir, &next)?;
+        if let Some(file) = managed {
+            self.finish_download(file, false, Ok(profile))?;
+        } else {
+            let file = library::new_path(&self.dir)?;
+            profile.save(&file)?;
+            self.upsert(profile.summary(file.clone()));
+            if let Err(e) = self.change_profile(Some(file.clone())) {
+                if self.profile.as_ref() != Some(&file) && fs::remove_file(&file).is_ok() {
+                    self.profiles.retain(|entry| entry.file != file);
+                }
+                return Err(e);
+            }
+        }
+        self.close_editor();
+        self.notice = if self.core.is_some() {
+            "规则已保存并加载"
+        } else {
+            "已保存至配置，下次启动生效"
+        }
+        .into();
+        Ok(())
+    }
+    pub(super) fn restore_rewrite(&self) -> Result<()> {
+        let file = self.dir.join("http.rules");
+        if file.exists()
+            && let Some(c) = &self.core
+        {
+            let value = self.rewrite_config()?;
+            c.ctl.call("PUT", "/rewrite", value)?;
+        }
+        Ok(())
+    }
+    pub(super) fn rewrite_config(&self) -> Result<Json> {
+        let file = self.dir.join("http.rules");
+        if !file.exists() {
+            return Ok(
+                json!({"enabled":false,"url_rewrites":[],"map_locals":[],"header_rewrites":[]}),
+            );
+        }
+        let raw = fs::read(file).map_err(|_| "无法读取重写配置")?;
+        serde_json::from_slice(&library::crypt(&raw, false)?).map_err(|_| "重写配置已损坏".into())
+    }
+    fn set_rewrite(&mut self, v: Json) -> Result<()> {
+        if !v["enabled"].is_boolean() {
+            return Err("enabled 必须是布尔值".into());
+        }
+        let c = self.core.as_ref().ok_or("启动后才能校验并应用重写")?;
+        let old = c.ctl.get("/rewrite")?;
+        let data = serde_json::to_vec(&v).map_err(|_| "重写配置格式错误")?;
+        if data.len() > 60000 {
+            return Err("重写配置超过 60 KB".into());
+        }
+        let data = library::crypt(&data, true)?;
+        let tmp = self.dir.join("http.pending");
+        fs::write(&tmp, data).map_err(|_| "无法暂存重写配置")?;
+        if c.ctl.call("PUT", "/rewrite", v).is_err() {
+            let _ = fs::remove_file(tmp);
+            return Err("重写校验失败，请核对正则、响应头和动作。仅支持明文 HTTP".into());
+        }
+        if fs::rename(tmp, self.dir.join("http.rules")).is_err() {
+            c.ctl.call("PUT", "/rewrite", old)?;
+            return Err("保存失败，已撤销修改".into());
+        }
+        self.close_editor();
+        self.notice = "已更新本机 HTTP 重写".into();
+        Ok(())
+    }
+    pub(super) fn tools(&self, items: &mut Vec<Item>) -> String {
+        match self.tool_view.as_str() {
+            "stats" | "confirm" => {
+                if self.core.is_none() {
+                    return "请先启动内核".into();
+                }
+                items.push(
+                    Item::new(
+                        "按策略统计 · 近 24 小时",
+                        if self.tool_view == "confirm" {
+                            "确认清零"
+                        } else {
+                            "清零"
+                        },
+                    )
+                    .act("ext:reset", false),
+                );
+                let mut hourly = [0u64; 24];
+                for s in self.stats["policies"].as_array().into_iter().flatten() {
+                    for (n, b) in hourly
+                        .iter_mut()
+                        .zip(s["hourly"].as_array().into_iter().flatten())
+                    {
+                        *n = n.saturating_add(number(b));
+                    }
+                    items.push(Item::new(
+                        text(&s["name"]),
+                        format!(
+                            "↓ {}   ↑ {}",
+                            human(number(&s["download"])),
+                            human(number(&s["upload"]))
+                        ),
+                    ));
+                    items.push(Item::new(
+                        format!("{} 次连接", number(&s["connections"])),
+                        format!(
+                            "峰值 ↓ {}/s ↑ {}/s",
+                            human(number(&s["peakDown"])),
+                            human(number(&s["peakUp"]))
+                        ),
+                    ));
+                }
+                for (h, n) in hourly.iter().rev().enumerate() {
+                    items.push(Item::new(
+                        if h == 0 {
+                            "本小时".into()
+                        } else {
+                            format!("{h} 小时前")
+                        },
+                        human(*n),
+                    ));
+                }
+                format!(
+                    "策略累计   ↓ {}    ↑ {}",
+                    human(number(&self.stats["downloadTotal"])),
+                    human(number(&self.stats["uploadTotal"]))
+                )
+            }
+            "purity" => {
+                for (i, (name, _)) in SITES.iter().enumerate() {
+                    items
+                        .push(Item::new(*name, "浏览器打开 ↗").act(format!("ext:site:{i}"), false));
+                }
+                "第三方检测可见浏览器出口 IP · 走系统网络或 TUN".into()
+            }
+            "rewrite" => {
+                let v = &self.rewrites;
+                items.push(
+                    Item::new(
+                        "明文 HTTP 重写",
+                        if v["enabled"] == true {
+                            "已开启"
+                        } else {
+                            "已关闭"
+                        },
+                    )
+                    .act("ext:toggle", v["enabled"] == true),
+                );
+                items.push(Item::new("编辑重写配置 · YAML", "编辑").act("ext:edit", false));
+                for (key, title) in [
+                    ("map_locals", "本地响应"),
+                    ("url_rewrites", "重定向 / 拒绝"),
+                    ("header_rewrites", "请求头"),
+                ] {
+                    items.push(Item::new(title, "添加示例").act(format!("ext:new:{key}"), false));
+                    for (i, rule) in v[key].as_array().into_iter().flatten().enumerate() {
+                        items.push(
+                            Item::new(
+                                format!("{} · {}", i + 1, text(&rule["id"])),
+                                if rule["enabled"] == false {
+                                    "已停用"
+                                } else {
+                                    "已启用"
+                                },
+                            )
+                            .act(format!("ext:enable:{key}:{i}"), rule["enabled"] != false),
+                        );
+                    }
+                }
+                "Mixed 明文 HTTP 首个请求 · 不解密 HTTPS".into()
+            }
+            _ => String::new(),
+        }
+    }
+    pub(super) fn extra(&mut self, cmd: &str) -> Result<()> {
+        match cmd {
+            "rules" => {
+                let current = rules(&self.read_profile()?)?;
+                self.open_editor("rules", current.join("\n"));
+            }
+            "original" => self.save_rules(None)?,
+            "toggle" => {
+                let mut v = self.rewrites.clone();
+                v["enabled"] = json!(v["enabled"] != true);
+                self.set_rewrite(v)?;
+            }
+            "edit" => self.open_rewrites(self.rewrites.clone())?,
+            "reset" => {
+                if self.tool_view == "confirm" {
+                    self.core.as_ref().ok_or("内核已停止")?.ctl.call(
+                        "DELETE",
+                        "/stats/policies",
+                        Json::Null,
+                    )?;
+                    self.tool_view = "stats".into();
+                } else {
+                    self.tool_view = "confirm".into();
+                }
+            }
+            "stats" | "purity" | "rewrite" | "home" => self.tool_view = cmd.into(),
+            "migrate" => {
+                let settings = self
+                    .dir
+                    .parent()
+                    .ok_or("无法定位旧版目录")?
+                    .join("Kazenlo/settings.json");
+                let saved: Json =
+                    serde_json::from_slice(&fs::read(settings).map_err(|_| "未找到旧版设置")?)
+                        .map_err(|_| "旧设置无效")?;
+                let current = saved["profiles"]
+                    .as_array()
+                    .and_then(|a| a.iter().find(|p| p["id"] == saved["activeProfileId"]))
+                    .ok_or("未找到当前订阅")?;
+                let url = text(&current["sourceUrl"]);
+                let source = if url.starts_with("https://") {
+                    url
+                } else {
+                    text(&current["text"])
+                };
+                self.launch_download(source.into(), None, Some("旧版当前配置".into()))?;
+            }
+            _ => {
+                if let Some(id) = cmd.strip_prefix("site:") {
+                    let (_, url) = SITES
+                        .get(id.parse::<usize>().map_err(|_| "站点无效")?)
+                        .ok_or("站点无效")?;
+                    let url: Vec<u16> = url.encode_utf16().chain([0]).collect();
+                    let rc = unsafe {
+                        windows_sys::Win32::UI::Shell::ShellExecuteW(
+                            std::ptr::null_mut(),
+                            std::ptr::null(),
+                            url.as_ptr(),
+                            std::ptr::null(),
+                            std::ptr::null(),
+                            1,
+                        )
+                    };
+                    if rc as usize <= 32 {
+                        return Err("无法启动浏览器".into());
+                    }
+                } else if let Some(v) = cmd.strip_prefix("save:") {
+                    self.set_rewrite(serde_yaml::from_str(v).map_err(|_| "重写 YAML 无效")?)?;
+                } else if let Some(v) = cmd.strip_prefix("rules:") {
+                    self.save_rules(Some(
+                        v.lines()
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .map(str::to_string)
+                            .collect(),
+                    ))?;
+                } else if let Some(v) = cmd.strip_prefix("enable:") {
+                    let (key, i) = v.split_once(':').ok_or("规则无效")?;
+                    let mut cfg = self.rewrites.clone();
+                    let row = cfg
+                        .get_mut(key)
+                        .and_then(|a| a.get_mut(i.parse::<usize>().ok()?))
+                        .ok_or("规则不存在")?;
+                    row["enabled"] = json!(row["enabled"] == false);
+                    self.set_rewrite(cfg)?;
+                } else if let Some(key) = cmd.strip_prefix("new:") {
+                    let mut cfg = self.rewrites.clone();
+                    let mut row = match key {
+                        "map_locals" => {
+                            json!({"status":200,"body":"OK","content_type":"text/plain"})
+                        }
+                        "header_rewrites" => {
+                            json!({"header":"X-Example","value":"test","scope":"request","action":"set"})
+                        }
+                        "url_rewrites" => json!({"replacement":"","mode":"reject"}),
+                        _ => return Err("类型无效".into()),
+                    };
+                    row["pattern"] = json!("^http://example[.]invalid/");
+                    row["id"] = json!(format!("rule-{}", library::now()));
+                    row["enabled"] = json!(true);
+                    if cfg[key].is_null() {
+                        cfg[key] = json!([]);
+                    }
+                    cfg[key].as_array_mut().ok_or("重写列表无效")?.push(row);
+                    self.open_rewrites(cfg)?;
+                } else if let Some(host) = cmd.strip_prefix("diagnose:") {
+                    let q = url::form_urlencoded::byte_serialize(host.trim().as_bytes())
+                        .collect::<String>();
+                    let v = self
+                        .core
+                        .as_ref()
+                        .ok_or("请启动内核")?
+                        .ctl
+                        .get(&format!("/rules/diagnose?host={q}&port=443&network=tcp"))?;
+                    self.notice = format!(
+                        "TCP 443 · 规则 {} → {}",
+                        number(&v["index"]),
+                        text(&v["target"])
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+    fn open_rewrites(&self, cfg: Json) -> Result<()> {
+        self.open_editor(
+            "rewrite",
+            serde_yaml::to_string(&cfg).map_err(|_| "无法编辑重写")?,
+        );
+        Ok(())
+    }
+}
+#[test]
+fn ordered_rules() {
+    assert!(check_rule("DOMAIN,example.invalid,REJECT").is_ok());
+    assert!(check_rule("MATCH,").is_err());
+    assert_eq!(
+        rules("rules: ['DOMAIN,x,DIRECT','MATCH,REJECT']").unwrap(),
+        ["DOMAIN,x,DIRECT", "MATCH,REJECT"]
+    );
+}

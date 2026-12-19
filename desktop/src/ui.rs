@@ -138,6 +138,10 @@ export component Desktop inherits Window {
     in property<bool> paused;
     in-out property<bool> editing;
     in-out property<string> draft;
+    in-out property<string> kind;
+    in property<[string]> rule-lines;
+    in-out property<bool> raw-mode;
+    callback rule-op(string,int,string);
     in property<bool> sorted;
     in property<bool> managed;
     in property<bool> remote;
@@ -270,10 +274,25 @@ export component Desktop inherits Window {
         }
         if root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
-            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:"本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
-            TextEdit{x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;text<=>root.draft;font-family:"Consolas";font-size:14px;}
-            Button{x:parent.width - 288px;y:parent.height - 52px;width:96px;caption:"取消";enabled:!root.fetching;invoke=>{root.draft="";root.editing=false;}}
-            Button{x:parent.width - 180px;y:parent.height - 52px;width:162px;primary:true;caption:root.fetching ? "校验中" : "校验并另存";enabled:!root.fetching;invoke=>{root.command("draft:"+root.draft);}}
+            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 仅明文 HTTP，正则匹配完整网址，保存后立即生效" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
+            if root.kind=="rules" && !root.raw-mode: ListView{
+                x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;
+                for line[i] in root.rule-lines: Rectangle {
+                    height:48px;
+                    Label{x:0px;width:40px;height:100%;font-size:12px;text:i+1;}
+                    Field{x:40px;y:4px;width:parent.width - 192px;value:line;prompt:"DOMAIN,example.invalid,DIRECT";
+                        changed(s)=>{root.rule-op("change",i,s);}}
+                    Button{x:parent.width - 146px;y:5px;width:38px;caption:"↑";enabled:i>0;invoke=>{root.rule-op("up",i,"");}}
+                    Button{x:parent.width - 102px;y:5px;width:38px;caption:"↓";enabled:i+1<root.rule-lines.length;invoke=>{root.rule-op("down",i,"");}}
+                    Button{x:parent.width - 58px;y:5px;width:58px;caption:"删除";invoke=>{root.rule-op("delete",i,"");}}
+                }
+            }
+            if root.kind!="rules" || root.raw-mode: TextEdit{x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;text<=>root.draft;font-family:"Consolas";font-size:14px;}
+            if root.kind=="rules": Button{x:14px;y:parent.height - 52px;width:60px;caption:root.raw-mode ? "表格" : "原文";invoke=>{root.rule-op("swap",0,"");}}
+            if root.kind=="rules" && !root.raw-mode: Button{x:79px;y:parent.height - 52px;width:60px;caption:"添加";invoke=>{root.rule-op("add",0,"");}}
+            if root.kind=="rules" && root.managed: Button{x:144px;y:parent.height - 52px;width:112px;caption:"恢复原规则";invoke=>{root.command("ext:original");}}
+            Button{x:parent.width - 288px;y:parent.height - 52px;width:96px;caption:"取消";enabled:!root.fetching;invoke=>{root.draft="";root.editing=false;root.rule-op("clear",0,"");}}
+            Button{x:parent.width - 180px;y:parent.height - 52px;width:162px;primary:true;caption:root.fetching ? "校验中" : root.kind=="yaml" ? "校验并另存" : "校验并应用";enabled:!root.fetching;invoke=>{if root.kind=="rules" && !root.raw-mode{root.rule-op("save",0,"");}else{root.command((root.kind=="rules" ? "ext:rules:" : root.kind=="rewrite" ? "ext:save:" : "draft:")+root.draft);}}}
         }
         if root.page!=0 && !root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
@@ -303,10 +322,11 @@ export component Desktop inherits Window {
             }
             if root.page==1 || root.page==3 || root.page==4 || root.page==5: Rectangle {
                 x:18px;y:60px;height:40px;width:parent.width - 36px;
-                Field {x:0;width:parent.width - (root.page==1 ? 122px : root.page==5 ? 194px : 0px);prompt:"搜索";value<=>root.input;
+                Field {x:0;width:parent.width - (root.page==1 || root.page==3 ? 122px : root.page==5 ? 194px : 0px);prompt:root.page==3 ? "搜索规则或输入域名进行诊断" : "搜索";value<=>root.input;
                     changed(s)=>{root.command("find:"+s);}}
                 if root.page==5: Button {x:parent.width - 184px;width:88px;caption:root.paused ? "继续" : "暂停";invoke=>{root.command("pause");}}
                 if root.page==5: Button {x:parent.width - 88px;width:88px;caption:"复制";invoke=>{root.command("copy-log");}}
+                if root.page==3: Button {x:parent.width - 110px;width:110px;caption:"诊断";enabled:root.ready && root.input!="";invoke=>{root.command("ext:diagnose:"+root.input);}}
                 if root.page==1: Button {x:parent.width - 110px;width:110px;caption:root.sorted ? "恢复顺序" : "延迟排序";invoke=>{root.command("sort");}}
             }
             ListView {

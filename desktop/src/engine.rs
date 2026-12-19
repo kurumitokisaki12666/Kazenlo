@@ -19,7 +19,7 @@ use std::{
 };
 use windows_sys::Win32::System::JobObjects::*;
 
-pub const VERSION: &str = "0.3.6+win.064";
+pub const VERSION: &str = "0.3.7+win.065";
 pub const SAMPLE: &str = "mixed-port: 17890\nmode: rule\nrules:\n  - MATCH,DIRECT\n";
 
 pub fn snapshot(source: &str, api: &Controller) -> Result<(String, u16)> {
@@ -158,7 +158,7 @@ impl Engine {
         let pins = [
             verify(
                 &exe,
-                "cd959770fdb9adf1d550cf219c0f34a735507cf17f5ef5db796ed8bb16fc591c",
+                "f93fd4412f5328b3c62896f4224f66119bc701e1b6bbdc592418b9d9736ff58b",
             )?,
             verify(
                 &exe.with_file_name("wintun.dll"),
@@ -176,16 +176,58 @@ impl Engine {
         let (config, _) = snapshot(source, &ctl)?;
         let path = home.join("validate.yaml");
         fs::write(&path, config).map_err(|_| "无法写入校验副本")?;
-        let status = Command::new(&exe)
-            .args(["--check", "--offline", "--check-timeout", "10"])
-            .arg(&path)
-            .current_dir(exe.parent().unwrap())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .creation_flags(0x08000000)
-            .status();
+        let validate = |offline: bool| {
+            let mut child = Command::new(&exe);
+            child.arg("--check");
+            if offline {
+                child.arg("--offline");
+            }
+            child
+                .args(["--check-timeout", "20"])
+                .arg(&path)
+                .current_dir(exe.parent().unwrap())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .creation_flags(0x08000000)
+                .output()
+        };
+        let mut status = validate(true);
+        // A clean installation has no provider cache. Validate the real providers
+        // without persisting check-only downloads. Never ignore the second result.
+        if status.as_ref().is_ok_and(|s| {
+            let diagnostic = String::from_utf8_lossy(&s.stderr);
+            !s.status.success()
+                && (diagnostic.contains("no usable entries from")
+                    || (diagnostic.contains("offline:")
+                        && diagnostic.contains("requires a valid local file or cache")))
+        }) {
+            status = validate(false);
+        }
         let _ = fs::remove_file(path);
-        if status.is_ok_and(|s| s.success()) {
+        if let Ok(out) = &status
+            && !out.status.success()
+        {
+            let errors = String::from_utf8_lossy(&out.stderr);
+            let errors = errors.lines().last().unwrap_or_default();
+            for (key, msg) in [
+                (
+                    "no usable entries from",
+                    "提供器未返回可用规则或节点，请检查网络和缓存",
+                ),
+                ("provider", "提供器加载失败，检查网络和本地缓存"),
+                ("reserved outbound", "节点名称占用了保留名称"),
+                ("timeout", "提供器校验超时，请稍后重试"),
+                ("invalid authentication", "入口认证格式无效"),
+                ("unknown outbound", "分流目标不存在"),
+                ("empty outbound", "节点名称为空"),
+                ("invalid bind", "监听地址无效"),
+            ] {
+                if errors.contains(key) {
+                    return Err(msg.into());
+                }
+            }
+        }
+        if status.is_ok_and(|s| s.status.success()) {
             Ok(())
         } else {
             Err("内核校验失败，检查节点、认证和分流规则。原配置未更改。".into())
