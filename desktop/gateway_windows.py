@@ -38,6 +38,8 @@ def test(exe,d,origin):
         c=http.client.HTTPConnection('127.0.0.1',mixed,timeout=3)
         c.request('GET',f'http://127.0.0.1:{origin}/{path}',headers={'X-QA':'old'})
         r=c.getresponse()
+        if path=="script":
+            assert r.getheader("X-Hook")=="accepted"
         ret=(r.status,r.read(),r.getheader('Location'))
         c.close()
         return ret
@@ -61,7 +63,15 @@ def test(exe,d,origin):
                                  dict(id="redirect",pattern="/next$",mode="307",replacement="/new")],
                    header_rewrites=[dict(id="header",pattern="/header$",header="X-QA",value="new")])
         rules['url_rewrites'][1].update(pattern="^http://.*/next$",replacement="https://example.invalid/new")
+        rules['scripts']=[dict(id='a',name='req',enabled=True,pattern='/script$',hook_type='http-request',script='if method=GET set X-QA: scripted'),
+                          dict(id='b',name='res',enabled=True,pattern='/script$',hook_type='http-response',script='if status=200 set X-Hook: accepted')]
         query("PUT","/rewrite",rules,204)
+        assert get("script")[:2]==(200,b"scripted")
+        bad=json.loads(json.dumps(rules))
+        bad["scripts"][0]["script"]="set Content-Length: 11"
+        query("PUT","/rewrite",bad,400)
+        assert get("script")[:2]==(200,b"scripted")
+        print("PASS request + response scripts and invalid script rollback")
         assert get('local')[:2]==(200,b'local')
         assert get('deny')[0]==403
         assert get('next')==(307,b'','https://example.invalid/new')

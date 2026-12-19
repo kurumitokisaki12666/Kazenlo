@@ -8,10 +8,16 @@ mod flags;
 mod http {
     include!("../../native/src/http.rs");
 }
+mod history;
 mod library;
+mod login;
+mod prefs;
 mod nodes {
     include!("../../native/src/nodes.rs");
 }
+mod kernel;
+#[path = "../../native/src/update.rs"]
+mod kernel_fetch;
 #[allow(dead_code)]
 #[path = "../../native/src/sysproxy.rs"]
 mod sysproxy;
@@ -172,7 +178,12 @@ fn run() -> Result<(), String> {
     let sender = tx.clone();
     let weak = w.as_weak();
     let worker = std::thread::spawn(move || app::run(weak, home, sender, rx));
-    let result = w.run();
+    let result = if std::env::args_os().any(|s| s == "--silent") {
+        let _ = tx.send(Event::Visible(false));
+        slint::run_event_loop_until_quit()
+    } else {
+        w.run()
+    };
     let _ = tx.send(Event::Quit);
     worker.join().map_err(|_| "后台任务异常退出")?;
     result.map_err(|e| e.to_string())

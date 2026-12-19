@@ -44,7 +44,7 @@ impl Controller {
         } else if path.starts_with("/configs?") {
             40
         } else if path.contains("/delay?") {
-            7
+            17
         } else {
             3
         };
@@ -119,9 +119,9 @@ impl Controller {
         )?;
         Ok(())
     }
-    pub fn delay(&self, name: &str, url: &str) -> Result<u64> {
+    pub fn delay(&self, name: &str, url: &str, timeout: u32) -> Result<u64> {
         let path = format!(
-            "/proxies/{}/delay?url={}&timeout=5000",
+            "/proxies/{}/delay?url={}&timeout={timeout}",
             encode(name),
             encode(url)
         );

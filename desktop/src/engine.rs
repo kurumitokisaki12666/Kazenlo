@@ -19,10 +19,17 @@ use std::{
 };
 use windows_sys::Win32::System::JobObjects::*;
 
-pub const VERSION: &str = "0.3.7+win.065";
+pub const VERSION: &str = "0.3.8+win.066";
 pub const SAMPLE: &str = "mixed-port: 17890\nmode: rule\nrules:\n  - MATCH,DIRECT\n";
 
 pub fn snapshot(source: &str, api: &Controller) -> Result<(String, u16)> {
+    configured(source, api, &crate::prefs::Prefs::default())
+}
+pub fn configured(
+    source: &str,
+    api: &Controller,
+    prefs: &crate::prefs::Prefs,
+) -> Result<(String, u16)> {
     let mut doc: Value = serde_yaml::from_str(source).map_err(|e| match e.location() {
         Some(l) => format!("YAML 格式错误，第 {} 行第 {} 列", l.line(), l.column()),
         None => "无法解析 YAML".into(),
@@ -43,6 +50,7 @@ pub fn snapshot(source: &str, api: &Controller) -> Result<(String, u16)> {
     {
         return Err("没有找到代理配置或入口".into());
     }
+    prefs.apply(root)?;
     let port = match root.get("mixed-port") {
         Some(Value::Number(n)) => n
             .as_u64()
@@ -57,8 +65,16 @@ pub fn snapshot(source: &str, api: &Controller) -> Result<(String, u16)> {
         root.remove(key);
     }
     root.insert("mixed-port".into(), port.into());
-    root.insert("allow-lan".into(), false.into());
-    root.insert("bind-address".into(), "127.0.0.1".into());
+    root.insert("allow-lan".into(), prefs.allow_lan.into());
+    root.insert(
+        "bind-address".into(),
+        (if prefs.allow_lan {
+            "0.0.0.0"
+        } else {
+            "127.0.0.1"
+        })
+        .into(),
+    );
     root.insert("external-controller".into(), api.address.to_string().into());
     root.insert("secret".into(), api.token.clone().into());
     if doc["tun"].is_null() {
@@ -104,7 +120,7 @@ fn job() -> Result<OwnedHandle> {
     }
 }
 
-fn verify(path: &Path, expected: &str) -> Result<fs::File> {
+pub(crate) fn verify(path: &Path, expected: &str) -> Result<fs::File> {
     use sha2::{Digest, Sha256};
     use std::os::windows::fs::OpenOptionsExt;
     let mut f = fs::OpenOptions::new()
@@ -121,12 +137,15 @@ fn verify(path: &Path, expected: &str) -> Result<fs::File> {
 }
 pub struct Engine {
     _pins: [fs::File; 2],
+    pub version: String,
     child: Child,
     pub events: std::sync::mpsc::Receiver<&'static str>,
     _job: OwnedHandle,
     pub ctl: Controller,
     pub port: u16,
     pub proxy: bool,
+    pub prefs: crate::prefs::Prefs,
+    guard_at: std::time::Instant,
     pub tun: bool,
     pub authenticated: bool,
     auto_route: bool,
@@ -148,7 +167,14 @@ impl Engine {
             .map(|v| v.to_string())
             .unwrap_or_else(|| "未知".into())
     }
-    fn files() -> Result<(PathBuf, [fs::File; 2])> {
+    fn files(home: &Path) -> Result<(PathBuf, [fs::File; 2], String)> {
+        if let Some(pair) = crate::kernel::selected(home, VERSION)? {
+            let pins = [
+                verify(&pair.file, &pair.exe)?,
+                verify(&pair.file.with_file_name("wintun.dll"), &pair.dll)?,
+            ];
+            return Ok((pair.file, pins, pair.version));
+        }
         let exe = std::env::current_exe()
             .map_err(|_| "找不到程序路径")?
             .with_file_name("AvenRoute.exe");
@@ -158,22 +184,22 @@ impl Engine {
         let pins = [
             verify(
                 &exe,
-                "f93fd4412f5328b3c62896f4224f66119bc701e1b6bbdc592418b9d9736ff58b",
+                "11b957132ed470e467f379f4fcd7f12f2f4eead26c4b4f856e3b5f70c05dfe33",
             )?,
             verify(
                 &exe.with_file_name("wintun.dll"),
                 "e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce",
             )?,
         ];
-        Ok((exe, pins))
+        Ok((exe, pins, VERSION.to_owned()))
     }
     pub fn check(home: &Path, source: &str) -> Result<()> {
-        let (exe, _pins) = Self::files()?;
+        let (exe, _pins, _) = Self::files(home)?;
         let ctl = Controller {
             address: "127.0.0.1:1".parse().unwrap(),
             token: "check".into(),
         };
-        let (config, _) = snapshot(source, &ctl)?;
+        let (config, _) = configured(source, &ctl, &crate::prefs::Prefs::read(home)?)?;
         let path = home.join("validate.yaml");
         fs::write(&path, config).map_err(|_| "无法写入校验副本")?;
         let validate = |offline: bool| {
@@ -234,7 +260,7 @@ impl Engine {
         }
     }
     pub fn reload(&mut self, source: &str) -> Result<()> {
-        let (config, port) = snapshot(source, &self.ctl)?;
+        let (config, port) = configured(source, &self.ctl, &self.prefs)?;
         if port != self.port {
             return Err("Mixed 入口不同，请先停止再应用".into());
         }
@@ -257,7 +283,7 @@ impl Engine {
         Ok(())
     }
     pub fn start(home: &Path, source: &str) -> Result<Self> {
-        let (exe, pins) = Self::files()?;
+        let (exe, pins, version) = Self::files(home)?;
         let listener = TcpListener::bind("127.0.0.1:0").map_err(|_| "无法分配控制端口")?;
         let mut key = [0u8; 32];
         getrandom::fill(&mut key).map_err(|_| "无法生成会话凭证")?;
@@ -265,7 +291,13 @@ impl Engine {
             address: listener.local_addr().map_err(|_| "无可用控制端口")?,
             token: key.iter().map(|v| format!("{v:02x}")).collect(),
         };
-        let (config, port) = snapshot(source, &ctl)?;
+        let prefs = crate::prefs::Prefs::read(home)?;
+        let host = if prefs.allow_lan {
+            "0.0.0.0"
+        } else {
+            "127.0.0.1"
+        };
+        let (config, port) = configured(source, &ctl, &prefs)?;
         let parsed: Value = serde_yaml::from_str(&config).map_err(|_| "配置读取失败")?;
         let authenticated = parsed["authentication"]
             .as_sequence()
@@ -327,6 +359,7 @@ impl Engine {
         let mut engine = Self {
             events,
             _pins: pins,
+            version,
             child,
             _job: handle,
             ctl,
@@ -334,6 +367,8 @@ impl Engine {
             home: home.into(),
             tun: false,
             proxy: false,
+            prefs,
+            guard_at: std::time::Instant::now(),
             authenticated,
             auto_route: parsed["tun"]["auto-route"].as_bool().unwrap_or(false),
         };
@@ -362,12 +397,12 @@ impl Engine {
                 return Err("内核提前退出，请检查 YAML、规则引用或端口冲突".into());
             }
             if let Ok(line) = rx.recv_timeout(Duration::from_millis(80)) {
-                mixed |= line == format!("MIXED 127.0.0.1:{port}");
+                mixed |= line == format!("MIXED {host}:{port}");
                 control |= line == format!("API http://{}", engine.ctl.address);
             }
             if mixed && control {
                 let info = engine.ctl.get("/version")?;
-                if info["version"] != VERSION || info["core"] != "AvenRoute" {
+                if info["version"] != engine.version || info["core"] != "AvenRoute" {
                     return Err("随包内核版本不匹配".into());
                 }
                 if TcpStream::connect(("127.0.0.1", port)).is_ok() && engine.alive() {
@@ -378,6 +413,16 @@ impl Engine {
         }
         Err("等待本地入口就绪超时".into())
     }
+    pub fn guard(&mut self) -> Result<()> {
+        if self.proxy && self.prefs.guard && self.guard_at.elapsed().as_secs() >= 20 {
+            self.guard_at = std::time::Instant::now();
+            sysproxy::guard_check(
+                &json!({"server":format!("127.0.0.1:{}",self.port),"bypass":self.prefs.bypass})
+                    .to_string(),
+            )?;
+        }
+        Ok(())
+    }
     fn set_proxy(&mut self, enable: bool) -> Result<()> {
         if enable == self.proxy {
             return Ok(());
@@ -385,7 +430,7 @@ impl Engine {
         if enable && self.authenticated {
             return Err("该入口需要认证，不能直接设为系统代理".into());
         }
-        let req = json!({"enable":enable,"server":format!("127.0.0.1:{}",self.port),"state_path":self.home.join("proxy.json")});
+        let req = json!({"enable":enable,"bypass":self.prefs.bypass,"server":format!("127.0.0.1:{}",self.port),"state_path":self.home.join("proxy.json")});
         if let Err(e) = sysproxy::apply(&req.to_string()) {
             if enable {
                 let restore = json!({"enable":false,"state_path":self.home.join("proxy.json")});

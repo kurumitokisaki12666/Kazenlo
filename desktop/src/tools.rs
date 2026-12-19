@@ -166,12 +166,9 @@ impl App {
     pub(super) fn tools(&self, items: &mut Vec<Item>) -> String {
         match self.tool_view.as_str() {
             "stats" | "confirm" => {
-                if self.core.is_none() {
-                    return "请先启动内核".into();
-                }
                 items.push(
                     Item::new(
-                        "按策略统计 · 近 24 小时",
+                        "跨重启累计 · 近 24 小时趋势",
                         if self.tool_view == "confirm" {
                             "确认清零"
                         } else {
@@ -245,7 +242,8 @@ impl App {
                 for (key, title) in [
                     ("map_locals", "本地响应"),
                     ("url_rewrites", "重定向 / 拒绝"),
-                    ("header_rewrites", "请求头"),
+                    ("header_rewrites", "请求与响应头"),
+                    ("scripts", "请求与响应脚本"),
                 ] {
                     items.push(Item::new(title, "添加示例").act(format!("ext:new:{key}"), false));
                     for (i, rule) in v[key].as_array().into_iter().flatten().enumerate() {
@@ -279,14 +277,63 @@ impl App {
                 v["enabled"] = json!(v["enabled"] != true);
                 self.set_rewrite(v)?;
             }
+            "login" | "silent" => {
+                let current = crate::login::handle(r#"{"action":"get"}"#)?;
+                let enabled = if cmd == "login" {
+                    current["enabled"] != true
+                } else {
+                    true
+                };
+                let silent = cmd == "silent" && current["silent"] != true;
+                crate::login::handle(
+                    &json!({"action":"set","enabled":enabled,"silent":silent}).to_string(),
+                )?;
+                self.notice = "已更新登录启动设置".into();
+            }
+            "shell" | "cmd" | "bash" | "diagnostic" => {
+                let data = if cmd != "diagnostic" {
+                    let c = self.core.as_ref().ok_or("请启动内核")?;
+                    if c.authenticated {
+                        return Err("认证入口不生成含凭据的命令".into());
+                    }
+                    let url = format!("http://127.0.0.1:{}", c.port);
+                    match cmd {
+                        "cmd" => format!("set HTTP_PROXY={url}&& set HTTPS_PROXY={url}"),
+                        "bash" => format!("export http_proxy='{url}' https_proxy='{url}'"),
+                        _ => format!("$env:HTTP_PROXY='{url}'; $env:HTTPS_PROXY=$env:HTTP_PROXY"),
+                    }
+                } else {
+                    format!(
+                        "Kazenlo Rust {} / bundled {} / running={} / tun={} / proxy={} / profiles={}",
+                        env!("CARGO_PKG_VERSION"),
+                        engine::VERSION,
+                        self.core.is_some(),
+                        self.core.as_ref().is_some_and(|c| c.tun),
+                        self.core.as_ref().is_some_and(|c| c.proxy),
+                        self.profiles.len()
+                    )
+                };
+                arboard::Clipboard::new()
+                    .and_then(|mut c| c.set_text(data))
+                    .map_err(|_| "无法复制")?;
+                self.notice = "已复制".into();
+            }
+            "advanced" => {
+                let p = crate::prefs::Prefs::read(&self.dir)?;
+                self.open_editor("prefs",format!("# delay_timeout_ms 测速 1000–15000 毫秒\n# guard 守卫仅在系统代理开启时生效，bypass 用分号分隔\n# allow_lan 局域网必须配置 authentication\n# override_yaml 可覆盖 mode、rules、dns、hosts、mixed-port 等\n# auto_kernel 每日检查，普通权限下下次启动优先使用新版\n{}",serde_yaml::to_string(&p).map_err(|_|"设置读取失败")?));
+            }
             "edit" => self.open_rewrites(self.rewrites.clone())?,
             "reset" => {
                 if self.tool_view == "confirm" {
-                    self.core.as_ref().ok_or("内核已停止")?.ctl.call(
-                        "DELETE",
-                        "/stats/policies",
-                        Json::Null,
-                    )?;
+                    let b = self.book.as_mut().ok_or("流量记录不可用")?;
+                    let live = if let Some(c) = &self.core {
+                        let live = c.ctl.get("/stats/policies")?;
+                        c.ctl.call("DELETE", "/stats/policies", Json::Null)?;
+                        live
+                    } else {
+                        Json::Null
+                    };
+                    b.reset(&live)?;
                     self.tool_view = "stats".into();
                 } else {
                     self.tool_view = "confirm".into();
@@ -333,6 +380,19 @@ impl App {
                     if rc as usize <= 32 {
                         return Err("无法启动浏览器".into());
                     }
+                } else if let Some(v) = cmd.strip_prefix("prefs:") {
+                    let pref = crate::prefs::Prefs::parse(v.as_bytes())?;
+                    if let Ok(source) = self.read_profile() {
+                        let check = crate::controller::Controller {
+                            address: "127.0.0.1:1".parse().unwrap(),
+                            token: "check".into(),
+                        };
+                        engine::configured(&source, &check, &pref)?;
+                    }
+                    pref.save(&self.dir)?;
+                    self.auto_kernel = pref.auto_kernel;
+                    self.close_editor();
+                    self.notice = "已保存，运行参数下次启动内核生效".into();
                 } else if let Some(v) = cmd.strip_prefix("save:") {
                     self.set_rewrite(serde_yaml::from_str(v).map_err(|_| "重写 YAML 无效")?)?;
                 } else if let Some(v) = cmd.strip_prefix("rules:") {
@@ -360,6 +420,9 @@ impl App {
                         }
                         "header_rewrites" => {
                             json!({"header":"X-Example","value":"test","scope":"request","action":"set"})
+                        }
+                        "scripts" => {
+                            json!({"name":"示例","hook_type":"http-request","script":"if method=GET set X-Example: yes"})
                         }
                         "url_rewrites" => json!({"replacement":"","mode":"reject"}),
                         _ => return Err("类型无效".into()),

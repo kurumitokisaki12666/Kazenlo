@@ -12,7 +12,7 @@ struct Release {
     size: usize,
     hash: String,
 }
-fn version(tag: &str) -> Option<[u32; 3]> {
+pub fn version(tag: &str) -> Option<[u32; 3]> {
     let mut n = [0; 3];
     let mut parts = tag.strip_prefix('v')?.split('.');
     for v in &mut n {

@@ -37,6 +37,10 @@ impl Traffic {
             self.samples.pop_front();
         }
     }
+    pub fn totals(&self, b: &crate::history::Book) -> [u64; 2] {
+        let (_, d, u) = self.last.unwrap_or((Instant::now(), 0, 0));
+        b.totals(d, u)
+    }
     pub fn present(&self, w: &Desktop, count: usize) {
         let (_, down, up) = self.last.unwrap_or((Instant::now(), 0, 0));
         let (d, u) = self.samples.back().map(|v| (v.1, v.2)).unwrap_or_default();

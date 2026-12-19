@@ -5,7 +5,7 @@ mod tools;
 use crate::{
     controller::Result,
     engine::{self, Engine},
-    sysproxy,
+    library, sysproxy,
     traffic::{Traffic, human},
     ui::{Desktop, Entry},
 };
@@ -89,10 +89,12 @@ struct App {
     profiles: Vec<crate::library::Summary>,
     retry: HashMap<PathBuf, u64>,
     tool_view: String,
+    book: Option<crate::history::Book>,
     stats: Json,
     rewrites: Json,
     checking: bool,
     automatic: bool,
+    auto_kernel: bool,
     mask_hosts: bool,
     next_check: u64,
     auto_start: bool,
@@ -355,6 +357,35 @@ impl App {
                     )
                     .act("privacy", self.mask_hosts),
                 );
+                let login = crate::login::handle(r#"{"action":"get"}"#).unwrap_or_default();
+                let on = login["enabled"] == true;
+                rows.push(
+                    Item::new("登录 Windows 后启动", if on { "已开启" } else { "关闭" })
+                        .act("ext:login", on),
+                );
+                if on {
+                    rows.push(
+                        Item::new(
+                            "登录后隐藏到托盘",
+                            if login["silent"] == true {
+                                "已开启"
+                            } else {
+                                "关闭"
+                            },
+                        )
+                        .act("ext:silent", login["silent"] == true),
+                    );
+                }
+                rows.push(
+                    Item::new("测速超时、代理守卫、绕过地址与全局覆盖", "高级设置")
+                        .act("ext:advanced", false),
+                );
+                for (shell, action) in [("PowerShell", "shell"), ("CMD", "cmd"), ("Bash", "bash")] {
+                    rows.push(
+                        Item::new("复制终端代理命令", shell).act(format!("ext:{action}"), false),
+                    );
+                }
+                rows.push(Item::new("复制脱敏诊断信息", "复制").act("ext:diagnostic", false));
                 rows.push(Item::new("Kazenlo Rust", env!("CARGO_PKG_VERSION")));
                 rows.push(
                     Item::new(
@@ -364,10 +395,23 @@ impl App {
                     .act("auto-update", self.automatic),
                 );
                 rows.push(Item::new("更新目录", "打开").act("folder", false));
-                rows.push(Item::new("AvenRoute", engine::VERSION));
+                rows.push(Item::new(
+                    "AvenRoute",
+                    self.core
+                        .as_ref()
+                        .map(|c| c.version.as_str())
+                        .unwrap_or(engine::VERSION),
+                ));
                 rows.push(
                     Item::new(
-                        "检查 Windows 客户端和随包内核",
+                        "自动换核 · 普通权限，下次启动切换",
+                        if self.auto_kernel { "每日" } else { "关闭" },
+                    )
+                    .act("kernel-auto", self.auto_kernel),
+                );
+                rows.push(
+                    Item::new(
+                        "检查 Windows 更新及已开启的内核通道",
                         if self.checking {
                             "检查中…"
                         } else {
@@ -509,13 +553,19 @@ impl App {
                 queue.clone(),
                 self.cancel.clone(),
             );
+            let timeout = self
+                .core
+                .as_ref()
+                .ok_or("内核已停止")?
+                .prefs
+                .delay_timeout_ms;
             let url = probe.clone();
             thread::spawn(move || {
                 while !cancel.load(Ordering::Acquire) {
                     let Some(name) = q.lock().ok().and_then(|mut it| it.next()) else {
                         break;
                     };
-                    let time = ctl.delay(&name, &url).ok();
+                    let time = ctl.delay(&name, &url, timeout).ok();
                     if s.send(Event::Delay(serial, name, time)).is_err() {
                         break;
                     }
@@ -528,6 +578,15 @@ impl App {
         self.clear_test();
         self.stream = None;
         let result = if let Some(c) = self.core.as_mut() {
+            if c.alive()
+                && let Some(book) = self.book.as_mut()
+                && let Err(e) = c
+                    .ctl
+                    .get("/stats/policies")
+                    .and_then(|live| book.save(&live, true))
+            {
+                self.notice = e;
+            }
             c.shutdown()
         } else {
             Ok(())
@@ -536,6 +595,7 @@ impl App {
             return result;
         }
         self.core = None;
+        self.book = crate::history::Book::open(&self.dir).ok();
         self.groups = Json::Null;
         self.stats = Json::Null;
         self.group.clear();
@@ -564,9 +624,14 @@ impl App {
         if self.visible && self.page == 0 {
             let data = self.traffic.clone();
             let count = self.count;
+            let totals = self.book.as_ref().map(|b| data.totals(b));
             let _ = self.view.upgrade_in_event_loop(move |w| {
                 if w.get_page() == 0 {
-                    data.present(&w, count)
+                    data.present(&w, count);
+                    if let Some([d, u]) = totals {
+                        w.set_total_down(human(d).into());
+                        w.set_total_up(human(u).into());
+                    }
                 }
             });
         }
@@ -580,16 +645,28 @@ impl App {
             self.stop()?;
             return Err(format!("内核意外退出 · 退出码 {code}，已尝试恢复系统代理"));
         }
-        if self.visible && self.page == 6 && self.tool_view == "stats" {
-            let next = c.ctl.get("/stats/policies")?;
-            if next["policies"] != self.stats["policies"]
-                || next["downloadTotal"] != self.stats["downloadTotal"]
-                || next["uploadTotal"] != self.stats["uploadTotal"]
-            {
-                self.stats = next;
-                self.present(true);
+        c.guard()?;
+        let show = self.visible && self.page == 6 && self.tool_view == "stats";
+        let save = self.book.as_ref().is_some_and(|b| b.next <= library::now());
+        if save || show {
+            if save && let Some(b) = self.book.as_mut() {
+                b.next = library::now() + 15;
             }
-            return Ok(());
+            let live = c.ctl.get("/stats/policies")?;
+            if save && let Some(b) = self.book.as_mut() {
+                b.save(&live, false)?;
+            }
+            if show {
+                let next = self.book.as_ref().map(|b| b.view(&live)).unwrap_or(live);
+                if next["policies"] != self.stats["policies"]
+                    || next["downloadTotal"] != self.stats["downloadTotal"]
+                    || next["uploadTotal"] != self.stats["uploadTotal"]
+                {
+                    self.stats = next;
+                    self.present(true);
+                }
+                return Ok(());
+            }
         }
         if !self.visible || ![0, 4].contains(&self.page) {
             return Ok(());
@@ -674,14 +751,34 @@ impl App {
             self.automatic = !self.automatic;
             self.next_check = 0;
             self.save()?;
-        } else if s == "check" && !self.checking {
+        } else if s == "kernel-auto" {
+            let mut p = crate::prefs::Prefs::read(&self.dir)?;
+            p.auto_kernel = !p.auto_kernel;
+            p.save(&self.dir)?;
+            self.auto_kernel = p.auto_kernel;
+            if p.auto_kernel {
+                self.next_check = 0;
+            }
+            self.save()?;
+            self.notice = "下次启动生效，关闭自动换核将回到随包版".into();
+        } else if (s == "check" || s == "scheduled") && !self.checking {
+            let client = self.automatic || s == "check";
+            let kernel = self.auto_kernel;
+            let home = self.dir.clone();
             let send = self.send.clone();
             let dir = self.dir.join("updates");
             self.next_check = crate::library::now() + 86400;
             self.save()?;
             self.checking = true;
             thread::spawn(move || {
-                let v = crate::upgrade::check(dir);
+                let mut notes = Vec::new();
+                if kernel {
+                    notes.push(crate::kernel::check(&home).unwrap_or_else(|s| s));
+                }
+                if client {
+                    notes.push(crate::upgrade::check(dir).unwrap_or_else(|s| s));
+                }
+                let v = Ok(notes.join(" · "));
                 let _ = send.send(Event::UpdateInfo(v));
             });
         } else if s == "pause" {
@@ -829,10 +926,13 @@ impl App {
             if self.tool_view == "rewrite" {
                 self.rewrites = self.rewrite_config()?;
             }
-            if matches!(self.tool_view.as_str(), "stats" | "confirm")
-                && let Some(c) = &self.core
-            {
-                self.stats = c.ctl.get("/stats/policies")?;
+            if matches!(self.tool_view.as_str(), "stats" | "confirm") {
+                let live = if let Some(c) = &self.core {
+                    c.ctl.get("/stats/policies")?
+                } else {
+                    Json::Null
+                };
+                self.stats = self.book.as_ref().map(|b| b.view(&live)).unwrap_or(live);
             }
         }
         if self.page == 3
@@ -877,6 +977,7 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
         rewrites: Json::Null,
         checking: false,
         mask_hosts: saved["mask_hosts"].as_bool().unwrap_or(false),
+        auto_kernel: crate::prefs::Prefs::read(&dir).is_ok_and(|p| p.auto_kernel),
         automatic: saved["automatic"].as_bool().unwrap_or(false),
         next_check: saved["next_check"].as_u64().unwrap_or(0),
         auto_start: saved["start"].as_bool().unwrap_or(false),
@@ -890,6 +991,7 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
             .unwrap_or("http://www.gstatic.com/generate_204")
             .to_owned(),
         view,
+        book: crate::history::Book::open(&dir).ok(),
         dir,
         send,
         core: None,
@@ -924,6 +1026,9 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
     {
         app.log(e.clone());
         app.notice = e;
+    }
+    if app.book.is_none() {
+        app.notice = "流量记录不可用，原文件已保留".into();
     }
     app.plot();
     app.present(true);
@@ -1013,8 +1118,11 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                 let previous = app.fetching;
                 let mut dirty = false;
                 app.due();
-                if app.automatic && !app.checking && crate::library::now() >= app.next_check {
-                    let _ = app.command("check");
+                if (app.automatic || app.auto_kernel)
+                    && !app.checking
+                    && crate::library::now() >= app.next_check
+                {
+                    let _ = app.command("scheduled");
                     dirty = true;
                 }
                 while let Some(event) = app.core.as_ref().and_then(|c| c.events.try_recv().ok()) {

@@ -158,7 +158,7 @@ fn asset_page_digest<'a>(html: &'a str, path: &str) -> Option<&'a str> {
     sha.get(..64).filter(|digest| valid_digest(digest))
 }
 
-fn stage_verified(
+pub(crate) fn stage_verified(
     archive: Vec<u8>,
     size: usize,
     expected: &str,
@@ -172,9 +172,23 @@ fn stage_verified(
     let slot = directory.join(latest);
     fs::create_dir_all(&slot)?;
     let temporary_zip = slot.join(format!("download-{}.zip", std::process::id()));
-    fs::write(&temporary_zip, archive)?;
+    fs::write(&temporary_zip, &archive)?;
+    #[cfg(windows)]
+    let locked = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(&temporary_zip)?;
+        if fs::read(&temporary_zip)? != archive {
+            return Err("暂存的内核包发生变化".into());
+        }
+        file
+    };
     let extracted = extract(&temporary_zip, &["AvenRoute.exe", "avenroute.exe"]);
     let driver = extract(&temporary_zip, &["wintun.dll"]);
+    #[cfg(windows)]
+    drop(locked);
     let _ = fs::remove_file(temporary_zip);
     let bytes = extracted?;
     let driver = driver?;
@@ -188,7 +202,9 @@ fn stage_verified(
     // The EXE becomes available only after its matching TUN dependency.
     replace_file(&slot.join("wintun.dll"), &driver)?;
     replace_file(&path, &bytes)?;
-    Ok(json!({"version": latest, "available": true, "path": path}))
+    Ok(
+        json!({"version": latest, "available": true, "path": path, "exe_hash":format!("{:x}",Sha256::digest(&bytes)), "dll_hash":format!("{:x}",Sha256::digest(&driver))}),
+    )
 }
 
 fn replace_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
