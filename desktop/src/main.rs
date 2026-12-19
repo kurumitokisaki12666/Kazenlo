@@ -1,0 +1,122 @@
+#![windows_subsystem = "windows"]
+mod app;
+mod controller;
+#[path = "../../native/src/dialog.rs"]
+mod dialog;
+mod engine;
+mod flags;
+#[allow(dead_code)]
+#[path = "../../native/src/sysproxy.rs"]
+mod sysproxy;
+mod traffic;
+mod ui;
+use app::Event;
+use slint::ComponentHandle;
+use std::{fs, path::PathBuf};
+
+fn confirm_tun() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let message:Vec<_>="启用 TUN 需要管理员权限。若配置没有指定 route-address，将接管全局流量。请先关闭其他 VPN 或 TUN。继续吗？\0".encode_utf16().collect();
+    let title: Vec<_> = "Kazenlo · TUN\0".encode_utf16().collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            message.as_ptr(),
+            title.as_ptr(),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        ) == IDYES
+    }
+}
+
+fn run() -> Result<(), String> {
+    let home = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("找不到本地应用目录")?)
+        .join("KazenloRustPreview");
+    fs::create_dir_all(&home).map_err(|_| "无法建立配置目录")?;
+    let lock = fs::File::create(home.join("session.lock")).map_err(|_| "无法打开会话锁")?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(fs::TryLockError::WouldBlock) => {
+            return fs::write(home.join("show"), b"").map_err(|_| "请从系统托盘打开预览版".into());
+        }
+        Err(_) => return Err("无法锁定当前会话".into()),
+    }
+    let _ = fs::remove_file(home.join("session.yaml"));
+    let w = ui::Desktop::new().map_err(|e| e.to_string())?;
+    let tray = ui::Tray::new().map_err(|e| e.to_string())?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let weak = w.as_weak();
+    let sender = tx.clone();
+    w.on_command(move |cmd| {
+        let Some(w) = weak.upgrade() else { return };
+        if cmd == "tool" && w.get_page() == 2 {
+            match dialog::choose("open") {
+                Ok(v) => {
+                    if let Some(p) = v["path"].as_str() {
+                        let _ = sender.send(Event::Open(PathBuf::from(p)));
+                    }
+                }
+                Err(e) => w.set_message(e.into()),
+            }
+        } else if cmd == "hide" {
+            if w.hide().is_ok() {
+                let _ = sender.send(Event::Visible(false));
+            }
+        } else {
+            if cmd == "tun" && !w.get_tun() && !confirm_tun() {
+                w.set_busy(false);
+                return;
+            }
+            if cmd == "tun" || cmd == "proxy" {
+                w.set_status("切换中".into());
+            }
+            if cmd == "power" {
+                w.set_status(
+                    if w.get_running() {
+                        "停止中"
+                    } else {
+                        "启动中"
+                    }
+                    .into(),
+                );
+            }
+            let _ = sender.send(Event::Action(cmd.to_string()));
+        }
+    });
+    let weak = w.as_weak();
+    let sender = tx.clone();
+    tray.on_restore(move || {
+        if let Some(w) = weak.upgrade() {
+            let _ = w.show();
+            let _ = sender.send(Event::Visible(true));
+        }
+    });
+    tray.on_exit_app(|| {
+        let _ = slint::quit_event_loop();
+    });
+    w.window().on_close_requested(|| {
+        let _ = slint::quit_event_loop();
+        slint::CloseRequestResponse::HideWindow
+    });
+    let sender = tx.clone();
+    let weak = w.as_weak();
+    let worker = std::thread::spawn(move || app::run(weak, home, sender, rx));
+    let result = w.run();
+    let _ = tx.send(Event::Quit);
+    worker.join().map_err(|_| "后台任务异常退出")?;
+    result.map_err(|e| e.to_string())
+}
+fn main() {
+    if let Err(e) = run() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::*;
+        let message: Vec<_> = e.encode_utf16().chain([0]).collect();
+        let title: Vec<_> = "Kazenlo\0".encode_utf16().collect();
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                message.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR,
+            );
+        }
+    }
+}

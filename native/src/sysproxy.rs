@@ -14,8 +14,7 @@ use windows_sys::Win32::System::Registry::{
 };
 
 const INTERNET_SETTINGS: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
-const PROXY_BYPASS: &str =
-    "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>";
+const PROXY_BYPASS: &str = "localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>";
 
 #[derive(Deserialize)]
 struct SysProxyRequest {
@@ -371,11 +370,11 @@ pub fn apply(input: &str) -> Result<Value, String> {
         };
         drop(guard);
 
-        if let Some(state_path) = req.state_path.as_deref() {
-            if let Err(err) = persist_backup(Path::new(state_path), &saved_entry) {
-                unsafe { RegCloseKey(hkey) };
-                return Err(err);
-            }
+        if let Some(state_path) = req.state_path.as_deref()
+            && let Err(err) = persist_backup(Path::new(state_path), &saved_entry)
+        {
+            unsafe { RegCloseKey(hkey) };
+            return Err(err);
         }
 
         let bypass = req
@@ -421,10 +420,10 @@ pub fn apply(input: &str) -> Result<Value, String> {
             }
             RestoreAction::DisableOnly => unsafe { write_reg_dword(hkey, "ProxyEnable", 0) },
         };
-        if err == 0 {
-            if let Some(state_path) = req.state_path.as_deref() {
-                remove_backup(Path::new(state_path));
-            }
+        if err == 0
+            && let Some(state_path) = req.state_path.as_deref()
+        {
+            remove_backup(Path::new(state_path));
         }
         err
     };
