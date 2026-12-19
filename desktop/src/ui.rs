@@ -1,6 +1,6 @@
 slint::slint! { #[edition = "1.19"]
 import { ListView, TextEdit } from "std-widgets.slint";
-export global Palette { in-out property<bool> light; }
+export global Palette { pure callback lens(float,float,float,float,bool,float)->image; in-out property<bool> light; }
 export struct Entry { flag:image, name:string, note:string, chosen:bool, action:string, }
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("../../assets/app_icon.png");
@@ -24,7 +24,21 @@ component Sub inherits Label { color:Palette.light ? #516481 : #abb6cb; font-siz
 component Panel inherits Rectangle {
     in property <bool> glass:true;
     border-radius:22px;
-    background:Palette.light ? (glass ? #ffffffed : #ffffff) : glass ? @linear-gradient(135deg,#253249 0%,#1c263a 44%,#1a2438 83%,#222d41 100%) : #1b2231;
+    background:glass ? transparent : Palette.light ? #ffffff : #1b2231;
+    if glass: Image {
+        width:100%;height:100%;image-fit:fill;
+        source:Palette.lens(root.absolute-position.x/1px,root.absolute-position.y/1px,root.width/1px,root.height/1px,Palette.light,1);
+    }
+    if glass: Rectangle {
+        border-radius:22px;
+        background:@linear-gradient(125deg,#ffffff0d,#ffffff01 45%,#ffffff06);
+        tracker := TouchArea {}
+        if tracker.has-hover: Rectangle {
+            x:max(2px,min(parent.width - self.width - 2px,tracker.mouse-x - self.width/2));
+            y:1px;width:min(parent.width - 4px,150px);height:2px;
+            background:@linear-gradient(90deg,transparent,#ffffff96,transparent);
+        }
+    }
     border-width:glass ? 1px : 0px;
     border-color:#ffffff20;
     @children
@@ -128,11 +142,22 @@ export component Desktop inherits Window {
     background:Palette.light ? #edf2f9 : #0e1422;
     preferred-width:1120px; preferred-height:740px; min-width:760px; min-height:620px;
     in-out property <int> page:0;
+    in property <string> mem-total:"—";
+    in property <string> mem-core:"—";
+    in property <string> mem-ui:"—";
+    in property <float> fraction;
+    in property <string> mixed;
+    in property <string> control;
+    in property <string> kernel;
+    private property <length> side:min(340px,body.width*0.39);
+    private property <length> upper:root.height - root.top - root.bottom - 74px;
     in property <bool> running;
     in-out property <bool> busy;
     in property <bool> proxy;
     in property <bool> tun;
     in property <bool> glass:true;
+    in property<bool> network;
+    in property<bool> measuring;
     in property <bool> testing;
     in property<bool> fetching;
     in property<bool> paused;
@@ -148,7 +173,7 @@ export component Desktop inherits Window {
     private property<string> input;
     private property<bool> renaming;
     private property<bool> removing;
-    private property<length> list-top:page==2 ? 164px : page==7 || page==1 || page==3 || page==4 || page==5 ? 112px : 62px;
+    private property<length> list-top:page==6 && network ? 112px : page==2 ? 164px : page==7 || page==1 || page==3 || page==4 || page==5 ? 112px : 62px;
     function submit(){
         if(root.input!="" && !root.fetching){
             root.command((root.page==7 ? "probe:" : root.renaming ? "rename:" : "import:")+root.input);
@@ -172,6 +197,7 @@ export component Desktop inherits Window {
     in property <[Entry]> entries;
     in property <string> subtitle;
     in property <string> tool;
+    pure callback inspect(image,float,float,float,float,bool)->image;
     callback command(string);
     private property <[string]> titles:["概览","代理","配置","规则","连接","日志","工具","设置"];
     private property <[string]> glyphs:["\u{e80f}","\u{e774}","\u{e8b7}","\u{e8fd}","\u{e968}","\u{e9f9}","\u{e90f}","\u{e713}"];
@@ -185,11 +211,11 @@ export component Desktop inherits Window {
     private property <length> item-h:(bottom - 12px)/4;
     private property <bool> ready:running && !busy;
     function go(n:int) {if root.editing {return;}root.input="";root.renaming=false;root.removing=false;root.page=n;root.command("page:"+n);}
-    if glass: Rectangle {background:Palette.light ? @linear-gradient(128deg,#dae7ff,#edf3fa,#dcf4ef) : @linear-gradient(128deg,#172545 0%,#0d1424 43%,#101724 76%,#113039 100%);}
+    if glass: Rectangle {x:0;y:0;width:100%;height:100%;Image {width:100%;height:100%;image-fit:fill;source:Palette.lens(0,0,parent.width/1px,parent.height/1px,Palette.light,0);}}
     Panel {
         x:10px;y:10px;width:root.rail - 10px;height:root.height - 20px;
         glass:root.glass;
-        background:Palette.light ? #f8faffdd : root.glass ? @linear-gradient(163deg,#253557 0%,#17233a 39%,#17213a 76%,#343163 100%) : #161e2e;
+        background:root.glass ? transparent : Palette.light ? #f8faff : #161e2e;
         border-color:#ffffff27;
         Image {x:root.slim ? 11px : 18px;y:23px;width:30px;height:30px;source:@image-url("../../assets/app_icon.png");}
         Label {x:root.slim ? 46px : 58px;y:20px;height:36px;font-size:root.slim ? 16px : 21px;font-weight:700;text:"Kazenlo";}
@@ -225,15 +251,23 @@ export component Desktop inherits Window {
             invoke=>{root.command("dismiss");}
         }
         if root.page==0: Panel {
-            y:root.top;width:parent.width;height:root.height - root.top - root.bottom - 74px;
+            x:0;y:root.top;width:parent.width - root.side - root.gap;height:root.upper;
             glass:root.glass;
             for name[i] in ["↓  下载","↑  上传"]: Rectangle {
-                x:22px + i*parent.width*0.43;y:15px;width:parent.width*0.42;height:78px;
+                x:18px + i*parent.width*0.49;y:15px;width:parent.width*0.47;height:78px;
                 Label {x:0;y:0;text:name;color:Palette.light ? (i==0 ? #095ab7 : #a44404) : i==0 ? #68b4ff : #ffb259;font-size:14px;font-weight:600;height:22px;}
-                Label {y:23px;height:46px;width:100%;text:i==0 ? root.download : root.upload;font-size:root.slim ? 27px : 34px;font-weight:600;}
+                Label {y:23px;height:46px;width:100%;text:i==0 ? root.download : root.upload;font-size:parent.width<180px ? 19px : parent.width<238px ? 25px : 32px;font-weight:600;}
             }
-            Sub {x:parent.width - 106px;y:15px;height:22px;text:"最近 60 秒";}
-            Image {x:20px;y:88px;width:parent.width - 40px;height:parent.height - 161px;source:root.chart;image-fit:fill;}
+            if !root.slim: Sub {x:parent.width - 106px;y:15px;height:22px;text:"最近 60 秒";}
+            plot := Image {x:20px;y:88px;width:parent.width - 40px;height:parent.height - 161px;source:root.chart;image-fit:fill;}
+            hover := TouchArea {x:plot.x;y:plot.y;width:plot.width;height:plot.height;enabled:root.glass;}
+            if hover.has-hover && root.glass: Image {
+                width:88px;height:60px;
+                x:plot.x+max(0px,min(plot.width - self.width,hover.mouse-x - self.width/2));
+                y:plot.y+max(0px,min(plot.height - self.height,hover.mouse-y - self.height/2));
+                image-fit:fill;
+                source:root.inspect(root.chart,(self.x - plot.x + 44px)/1px,(self.y - plot.y + 30px)/1px,plot.width/1px,plot.height/1px,Palette.light);
+            }
             HorizontalLayout {
                 x:22px;y:parent.height - 64px;width:parent.width - 44px;height:48px;
                 Stat {name:"累计下载";value:root.total-down;}
@@ -241,9 +275,42 @@ export component Desktop inherits Window {
                 Stat {name:"活跃连接";value:root.active-count;}
             }
         }
+        if root.page==0: Panel {
+            x:parent.width - root.side;y:root.top;width:root.side;height:root.upper;glass:root.glass;
+            private property<length> pad:min(19px,self.width*0.055);
+            private property<length> step:min(34px,(self.height - 108px)/5);
+            Label {x:parent.pad;y:9px;height:29px;text:"内存占用";font-weight:600;}
+            Action {x:parent.width - 90px;y:7px;width:82px;height:32px;hint:"释放工作集";
+                Sub {text:"释放内存";color:Palette.light ? #095ab7 : #76bcff;horizontal-alignment:center;}
+                invoke=>{root.command("trim");}
+            }
+            Label {x:parent.pad;y:36px;height:33px;font-size:23px;font-weight:700;text:root.mem-total;}
+            Rectangle {x:parent.pad;y:75px;height:6px;width:parent.width - 2*parent.pad;border-radius:3px;background:#469dff;
+                Rectangle {x:0;width:parent.width*root.fraction;border-radius:3px;background:#27c498;}
+            }
+            for name[i] in ["AvenRoute 内核","Kazenlo 界面"]: Rectangle {
+                x:parent.pad;y:85px + i*parent.step;width:parent.width - 2*parent.pad;height:parent.step;
+                Rectangle {x:0;y:(parent.height - 8px)/2;width:8px;height:8px;border-radius:4px;background:i==0 ? #27c498 : #469dff;}
+                Sub{x:14px;width:parent.width - 88px;text:name;font-size:root.slim ? 11px : 12px;}
+                Label {width:100%;horizontal-alignment:right;font-size:12px;text:i==0 ? root.mem-core : root.mem-ui;}
+            }
+            Rectangle {x:parent.pad;y:90px + 2*parent.step;width:parent.width - 2*parent.pad;height:1px;background:Palette.light ? #26375622 : #ffffff22;}
+            for name[i] in ["Mixed","控制","内核"]: Action {
+                x:parent.pad - 4px;y:95px + (i+2)*parent.step;width:parent.width - 2*parent.pad + 8px;height:parent.step;
+                hint:i==2 ? "检查更新" : "复制"+name;enabled:i==2 || root.running;
+                Sub{x:4px;width:49px;font-size:12px;text:name;}
+                Label {x:48px;width:parent.width - 52px;font-size:root.slim ? 11px : 12px;horizontal-alignment:right;
+                    text:i==2 ? root.kernel+"  ↻" : root.running ? (i==0 ? root.mixed : root.control)+"  ⧉" : "未监听";}
+                invoke=>{root.command(i==2 ? "check" : i==0 ? "copy-mixed" : "copy-control");}
+            }
+        }
         if root.page==0: Rectangle {
             y:root.height - root.bottom - 74px;width:parent.width;height:root.bottom + 54px;
             Label {x:0;y:0;height:54px;text:"网络";font-size:18px;font-weight:600;}
+            Action {x:root.half - 98px;y:9px;width:98px;height:36px;hint:"连通检测";
+                Label {text:"连通检测";color:Palette.light ? #095ab7 : #6ab6ff;horizontal-alignment:center;}
+                invoke=>{root.input="";root.page=6;root.command("network-overview");}
+            }
             Label {x:root.half + root.gap;y:0;height:54px;text:"常用节点";font-size:18px;font-weight:600;}
             Action {x:parent.width - 84px;y:9px;width:84px;height:36px;hint:"测速";enabled:root.ready && !root.testing && root.nodes.length>0;
                 Label {text:root.testing ? "测速中" : "测速";color:Palette.light ? #095ab7 : #6ab6ff;horizontal-alignment:center;}
@@ -274,7 +341,7 @@ export component Desktop inherits Window {
         }
         if root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
-            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 仅明文 HTTP，正则匹配完整网址，保存后立即生效" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
+            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 仅明文 HTTP，正则匹配完整网址，保存后立即生效" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "旧版 TOML · 保存时转换为本机 Mixed 入口与 YAML 分流规则" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
             if root.kind=="rules" && !root.raw-mode: ListView{
                 x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;
                 for line[i] in root.rule-lines: Rectangle {
@@ -291,8 +358,9 @@ export component Desktop inherits Window {
             if root.kind=="rules": Button{x:14px;y:parent.height - 52px;width:60px;caption:root.raw-mode ? "表格" : "原文";invoke=>{root.rule-op("swap",0,"");}}
             if root.kind=="rules" && !root.raw-mode: Button{x:79px;y:parent.height - 52px;width:60px;caption:"添加";invoke=>{root.rule-op("add",0,"");}}
             if root.kind=="rules" && root.managed: Button{x:144px;y:parent.height - 52px;width:112px;caption:"恢复原规则";invoke=>{root.command("ext:original");}}
+            if root.kind=="yaml": Button{x:16px;y:parent.height - 52px;width:132px;caption:"另存并应用";enabled:!root.fetching;invoke=>{root.command("apply-draft:"+root.draft);}}
             Button{x:parent.width - 288px;y:parent.height - 52px;width:96px;caption:"取消";enabled:!root.fetching;invoke=>{root.draft="";root.editing=false;root.rule-op("clear",0,"");}}
-            Button{x:parent.width - 180px;y:parent.height - 52px;width:162px;primary:true;caption:root.fetching ? "校验中" : root.kind=="yaml" ? "校验并另存" : "校验并应用";enabled:!root.fetching;invoke=>{if root.kind=="rules" && !root.raw-mode{root.rule-op("save",0,"");}else{root.command((root.kind=="rules" ? "ext:rules:" : root.kind=="rewrite" ? "ext:save:" : root.kind=="prefs" ? "ext:prefs:" : "draft:")+root.draft);}}}
+            Button{x:parent.width - 180px;y:parent.height - 52px;width:162px;primary:true;caption:root.fetching ? "校验中" : root.kind=="yaml" || root.kind=="toml" ? "校验并另存" : "校验并应用";enabled:!root.fetching;invoke=>{if root.kind=="rules" && !root.raw-mode{root.rule-op("save",0,"");}else{root.command((root.kind=="rules" ? "ext:rules:" : root.kind=="rewrite" ? "ext:save:" : root.kind=="prefs" ? "ext:prefs:" : root.kind=="toml" ? "toml:" : "draft:")+root.draft);}}}
         }
         if root.page!=0 && !root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
@@ -310,6 +378,11 @@ export component Desktop inherits Window {
                 Button{x:parent.width - 98px;width:98px;primary:true;caption:root.page==7 ? "保存测速" : root.renaming ? "保存名称" : "导入";
                     enabled:!root.fetching && root.input!="";invoke=>{root.submit();}}
             }
+            if root.page==6 && root.network: Rectangle {
+                x:18px;y:60px;height:40px;width:parent.width - 36px;
+                Field {width:parent.width - 120px;x:0;prompt:"查询域名 · Google DNS over HTTPS";value<=>root.input;}
+                Button{x:parent.width - 110px;width:110px;caption:"查询 DNS";enabled:!root.measuring && root.ready && root.input!="";invoke=>{root.command("measure:dns:"+root.input);}}
+            }
             if root.page==2: HorizontalLayout {
                 x:18px;y:112px;width:parent.width - 36px;height:36px;spacing:8px;
                 Button{caption:"编辑副本";enabled:!root.fetching;invoke=>{root.command("edit");}}
@@ -322,8 +395,10 @@ export component Desktop inherits Window {
             }
             if root.page==1 || root.page==3 || root.page==4 || root.page==5: Rectangle {
                 x:18px;y:60px;height:40px;width:parent.width - 36px;
-                Field {x:0;width:parent.width - (root.page==1 || root.page==3 ? 122px : root.page==5 ? 194px : 0px);prompt:root.page==3 ? "搜索规则或输入域名进行诊断" : "搜索";value<=>root.input;
+                Field {x:0;width:parent.width - (root.page==1 || root.page==3 ? 122px : root.page==5 ? 372px : 0px);prompt:root.page==3 ? "搜索规则或输入域名进行诊断" : "搜索";value<=>root.input;
                     changed(s)=>{root.command("find:"+s);}}
+                if root.page==5: Button {x:parent.width - 364px;width:76px;caption:"来源";invoke=>{root.command("log-filter");}}
+                if root.page==5: Button {x:parent.width - 281px;width:90px;caption:"复制 50 条";invoke=>{root.command("last-log");}}
                 if root.page==5: Button {x:parent.width - 184px;width:88px;caption:root.paused ? "继续" : "暂停";invoke=>{root.command("pause");}}
                 if root.page==5: Button {x:parent.width - 88px;width:88px;caption:"复制";invoke=>{root.command("copy-log");}}
                 if root.page==3: Button {x:parent.width - 110px;width:110px;caption:"诊断";enabled:root.ready && root.input!="";invoke=>{root.command("ext:diagnose:"+root.input);}}
@@ -335,7 +410,7 @@ export component Desktop inherits Window {
                     height:50px;
                     Row {x:0;width:parent.width - (entry.action.starts-with("select:") ? 78px : 0px);
                         flag:entry.flag;name:entry.name;note:entry.note;chosen:entry.chosen;last:i==root.entries.length - 1;
-                        enabled:!root.busy;invoke=>{root.removing=false;if(entry.action!=""){root.command(entry.action);}}
+                        enabled:!root.busy && !(root.measuring && entry.action.starts-with("measure:"));invoke=>{root.removing=false;if(entry.action!=""){root.command(entry.action);}}
                     }
                     if entry.action.starts-with("select:"): Button{
                         x:parent.width - 73px;width:68px;caption:"测速";enabled:!root.testing;

@@ -58,7 +58,10 @@ fn model(items: Vec<Item>) -> ModelRc<Entry> {
 
 pub enum Event {
     Action(String),
+    Measured(u32, Vec<(String, String)>),
     Open(PathBuf),
+    Workspace(PathBuf, bool),
+    Export(PathBuf, bool),
     Backup(PathBuf),
     UpdateInfo(Result<String>),
     Downloaded(PathBuf, bool, Box<Result<crate::library::Profile>>),
@@ -71,6 +74,24 @@ fn text(v: &Json) -> &str {
 }
 fn number(v: &Json) -> u64 {
     v.as_u64().unwrap_or(0)
+}
+fn system_light() -> Option<bool> {
+    use windows_sys::Win32::System::Registry::*;
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
+    let mut light = 0u32;
+    let mut size = 4u32;
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize").as_ptr(),
+            wide("AppsUseLightTheme").as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            std::ptr::addr_of_mut!(light).cast(),
+            &mut size,
+        )
+    };
+    (code == 0).then_some(light != 0)
 }
 fn mode_name(m: &str) -> &'static str {
     match m {
@@ -88,6 +109,10 @@ struct App {
     profile: Option<PathBuf>,
     profiles: Vec<crate::library::Summary>,
     retry: HashMap<PathBuf, u64>,
+    apply_next: bool,
+    log_source: usize,
+    measuring: bool,
+    results: Vec<(String, String)>,
     tool_view: String,
     book: Option<crate::history::Book>,
     stats: Json,
@@ -106,6 +131,8 @@ struct App {
     page: i32,
     glass: bool,
     light: bool,
+    system_theme: bool,
+    theme_poll: u64,
     visible: bool,
     notice: String,
     history: VecDeque<String>,
@@ -123,6 +150,16 @@ struct App {
     count: usize,
 }
 impl App {
+    fn in_log(&self, s: &str) -> bool {
+        let out = s.contains("stdout ·");
+        let err = s.contains("stderr ·");
+        match self.log_source {
+            1 => !out && !err,
+            2 => out,
+            3 => err,
+            _ => true,
+        }
+    }
     fn log(&mut self, s: impl Into<String>) {
         let stamp = crate::library::now() % 86400;
         self.history.push_front(format!(
@@ -199,7 +236,7 @@ impl App {
     }
     fn rows(&mut self) -> (String, String, Vec<Item>) {
         let mut button = String::new();
-        let mut rows = Vec::new();
+        let mut rows: Vec<Item> = Vec::new();
         let mut title = String::new();
         let running = self.core.is_some();
         match self.page {
@@ -270,15 +307,33 @@ impl App {
                 return (title, button, std::mem::take(&mut self.connections));
             }
             5 => {
-                title = "脱敏事件 · UTC · 最近 150 条".into();
-                button = "清空".into();
-                rows.extend(
-                    self.paused
-                        .as_ref()
-                        .unwrap_or(&self.history)
-                        .iter()
-                        .map(|s| Item::new(s, "")),
+                title = format!(
+                    "{} · UTC · 最近 150 条",
+                    ["全部来源", "客户端", "stdout", "stderr"][self.log_source]
                 );
+                button = "清空".into();
+                let mut prior = None;
+                let mut repeats = 0;
+                for s in self
+                    .paused
+                    .as_ref()
+                    .unwrap_or(&self.history)
+                    .iter()
+                    .filter(|s| self.in_log(s))
+                {
+                    let label = s.get(11..).unwrap_or(s);
+                    if prior == Some(label)
+                        && label.starts_with("stderr ·")
+                        && let Some(last) = rows.last_mut()
+                    {
+                        repeats += 1;
+                        last.1 = format!("连续 {repeats} 条");
+                        continue;
+                    }
+                    prior = Some(label);
+                    repeats = 1;
+                    rows.push(Item::new(s, ""));
+                }
             }
             6 => {
                 if self.tool_view != "home" {
@@ -290,6 +345,7 @@ impl App {
                     ("流量统计", "stats", "策略与 24 小时"),
                     ("IP 纯度", "purity", "6 个检测站点"),
                     ("HTTP 重写", "rewrite", "管理规则"),
+                    ("网络测速与诊断", "network", "带宽 · 网站 · IP · DNS"),
                     ("从 Flutter 版导入当前订阅", "migrate", "重新拉取"),
                 ] {
                     rows.push(Item::new(name, note).act(format!("ext:{action}"), false));
@@ -315,7 +371,7 @@ impl App {
                 title = "外观与运行设置".into();
                 rows.push(
                     Item::new(
-                        "轻量玻璃 · 静态高光",
+                        "液体玻璃 · 背景折射",
                         if self.glass { "已开启" } else { "已关闭" },
                     )
                     .act("glass", self.glass),
@@ -324,6 +380,17 @@ impl App {
                 rows.push(
                     Item::new("界面外观", if self.light { "浅色" } else { "深色" })
                         .act("theme", false),
+                );
+                rows.push(
+                    Item::new(
+                        "跟随 Windows 外观",
+                        if self.system_theme {
+                            "开启"
+                        } else {
+                            "关闭"
+                        },
+                    )
+                    .act("system-theme", self.system_theme),
                 );
                 if running {
                     for m in ["rule", "global", "direct"] {
@@ -386,6 +453,14 @@ impl App {
                     );
                 }
                 rows.push(Item::new("复制脱敏诊断信息", "复制").act("ext:diagnostic", false));
+                rows.push(
+                    Item::new("备份所有已导入配置与设置", "加密 .kzw").act("save-workspace", false),
+                );
+                rows.push(
+                    Item::new("恢复设置并追加配置 · 须停止内核", "选择 .kzw / JSON")
+                        .act("restore-workspace", false),
+                );
+                rows.push(Item::new("导出脱敏诊断", "文本文件").act("export-log", false));
                 rows.push(Item::new("Kazenlo Rust", env!("CARGO_PKG_VERSION")));
                 rows.push(
                     Item::new(
@@ -431,6 +506,25 @@ impl App {
             return;
         }
         let running = self.core.is_some();
+        let (mixed, control, kernel) = self
+            .core
+            .as_ref()
+            .map(|c| {
+                (
+                    format!(
+                        "{}:{}",
+                        if c.prefs.allow_lan {
+                            "0.0.0.0"
+                        } else {
+                            "127.0.0.1"
+                        },
+                        c.port
+                    ),
+                    c.ctl.address.to_string(),
+                    c.version.clone(),
+                )
+            })
+            .unwrap_or_else(|| (String::new(), String::new(), engine::VERSION.into()));
         let endpoint = if self.mask_hosts {
             "隐私显示".to_owned()
         } else if let Some(c) = &self.core {
@@ -463,6 +557,8 @@ impl App {
         let light = self.light;
         let paused = self.paused.is_some();
         let testing = self.pending > 0;
+        let measuring = self.measuring;
+        let network = self.tool_view == "network";
         let page = self.page;
         let data = if page != 0 && (refresh || ![3, 4].contains(&page)) {
             let (sub, tool, mut rows) = self.rows();
@@ -477,6 +573,11 @@ impl App {
             None
         };
         let _ = self.view.upgrade_in_event_loop(move |w| {
+            w.set_network(network);
+            w.set_measuring(measuring);
+            w.set_mixed(mixed.into());
+            w.set_control(control.into());
+            w.set_kernel(kernel.into());
             w.set_endpoint(endpoint.into());
             w.set_running(running);
             w.set_busy(false);
@@ -594,6 +695,7 @@ impl App {
         if self.core.as_mut().is_some_and(|c| c.alive()) {
             return result;
         }
+        self.results.clear();
         self.core = None;
         self.book = crate::history::Book::open(&self.dir).ok();
         self.groups = Json::Null;
@@ -620,6 +722,37 @@ impl App {
         }
         self.after_change()
     }
+    fn memory(&self, trim: bool) -> Result<()> {
+        use windows_sys::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
+        fn sample(h: windows_sys::Win32::Foundation::HANDLE, trim: bool) -> Result<usize> {
+            let mut data = PROCESS_MEMORY_COUNTERS::default();
+            unsafe {
+                if trim && K32EmptyWorkingSet(h) == 0 {
+                    return Err("工作集释放失败".into());
+                }
+                if K32GetProcessMemoryInfo(h, &mut data, std::mem::size_of_val(&data) as u32) == 0 {
+                    return Err("内存采样失败".into());
+                }
+            }
+            Ok(data.WorkingSetSize)
+        }
+        let core = if let Some(c) = &self.core {
+            sample(c.process_handle(), trim)?
+        } else {
+            0
+        };
+        let ui = sample(unsafe { GetCurrentProcess() }, trim)?;
+        let total = core + ui;
+        let _ = self.view.upgrade_in_event_loop(move |w| {
+            let mib = |v: usize| format!("{:.1} MiB", v as f64 / 1048576.);
+            w.set_mem_core(mib(core).into());
+            w.set_mem_ui(mib(ui).into());
+            let tenth = |n: usize| (n as f64 * 10. / 1048576.).round() as u64;
+            w.set_mem_total(format!("{:.1} MiB", (tenth(core) + tenth(ui)) as f64 / 10.).into());
+            w.set_fraction(core as f32 / total.max(1) as f32);
+        });
+        Ok(())
+    }
     fn plot(&self) {
         if self.visible && self.page == 0 {
             let data = self.traffic.clone();
@@ -637,6 +770,18 @@ impl App {
         }
     }
     fn tick(&mut self) -> Result<()> {
+        if self.visible && self.system_theme && library::now() >= self.theme_poll {
+            self.theme_poll = library::now() + 5;
+            if let Some(light) = system_light()
+                && self.light != light
+            {
+                self.light = light;
+                self.present(true);
+            }
+        }
+        if self.visible && self.page == 0 {
+            self.memory(false)?;
+        }
         let Some(c) = self.core.as_mut() else {
             return Ok(());
         };
@@ -694,12 +839,23 @@ impl App {
                         .unwrap_or(text(&m["destinationIP"]));
                     Item::new(
                         format!(
-                            "{}   {}",
+                            "{}   {}    {}",
                             text(&m["network"]),
                             if self.mask_hosts {
                                 "••••••"
                             } else {
                                 host
+                            },
+                            if self.mask_hosts {
+                                String::new()
+                            } else {
+                                v["chains"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(Json::as_str)
+                                    .collect::<Vec<_>>()
+                                    .join(" → ")
                             }
                         ),
                         format!(
@@ -717,18 +873,135 @@ impl App {
     fn change_profile(&mut self, path: Option<PathBuf>) -> Result<()> {
         self.activate(path)
     }
+    fn workspace(&mut self, path: &std::path::Path, export: bool) -> Result<()> {
+        let legacy = !export
+            && path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("json"));
+        if !legacy
+            && !path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("kzw"))
+        {
+            return Err("请选择 .kzw 备份".into());
+        }
+        if self.fetching || self.checking {
+            return Err("请等待更新完成".into());
+        }
+        let old = crate::prefs::Prefs::read(&self.dir)?;
+        if export {
+            crate::vault::Backup {
+                format: 1,
+                profiles: self
+                    .profiles
+                    .iter()
+                    .map(|p| library::Profile::load(&p.file))
+                    .collect::<Result<Vec<_>>>()?,
+                prefs: old,
+                light: self.light,
+                glass: self.glass,
+                mask_hosts: self.mask_hosts,
+                probe: self.probe.clone(),
+            }
+            .save(path)?;
+            self.notice = "已备份配置库与偏好，仅限本机当前账户".into();
+            return Ok(());
+        }
+        if self.core.is_some() {
+            return Err("请先停止内核再恢复备份".into());
+        }
+        if legacy {
+            let paths = crate::vault::flutter(path, &self.dir)?;
+            self.notice = format!("已离线追加 {} 份旧版配置，未改变任何网络设置", paths.len());
+            for file in paths {
+                self.upsert(library::Profile::load(&file)?.summary(file));
+            }
+            return Ok(());
+        }
+        let b = crate::vault::Backup::load(path)?;
+        let paths = b.restore(&self.dir)?;
+        let previous = (
+            self.light,
+            self.glass,
+            self.mask_hosts,
+            self.probe.clone(),
+            self.auto_kernel,
+        );
+        (
+            self.light,
+            self.glass,
+            self.mask_hosts,
+            self.probe,
+            self.auto_kernel,
+        ) = (b.light, b.glass, b.mask_hosts, b.probe, false);
+        if let Err(e) = b.prefs.save(&self.dir).and_then(|_| self.save()) {
+            (
+                self.light,
+                self.glass,
+                self.mask_hosts,
+                self.probe,
+                self.auto_kernel,
+            ) = previous;
+            for f in paths {
+                let _ = fs::remove_file(f);
+            }
+            old.save(&self.dir)?;
+            return Err(e);
+        }
+        for (p, file) in b.profiles.iter().zip(paths) {
+            self.upsert(p.summary(file));
+        }
+        self.notice = format!(
+            "已追加 {} 个配置，未切换当前配置。请手动检查更新和网络开关",
+            b.profiles.len()
+        );
+        Ok(())
+    }
     fn save(&self) -> Result<()> {
         let tmp = self.dir.join("state.new");
         fs::write(
             &tmp,
-            json!({"profile":self.profile,"light":self.light,"glass":self.glass,"probe":self.probe,"start":self.auto_start,"mask_hosts":self.mask_hosts,"automatic":self.automatic,"next_check":self.next_check}).to_string(),
+            json!({"profile":self.profile,"light":self.light,"system_theme":self.system_theme,"glass":self.glass,"probe":self.probe,"start":self.auto_start,"mask_hosts":self.mask_hosts,"automatic":self.automatic,"next_check":self.next_check}).to_string(),
         )
         .and_then(|_| fs::rename(tmp, self.dir.join("state.json")))
         .map_err(|_| "保存设置失败".into())
     }
     fn command(&mut self, s: &str) -> Result<()> {
-        if let Some(cmd) = s.strip_prefix("ext:") {
+        if let Some(task) = s.strip_prefix("measure:") {
+            if self.measuring {
+                return Err("已有检测进行中".into());
+            }
+            let c = self.core.as_ref().ok_or("请启动内核")?;
+            if c.authenticated {
+                return Err("网络工具暂不支持认证入口".into());
+            }
+            let task = if let Some(q) = task.strip_prefix("dns:") {
+                let host = q.trim();
+                if host.len() > 253
+                    || host.is_empty()
+                    || !host
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+                {
+                    return Err("请输入有效域名，国际域名请用 Punycode".into());
+                }
+                format!("dns:{host}")
+            } else {
+                task.to_owned()
+            };
+            let (port, pid, mask, send) = (c.port, c.pid(), self.mask_hosts, self.send.clone());
+            self.results.clear();
+            self.measuring = true;
+            thread::spawn(move || {
+                let result = crate::measure::query(&task, port, mask);
+                let _ = send.send(Event::Measured(pid, result));
+            });
+        } else if let Some(cmd) = s.strip_prefix("ext:") {
             self.extra(cmd)?;
+        } else if s == "network-overview" {
+            self.page = 6;
+            self.tool_view = "network".into();
+            self.search.clear();
         } else if let Some(id) = s.strip_prefix("page:") {
             if self.core.is_some() && self.groups.is_null() {
                 self.refresh_groups()?;
@@ -736,7 +1009,22 @@ impl App {
             self.tool_view = "home".into();
             self.page = id.parse().unwrap_or(0);
             self.search.clear();
+        } else if s == "trim" {
+            self.memory(true)?;
+            self.notice = "已请求释放两个进程的空闲工作集，活跃页面会重新载入".into();
+        } else if s == "copy-control" || s == "copy-mixed" {
+            let c = self.core.as_ref().ok_or("未监听")?;
+            let data = if s == "copy-control" {
+                c.ctl.address.to_string()
+            } else {
+                format!("127.0.0.1:{}", c.port)
+            };
+            arboard::Clipboard::new()
+                .and_then(|mut c| c.set_text(data))
+                .map_err(|_| "复制失败")?;
+            self.notice = "已复制本机访问地址".into();
         } else if s == "privacy" {
+            self.results.clear();
             self.mask_hosts = !self.mask_hosts;
             self.save()?;
         } else if s == "folder" {
@@ -787,13 +1075,16 @@ impl App {
             } else {
                 Some(self.history.clone())
             };
-        } else if s == "copy-log" {
+        } else if s == "log-filter" {
+            self.log_source = (self.log_source + 1) % 4;
+        } else if s == "copy-log" || s == "last-log" {
             let data = self
                 .paused
                 .as_ref()
                 .unwrap_or(&self.history)
                 .iter()
-                .filter(|s| s.to_lowercase().contains(&self.search))
+                .filter(|s| self.in_log(s) && s.to_lowercase().contains(&self.search))
+                .take(if s == "last-log" { 50 } else { 150 })
                 .cloned()
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -816,12 +1107,22 @@ impl App {
                     w.set_editing(true);
                 }
             });
-        } else if let Some(raw) = s.strip_prefix("draft:") {
+        } else if s == "new-yaml" {
+            self.open_editor("yaml", engine::SAMPLE.into());
+        } else if s == "new-toml" {
+            self.open_editor("toml","socks5 = \"127.0.0.1:1080\"\nhttp_connect = \"127.0.0.1:8080\"\ndefault_action = \"direct\"\n\n[[rules]]\nmatch = \"domain_suffix\"\nvalue = \"example.invalid\"\naction = \"reject\"\n".into());
+        } else if let Some(raw) = s.strip_prefix("toml:") {
+            self.launch_download(library::convert_toml(raw)?, None, Some("本地副本".into()))?;
+        } else if let Some(raw) = s
+            .strip_prefix("draft:")
+            .or_else(|| s.strip_prefix("apply-draft:"))
+        {
             let doc: serde_yaml::Value = serde_yaml::from_str(raw).map_err(|_| "YAML 格式错误")?;
             if !doc.is_mapping() {
                 return Err("需要 YAML 对象".into());
             }
             self.launch_download(raw.into(), None, Some("本地副本".into()))?;
+            self.apply_next = s.starts_with("apply-draft:");
         } else if s == "paste" {
             let raw = arboard::Clipboard::new()
                 .and_then(|mut c| c.get_text())
@@ -884,7 +1185,14 @@ impl App {
             } else {
                 self.start()?;
             }
+        } else if s == "system-theme" {
+            self.system_theme = !self.system_theme;
+            if self.system_theme {
+                self.light = system_light().ok_or("读取系统外观失败")?;
+            }
+            self.save()?;
         } else if s == "theme" {
+            self.system_theme = false;
             self.light = !self.light;
             self.save()?;
         } else if s == "glass" {
@@ -972,6 +1280,10 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
         .unwrap_or_default();
     let mut app = App {
         profiles: crate::library::scan(&dir),
+        apply_next: false,
+        log_source: 0,
+        measuring: false,
+        results: vec![],
         tool_view: "home".into(),
         stats: Json::Null,
         rewrites: Json::Null,
@@ -997,6 +1309,8 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
         core: None,
         profile: saved["profile"].as_str().map(PathBuf::from),
         page: 0,
+        system_theme: saved["system_theme"] == true,
+        theme_poll: 0,
         light: saved["light"].as_bool().unwrap_or(false),
         glass: saved["glass"].as_bool().unwrap_or(true),
         visible: true,
@@ -1043,6 +1357,35 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                 app.notice.clear();
                 app.command(&s)
             }
+            Ok(Event::Measured(pid, rows)) => {
+                app.measuring = false;
+                if app.core.as_ref().is_some_and(|c| c.pid() == pid) {
+                    app.results = rows;
+                    if app.mask_hosts {
+                        app.results
+                            .retain(|(k, _)| !matches!(k.as_str(), "出口 IP" | "A" | "AAAA"));
+                    }
+                }
+                Ok(())
+            }
+            Ok(Event::Workspace(path, export)) => app.workspace(&path, export),
+            Ok(Event::Export(p, log)) => (|| {
+                let doc = if log {
+                    format!(
+                        "Kazenlo {} / bundled {} / profiles {} / running {}\n{}",
+                        env!("CARGO_PKG_VERSION"),
+                        engine::VERSION,
+                        app.profiles.len(),
+                        app.core.is_some(),
+                        app.history.iter().cloned().collect::<Vec<_>>().join("\n")
+                    )
+                } else {
+                    app.read_profile()?
+                };
+                fs::write(p, doc).map_err(|_| "导出失败")?;
+                app.notice = "已导出".into();
+                Ok(())
+            })(),
             Ok(Event::Backup(p)) => app.backup(&p),
             Ok(Event::Open(p)) => {
                 app.notice.clear();

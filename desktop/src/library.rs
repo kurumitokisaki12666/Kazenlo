@@ -45,6 +45,13 @@ pub fn now() -> u64 {
         .as_secs()
 }
 pub fn legacy(path: &Path) -> Result<String> {
+    if fs::metadata(path).map_err(|_| "无法读取配置")?.len() > LIMIT as u64 {
+        return Err("配置过大".into());
+    }
+    let raw = fs::read_to_string(path).map_err(|_| "无法读取 TOML")?;
+    convert_toml(&raw)
+}
+pub fn convert_toml(raw: &str) -> Result<String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Legacy {
@@ -69,11 +76,7 @@ pub fn legacy(path: &Path) -> Result<String> {
             _ => Err("TOML 动作无效".into()),
         }
     }
-    if fs::metadata(path).map_err(|_| "无法读取配置")?.len() > LIMIT as u64 {
-        return Err("配置过大".into());
-    }
-    let raw = fs::read_to_string(path).map_err(|_| "无法读取 TOML")?;
-    let cfg: Legacy = toml::from_str(&raw).map_err(|_| "仅支持 AvenRoute 旧版 TOML 分流配置")?;
+    let cfg: Legacy = toml::from_str(raw).map_err(|_| "仅支持 AvenRoute 旧版 TOML 分流配置")?;
     if !cfg.socks5.ip().is_loopback() || !cfg.http_connect.ip().is_loopback() {
         return Err("预览版仅支持本机入口".into());
     }

@@ -218,6 +218,30 @@ impl App {
                     human(number(&self.stats["uploadTotal"]))
                 )
             }
+            "network" => {
+                for (k, v) in &self.results {
+                    items.push(Item::new(k, v));
+                }
+                items.push(
+                    Item::new("网站连通性 · 通过 Mixed 访问 10 个站点", "开始检测")
+                        .act("measure:matrix", false),
+                );
+                items.push(
+                    Item::new("Gemini 连通性", "系统与代理对比").act("measure:gemini", false),
+                );
+                items.push(Item::new("出口 IP 与归属地", "查询第三方").act("measure:geo", false));
+                for (i, (name, _)) in crate::measure::BAND.iter().enumerate() {
+                    items.push(
+                        Item::new(*name, "下载测速").act(format!("measure:speed:{i}"), false),
+                    );
+                }
+                if self.measuring {
+                    "检测中 · 请稍候"
+                } else {
+                    "按需访问第三方 · 下载测速会消耗对应流量"
+                }
+                .into()
+            }
             "purity" => {
                 for (i, (name, _)) in SITES.iter().enumerate() {
                     items
@@ -339,7 +363,7 @@ impl App {
                     self.tool_view = "confirm".into();
                 }
             }
-            "stats" | "purity" | "rewrite" | "home" => self.tool_view = cmd.into(),
+            "network" | "stats" | "purity" | "rewrite" | "home" => self.tool_view = cmd.into(),
             "migrate" => {
                 let settings = self
                     .dir

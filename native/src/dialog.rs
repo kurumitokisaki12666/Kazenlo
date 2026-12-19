@@ -4,14 +4,23 @@ use windows_sys::Win32::UI::Controls::Dialogs::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 pub fn choose(input: &str) -> Result<Value, String> {
-    let save = !matches!(input, "open" | "open-desktop");
+    let save = !matches!(input, "open" | "open-desktop" | "open-workspace");
     let mut name = vec![0u16; 32_768];
     if save {
         for (slot, unit) in name.iter_mut().zip(input.encode_utf16().take(255)) {
             *slot = unit;
         }
     }
-    let filter: Vec<u16> = if input.ends_with(".kzb") {
+    let workspace = input.ends_with(".kzw") || input == "open-workspace";
+    let filter: Vec<u16> = if input == "open-workspace" {
+        "Kazenlo (*.kzw;*.json)\0*.kzw;*.json\0\0"
+            .encode_utf16()
+            .collect()
+    } else if workspace {
+        "Kazenlo (*.kzw)\0*.kzw\0\0".encode_utf16().collect()
+    } else if input.ends_with(".txt") {
+        "Text (*.txt)\0*.txt\0\0".encode_utf16().collect()
+    } else if input.ends_with(".kzb") {
         "Kazenlo (*.kzb)\0*.kzb\0\0".encode_utf16().collect()
     } else if input == "open-desktop" {
         "Kazenlo (*.yaml;*.yml;*.toml;*.kzb)\0*.yaml;*.yml;*.toml;*.kzb\0\0"
@@ -22,7 +31,11 @@ pub fn choose(input: &str) -> Result<Value, String> {
             .encode_utf16()
             .collect()
     };
-    let default_ext = if input.ends_with(".kzb") {
+    let default_ext = if workspace {
+        "kzw\0"
+    } else if input.ends_with(".txt") {
+        "txt\0"
+    } else if input.ends_with(".kzb") {
         "kzb\0"
     } else if save && input.ends_with(".toml") {
         "toml\0"

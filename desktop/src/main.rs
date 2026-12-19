@@ -5,12 +5,14 @@ mod controller;
 mod dialog;
 mod engine;
 mod flags;
+mod glass;
 mod http {
     include!("../../native/src/http.rs");
 }
 mod history;
 mod library;
 mod login;
+mod measure;
 mod prefs;
 mod nodes {
     include!("../../native/src/nodes.rs");
@@ -24,6 +26,7 @@ mod sysproxy;
 mod traffic;
 mod ui;
 mod upgrade;
+mod vault;
 use app::Event;
 use slint::ComponentHandle;
 use std::{fs, path::PathBuf};
@@ -58,6 +61,8 @@ fn run() -> Result<(), String> {
         let _ = fs::remove_file(home.join(name));
     }
     let w = ui::Desktop::new().map_err(|e| e.to_string())?;
+    w.global::<ui::Palette>().on_lens(glass::render);
+    w.on_inspect(glass::inspect);
     let weak_editor = w.as_weak();
     w.on_rule_op(move |op, i, line| {
         use slint::Model;
@@ -113,7 +118,35 @@ fn run() -> Result<(), String> {
     let sender = tx.clone();
     w.on_command(move |cmd| {
         let Some(w) = weak.upgrade() else { return };
-        if cmd == "backup" {
+        if cmd == "save-workspace" || cmd == "restore-workspace" {
+            let export = cmd == "save-workspace";
+            match dialog::choose(if export {
+                "Kazenlo.kzw"
+            } else {
+                "open-workspace"
+            }) {
+                Ok(v) => {
+                    if let Some(path) = v["path"].as_str() {
+                        let _ = sender.send(Event::Workspace(path.into(), export));
+                    }
+                }
+                Err(e) => w.set_message(e.into()),
+            }
+        } else if cmd == "export-config" || cmd == "export-log" {
+            let log = cmd == "export-log";
+            match dialog::choose(if log {
+                "Kazenlo-diagnostics.txt"
+            } else {
+                "Kazenlo.yaml"
+            }) {
+                Ok(v) => {
+                    if let Some(path) = v["path"].as_str() {
+                        let _ = sender.send(Event::Export(path.into(), log));
+                    }
+                }
+                Err(e) => w.set_message(e.into()),
+            }
+        } else if cmd == "backup" {
             match dialog::choose("Kazenlo.kzb") {
                 Ok(v) => {
                     if let Some(path) = v["path"].as_str() {

@@ -152,6 +152,9 @@ pub struct Engine {
     home: PathBuf,
 }
 impl Engine {
+    pub fn process_handle(&self) -> windows_sys::Win32::Foundation::HANDLE {
+        self.child.as_raw_handle()
+    }
     pub fn pid(&self) -> u32 {
         self.child.id()
     }

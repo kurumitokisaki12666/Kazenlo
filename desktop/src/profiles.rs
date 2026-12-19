@@ -71,6 +71,9 @@ impl App {
             Item::new("本机直连示例 · Mixed 17890", "使用示例")
                 .act("sample", self.profile.is_none()),
         );
+        items.push(Item::new("新建 YAML", "打开示例").act("new-yaml", false));
+        items.push(Item::new("新建 TOML", "转换为 Mixed").act("new-toml", false));
+        items.push(Item::new("导出当前 YAML · 包含凭据", "保存到文件").act("export-config", false));
         items
     }
     pub(super) fn managed_path(&self, id: &str) -> Result<PathBuf> {
@@ -109,7 +112,33 @@ impl App {
                 } else {
                     &source
                 };
-                let profile = Profile::import(input, previous.as_ref(), title)?;
+                let local = title.as_deref() == Some("本地副本") && previous.is_none();
+                let mut profile = if local {
+                    let doc: serde_yaml::Value =
+                        serde_yaml::from_str(input).map_err(|_| "本地 YAML 无效")?;
+                    let port = doc
+                        .get("mixed-port")
+                        .map(|v| {
+                            serde_yaml::from_value::<u16>(v.clone()).map_err(|_| "Mixed 端口无效")
+                        })
+                        .transpose()?;
+                    Profile {
+                        title: "本地副本".into(),
+                        yaml: input.into(),
+                        overrides: None,
+                        local_port: port,
+                        url: None,
+                        updated: library::now(),
+                        count: doc["proxies"].as_sequence().map_or(0, Vec::len) as u64,
+                        choices: Default::default(),
+                        interval: 0,
+                    }
+                } else {
+                    Profile::import(input, previous.as_ref(), title)?
+                };
+                if let Some(old) = previous {
+                    profile.overrides = old.overrides;
+                }
                 Engine::check(&dir, &profile.runtime(17890)?)?;
                 Ok(profile)
             })();
@@ -124,6 +153,7 @@ impl App {
         r: Result<Profile>,
     ) -> Result<()> {
         self.fetching = false;
+        let apply = std::mem::take(&mut self.apply_next);
         let mut p = r?;
         let active = self.profile.as_ref() == Some(&file);
         if update {
@@ -157,14 +187,14 @@ impl App {
         if active {
             self.after_change()?
         }
-        if !update && self.core.is_none() {
+        if !update && (apply || self.core.is_none()) {
             self.change_profile(Some(file))?;
         }
         self.notice = format!(
             "{}成功 · {} 个节点{}",
             if update { "更新" } else { "导入" },
             p.count,
-            if !update && self.core.is_some() {
+            if !update && !apply && self.core.is_some() {
                 "，点击名称切换"
             } else {
                 ""

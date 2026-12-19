@@ -53,12 +53,12 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 pub fn get(url: &str, redirects: bool, limit: usize) -> io::Result<Response> {
-    get_with_ua(url, "Kazenlo/0.0.2", redirects, limit, true)
+    get_with_ua(url, "Kazenlo/0.0.2", redirects, limit, true,None)
 }
 
 pub fn fetch_subscription(url: &str, limit: usize) -> io::Result<Response> {
     // Mihomo-compatible User-Agent so subscription endpoints return Clash/Mihomo YAML directly
-    get_with_ua(url, "clash-verge/v2.0.0 Kazenlo/0.0.2", true, limit, false)
+    get_with_ua(url, "clash-verge/v2.0.0 Kazenlo/0.0.2", true, limit, false,None)
 }
 
 fn get_with_ua(
@@ -67,6 +67,7 @@ fn get_with_ua(
     redirects: bool,
     limit: usize,
     require_https: bool,
+    probe:Option<(u16,bool)>,
 ) -> io::Result<Response> {
     let parsed = Url::parse(raw_url.trim())
         .map_err(|e| io::Error::other(format!("无效 URL：{e}")))?;
@@ -88,11 +89,12 @@ fn get_with_ua(
         resource.push_str(q);
     }
 
+    let proxy=probe.map(|(port,_)|wide(&format!("127.0.0.1:{port}")));
     let session = Handle::new(unsafe {
         WinHttpOpen(
             wide(user_agent).as_ptr(),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            null(),
+            if proxy.is_some(){WINHTTP_ACCESS_TYPE_NAMED_PROXY}else{WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY},
+            proxy.as_ref().map_or(null(),|p|p.as_ptr()),
             null(),
             0,
         )
@@ -144,6 +146,7 @@ fn get_with_ua(
             null_mut(),
         )
     })?;
+    let mut received=0usize;
     let mut response = Response {
         code,
         location: None,
@@ -180,11 +183,17 @@ fn get_with_ua(
             if read == 0 {
                 break;
             }
-            if response.body.len() + read as usize > limit {
+            received+=read as usize;
+            if received > limit {
                 return Err(io::Error::other("响应内容超出大小限制。"));
             }
-            response.body.extend_from_slice(&chunk[..read as usize]);
+            if !matches!(probe,Some((_,true))){response.body.extend_from_slice(&chunk[..read as usize]);}
         }
     }
+    if matches!(probe,Some((_,true))){response.body=received.to_le_bytes().to_vec();}
     Ok(response)
+}
+#[allow(dead_code)]
+pub fn measure(url:&str,port:u16,limit:usize,count_only:bool)->io::Result<Response>{
+    get_with_ua(url,"Kazenlo Windows",false,limit,false,Some((port,count_only)))
 }
