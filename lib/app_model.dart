@@ -59,7 +59,7 @@ class AppModel extends ChangeNotifier {
   }
 
   static const appVersion = '0.6.3';
-  static const baseline = '0.3.5-rc.1';
+  static const baseline = '0.3.5+win.063';
   static String get bundledVersion => Platform.isAndroid ? '0.3.5' : baseline;
   static const logLimit = 1500;
   static const defaultBypass =
@@ -437,7 +437,10 @@ class AppModel extends ChangeNotifier {
         final saved = Profile.fromJson(json['saved'] as Map);
         final applied = Profile.fromJson(json['applied'] as Map);
         final mode = ThemeMode.values.byName(json['theme'] as String);
-        final version = json['version'] as String;
+        final storedVersion = json['version'] as String;
+        final version = Platform.isWindows && storedVersion == '0.3.5-rc.1'
+            ? bundledVersion
+            : storedVersion;
         if (version != bundledVersion && !RegExp(r'^\d+\.\d+\.\d+$').hasMatch(version)) {
           throw const FormatException('内核版本格式无效。');
         }
@@ -831,8 +834,8 @@ class AppModel extends ChangeNotifier {
   }
 
   static int _compareSemver(String a, String b) {
-    final pa = a.split('-').first.split('.').map((s) => int.tryParse(s) ?? 0).toList();
-    final pb = b.split('-').first.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+    final pa = a.split('+').first.split('-').first.split('.').map((s) => int.tryParse(s) ?? 0).toList();
+    final pb = b.split('+').first.split('-').first.split('.').map((s) => int.tryParse(s) ?? 0).toList();
     final len = max(pa.length, pb.length);
     for (var i = 0; i < len; i++) {
       final da = i < pa.length ? pa[i] : 0;

@@ -152,7 +152,7 @@ jobs:
       - id: pin
         shell: bash
         run: |
-          rev="$(tr -d '\r\n' < Kazenlo/avenroute.rev)"
+          rev="$(tr -d '\r\n' < Kazenlo/windows-avenroute.rev)"
           [[ "$rev" =~ ^[0-9a-f]{40}$ ]]
           echo "rev=$rev" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4

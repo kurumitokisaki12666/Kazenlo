@@ -10,21 +10,21 @@
 
 Kazenlo 是 [AvenRoute](https://github.com/kurumitokisaki12666/AvenRoute) 纯 Rust 代理内核的 Windows x64 桌面客户端（Flutter 界面）。它负责导入订阅与配置、管理代理组和节点、诊断分流规则、启停内核，并把内核的运行状态、流量与连接情况展示出来；真正的协议与分流由内置的 AvenRoute 内核完成，不依赖外部代理程序。
 
-## Windows x64 · 0.6.3 本地候选版
+## Windows x64 · [0.6.3 正式版](https://github.com/kurumitokisaki12666/Kazenlo/releases/tag/v0.6.3)
 
-内核为 AvenRoute 0.3.5-rc.1。本版未签名。请退出旧版并备份设置后再试用，不要同时运行两套客户端。请从可信来源获取安装包，校验 SHA-256，在受保护目录运行。安装器可选择简体中文。
+内核为 [AvenRoute 0.3.5+win.063](https://github.com/kurumitokisaki12666/AvenRoute/commit/ac25430fa0fb32c80e38bcd6bed68eb1b0457631)。本版未签名。请退出旧版并备份设置后再升级，不要同时运行两套客户端。请从可信来源获取安装包，校验 SHA-256，在受保护目录运行。安装器可选择简体中文。
 
 - 配置页顶部可直接粘贴订阅或单个节点，支持形如 socks5://[2001:db8::1]:1080 的 IPv6 链接。批量内容请用「批量粘贴」。配置摘要默认隐藏原文，点击「编辑原文」展开。保存并应用成功后同步保存，失败时保留草稿。
-- 对已启动的 YAML 配置，概览出现「热切换」时可在系统代理和 TUN 间切换。先保存并应用草稿。启用 TUN 需要管理员权限，启用成功后关闭客户端此前设置的系统代理。TUN 关闭会中断使用该虚拟网卡的连接。监听端口、认证或捕获网段等改变仍可能需要重启。
+- 对已启动的 YAML 配置，概览出现「热切换」时可在系统代理和 TUN 间切换。先保存并应用草稿。启用 TUN 需要管理员权限，Windows 会先检查虚拟网卡 IPv4 和 IPv6 地址是否冲突，可能需要几秒。两个地址可用并且路由就绪后，客户端才会撤销此前设置的系统代理。TUN 关闭会中断使用该虚拟网卡的连接。监听端口、认证或捕获网段等改变仍可能需要重启。
 - 开启 TUN 前确认配置中的 auto-route 和 route-address。未指定 TUN 段时客户端准备自动路由，未列出网段时内核可能接管全局流量。显式关闭自动路由的配置需自行管理路由。请勿在需要维持远程连接的设备上直接试验。
-- 该候选版尚未验证管理员 TUN 接管、系统代理实际交接和安装卸载。切换异常时先检查日志、管理员权限、wintun.dll 及捕获网段。
+- 同一台机器请只启用一个负责全局路由的 TUN。若两个预留 IPv4 网段均已被占用，内核会拒绝开卡。切换异常时先检查日志、管理员权限、wintun.dll 及捕获网段。
 
-## 上一公开版本 · [0.6.2 正式版](https://github.com/kurumitokisaki12666/Kazenlo/releases/tag/v0.6.2)
+## 安装与使用
 
-随包内核为 [AvenRoute 0.3.4](https://github.com/kurumitokisaki12666/AvenRoute/releases/tag/v0.3.4)。客户端与内核 EXE 未签名。请核对 SHA-256，仅在可信目录运行，优先使用安装版。客户端启动请求管理员权限。可写目录中的便携文件及在线更新缓存缺少与受保护安装目录等价的防替换保证，哈希无法认证发布者。
+客户端与内核 EXE 未签名。请核对 SHA-256，仅在可信目录运行，优先使用安装版。客户端启动请求管理员权限。可写目录中的便携文件及在线更新缓存缺少与受保护安装目录等价的防替换保证，哈希无法认证发布者。
 
-- 安装包 `Kazenlo-0.6.2-windows-x64-setup.exe` 支持简体中文，默认安装到 Program Files。
-- 便携包 `Kazenlo-0.6.2-windows-x64-portable.zip` 请完整解压，保留驱动和运行库。两个版本默认共用 `%LOCALAPPDATA%\Kazenlo`。先退出旧客户端，备份设置后再升级。不要共享包含订阅或凭据的设置文件。
+- 安装包 `Kazenlo-0.6.3-windows-x64-setup.exe` 支持简体中文，默认安装到 Program Files。
+- 便携包 `Kazenlo-0.6.3-windows-x64-portable.zip` 请完整解压，保留驱动和运行库。两个版本默认共用 `%LOCALAPPDATA%\Kazenlo`。先退出旧客户端，备份设置后再升级。不要共享包含订阅或凭据的设置文件。
 - 首次启动默认运行回环直连示例。导入订阅后，在「代理」页选择节点。要让遵循 Windows 代理设置的应用走代理，请手动打开「系统代理」。TUN 会更改路由，启用前阅读随附的 WINDOWS-TUN.md。
 - 「检测 Gemini 连接」仅在点击时请求两次公开首页，分别走系统网络与本机 HTTP 代理，不携带登录凭据，不修改系统设置。可达不代表账号或应用登录正常。
 
@@ -53,7 +53,7 @@ Kazenlo 是 [AvenRoute](https://github.com/kurumitokisaki12666/AvenRoute) 纯 Ru
 
 ## 构建与验证
 
-Windows x64 构建需要 Flutter、Rust MSVC、Visual Studio C++ 及配套的 AvenRoute 0.3.5-rc.1 源码。请用 -CoreSource 指定内核仓库目录，脚本会从源码编译内核，并从固定校验的 0.3.4 发行包提取驱动、示例和许可证。
+Windows x64 构建需要 Flutter、Rust MSVC、Visual Studio C++ 及配套的 AvenRoute 0.3.5+win.063 源码。Windows 对应提交记录在 windows-avenroute.rev，发布页同时附带内核源码 ZIP。请用 -CoreSource 指定内核源码目录，脚本会从源码编译内核，并从固定校验的 0.3.4 发行包提取驱动、示例和许可证。
 
 ```powershell
 .\build-windows.ps1 -Flutter "<path-to-flutter.bat>" -CoreSource "<path-to-AvenRoute>"
