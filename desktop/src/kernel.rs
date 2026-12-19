@@ -38,7 +38,8 @@ fn admin() -> bool {
 }
 pub fn selected(dir: &Path, installed: &str) -> Result<Option<Pair>> {
     let pin = dir.join("kernel.kzp");
-    if admin() || !Prefs::read(dir)?.auto_kernel || !pin.exists() {
+    let prefs = Prefs::read(dir)?;
+    if admin() || !(prefs.auto_kernel || prefs.manual_kernel) || !pin.exists() {
         return Ok(None);
     }
     let raw = library::crypt(&fs::read(pin).map_err(|_| "内核更新记录读取失败")?, false)?;
@@ -49,9 +50,9 @@ pub fn selected(dir: &Path, installed: &str) -> Result<Option<Pair>> {
         Err(e) => Err(e),
     }
 }
-pub fn check(home: &Path) -> Result<String> {
+pub fn check(home: &Path) -> Result<(String, bool)> {
     if admin() {
-        return Ok("管理员模式仅使用随包内核".into());
+        return Ok(("管理员模式仅使用随包内核".into(), false));
     }
     let current = selected(home, VERSION)?
         .map(|p| p.version)
@@ -61,9 +62,9 @@ pub fn check(home: &Path) -> Result<String> {
     )
     .map_err(|_| "内核检查或下载校验失败，保留原版本")?;
     if info["available"] != true {
-        return Ok(format!("内核 {current} 已是最新"));
+        return Ok((format!("内核 {current} 已是最新"), false));
     }
-    register(home, &info, &current)
+    register(home, &info, &current).map(|msg| (msg, true))
 }
 fn register(home: &Path, info: &Value, current: &str) -> Result<String> {
     let pair = candidate(home, info, current)?;
@@ -136,4 +137,55 @@ fn pinned_archive_activation_and_rollback() {
         assert!(selected(&dir, old).unwrap().is_none());
     }
     fs::remove_dir_all(dir).unwrap();
+}
+
+fn release_notice(bytes: &[u8], installed: &str) -> Result<String> {
+    let v: Value = serde_json::from_slice(bytes).map_err(|_| "无法读取内核发行信息")?;
+    let tag = v["tag_name"].as_str().ok_or("缺少内核标签")?;
+    let ver = crate::upgrade::version(tag).ok_or("内核发行版本格式异常")?;
+    if v["draft"] != false || v["prerelease"] != false {
+        return Err("仅允许正式版".into());
+    }
+    if ver
+        <= crate::upgrade::version(&format!("v{}", installed.split('+').next().unwrap()))
+            .ok_or("本地版本格式异常")?
+    {
+        return Ok(format!("内核 {installed} 已是最新"));
+    }
+    let names = ["AvenRoute", "avenroute"]
+        .into_iter()
+        .flat_map(|n| ["x64", "x86_64"].map(move |a| format!("{n}-{}-windows-{a}.zip", &tag[1..])));
+    for name in names {
+        if v["assets"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|x| x["name"] == name))
+        {
+            return Ok(format!("发现内核 {tag}，可在设置中确认更新"));
+        }
+    }
+    Err("新发行版暂无 Windows x64 包".into())
+}
+pub fn notify(home: &Path) -> Result<String> {
+    let current = selected(home, VERSION)?
+        .map(|p| p.version)
+        .unwrap_or(VERSION.into());
+    let bytes = crate::http::get(
+        "https://api.github.com/repos/kurumitokisaki12666/AvenRoute/releases/latest",
+        true,
+        1048576,
+    )
+    .and_then(crate::http::Response::ok)
+    .map_err(|_| "内核版本检查失败")?;
+    release_notice(&bytes, &current)
+}
+#[test]
+fn metadata_only() {
+    let mut v = json!({"tag_name":"v0.4.2","draft":false,"prerelease":false,"assets":[{"name":"AvenRoute-0.4.2-windows-x64.zip"}]});
+    assert!(
+        release_notice(v.to_string().as_bytes(), VERSION)
+            .unwrap()
+            .contains("发现")
+    );
+    v["prerelease"] = true.into();
+    assert!(release_notice(v.to_string().as_bytes(), VERSION).is_err());
 }

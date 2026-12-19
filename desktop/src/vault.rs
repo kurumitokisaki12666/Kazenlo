@@ -60,6 +60,7 @@ impl Backup {
         b.prefs.guard = false;
         b.prefs.allow_lan = false;
         b.prefs.auto_kernel = false;
+        b.prefs.manual_kernel = false;
         for p in &mut b.profiles {
             p.interval = 0;
             p.runtime(17890)?;

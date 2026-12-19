@@ -1,0 +1,312 @@
+//! One on-demand WebView2 inspector. No system proxy or browser profile writes.
+use std::{
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+};
+use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
+use windows::{
+    Win32::{
+        Foundation::*,
+        System::{Com::*, LibraryLoader::GetModuleHandleW},
+        UI::WindowsAndMessaging::*,
+    },
+    core::{HSTRING, Interface, PCWSTR, w},
+};
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+pub fn open(
+    dir: PathBuf,
+    url: &'static str,
+    proxy: Option<std::net::SocketAddr>,
+) -> std::result::Result<(), String> {
+    if proxy.is_some_and(|p| !p.ip().is_loopback() || p.port() == 0) {
+        return Err("检测仅支持本机代理入口".into());
+    }
+    BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .map_err(|_| "请先关闭已有的检测窗口")?;
+    std::thread::spawn(move || {
+        if show(dir, url, proxy).is_err() {
+            unsafe {
+                MessageBoxW(
+                    None,
+                    w!("无法打开内置检测，请检查 Microsoft Edge WebView2 运行时。"),
+                    w!("Kazenlo"),
+                    MB_OK | MB_ICONERROR,
+                );
+            }
+        }
+        BUSY.store(false, Ordering::Release);
+    });
+    Ok(())
+}
+
+thread_local! {static ACTIVE:std::cell::RefCell<Option<ICoreWebView2Controller>>=const{std::cell::RefCell::new(None)};}
+unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    unsafe {
+        if msg == WM_SIZE {
+            ACTIVE.with(|v| {
+                if let Some(c) = v.borrow().clone() {
+                    let mut r = RECT::default();
+                    if GetClientRect(hwnd, &mut r).is_ok() {
+                        let _ = c.SetBounds(r);
+                    }
+                }
+            });
+        }
+        if msg == WM_COMMAND {
+            ACTIVE.with(|v| {
+                if let Some(c) = v.borrow().clone()
+                    && let Ok(web) = c.CoreWebView2()
+                {
+                    match wp.0 {
+                        1 => {
+                            let _ = web.GoBack();
+                        }
+                        2 => {
+                            let _ = web.Reload();
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        }
+        if msg == WM_DESTROY {
+            PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, msg, wp, lp)
+    }
+}
+struct Cleanup(HWND);
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        unsafe {
+            if IsWindow(Some(self.0)).as_bool() {
+                let _ = DestroyWindow(self.0);
+            }
+            CoUninitialize();
+        }
+    }
+}
+fn show(
+    dir: PathBuf,
+    url: &str,
+    proxy: Option<std::net::SocketAddr>,
+) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let mut cleanup = Cleanup(HWND::default());
+        let module = HINSTANCE(GetModuleHandleW(None)?.0);
+        let name = w!("Kazenlo.Purity");
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            lpszClassName: name,
+            hInstance: module,
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+        let title = if proxy.is_some() {
+            w!("Kazenlo · IP 纯度 · 本机代理")
+        } else {
+            w!("Kazenlo · IP 纯度 · 系统网络")
+        };
+        let hwnd = CreateWindowExW(
+            Default::default(),
+            name,
+            title,
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            940,
+            720,
+            None,
+            None,
+            Some(module),
+            None,
+        )?;
+        cleanup.0 = hwnd;
+        let menu = CreateMenu()?;
+        AppendMenuW(menu, MF_STRING, 1, w!("后退"))?;
+        AppendMenuW(menu, MF_STRING, 2, w!("重新检测"))?;
+        SetMenu(hwnd, Some(menu))?;
+        let opt = CoreWebView2EnvironmentOptions::default();
+        let mut args = String::from(
+            "--disable-background-networking --disk-cache-size=8388608 --disable-quic --force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+        );
+        if let Some(p) = proxy {
+            args.push_str(&format!(" --proxy-server=http://{p}"))
+        }
+        opt.set_additional_browser_arguments(args);
+        let options: ICoreWebView2EnvironmentOptions = opt.into();
+        let folder = HSTRING::from(
+            dir.join(if proxy.is_some() {
+                "inspector-proxy"
+            } else {
+                "inspector-system"
+            })
+            .as_os_str(),
+        );
+        let (tx, rx) = mpsc::channel();
+        CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
+            Box::new(move |h| {
+                CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &folder, &options, &h)
+                    .map_err(Into::into)
+            }),
+            Box::new(move |e, v| {
+                let _ = tx.send((e, v));
+                Ok(())
+            }),
+        )?;
+        let (e, v) = rx.recv()?;
+        e?;
+        let env = v.ok_or("environment")?;
+        let (tx, rx) = mpsc::channel();
+        CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
+            Box::new(move |h| {
+                let env = env.cast::<ICoreWebView2Environment10>()?;
+                let cfg = env.CreateCoreWebView2ControllerOptions()?;
+                cfg.SetIsInPrivateModeEnabled(true)?;
+                env.CreateCoreWebView2ControllerWithOptions(hwnd, &cfg, &h)
+                    .map_err(Into::into)
+            }),
+            Box::new(move |e, v| {
+                let _ = tx.send((e, v));
+                Ok(())
+            }),
+        )?;
+        let (e, v) = rx.recv()?;
+        e?;
+        let ctl = v.ok_or("controller")?;
+        let view = ctl.CoreWebView2()?;
+        let settings = view.Settings()?;
+        settings.SetAreDevToolsEnabled(false)?;
+        settings.SetIsWebMessageEnabled(false)?;
+        settings.SetAreHostObjectsAllowed(false)?;
+        settings.SetAreDefaultContextMenusEnabled(false)?;
+        let mut token = 0;
+        view.add_NewWindowRequested(
+            &NewWindowRequestedEventHandler::create(Box::new(|_, a| {
+                if let Some(a) = a {
+                    a.SetHandled(true)?
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        view.add_PermissionRequested(
+            &PermissionRequestedEventHandler::create(Box::new(|_, a| {
+                if let Some(a) = a {
+                    a.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        view.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
+            &DownloadStartingEventHandler::create(Box::new(|_, a| {
+                if let Some(a) = a {
+                    a.SetCancel(true)?
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        view.add_NavigationStarting(
+            &NavigationStartingEventHandler::create(Box::new(|_, a| {
+                if let Some(a) = a {
+                    let mut uri = windows::core::PWSTR::null();
+                    a.Uri(&mut uri)?;
+                    let dest = take_pwstr(uri);
+                    if !dest.starts_with("https://") {
+                        a.SetCancel(true)?
+                    }
+                }
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        let resize = || -> windows::core::Result<()> {
+            let mut r = RECT::default();
+            GetClientRect(hwnd, &mut r)?;
+            ctl.SetBounds(r)
+        };
+        resize()?;
+        ctl.SetIsVisible(true)?;
+        view.Navigate(&HSTRING::from(url))?;
+        ACTIVE.with(|v| v.replace(Some(ctl.clone())));
+        let _ = ShowWindow(hwnd, SW_SHOW);
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        ACTIVE.with(|v| v.replace(None));
+        ctl.Close()?;
+        Ok(())
+    }
+}
+
+#[test]
+fn embedded_loopback_proxy() {
+    use std::{
+        io::{Read, Write},
+        net::TcpListener,
+        time::{Duration, Instant},
+    };
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    l.set_nonblocking(true).unwrap();
+    let pid = std::process::id();
+    let dir = std::env::temp_dir().join(format!("kz-view-{}-{}", pid, addr.port()));
+    let worker = std::thread::spawn(move || {
+        let now = Instant::now();
+        let mut seen = false;
+        loop {
+            if let Ok((mut stream, _)) = l.accept() {
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+                let mut data = [0; 2048];
+                let count = stream.read(&mut data).unwrap_or(0);
+                seen |= data[..count].starts_with(b"CONNECT probe.invalid:443 ");
+                let _ = stream.write_all(
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            }
+            if seen || now.elapsed() > Duration::from_secs(18) {
+                unsafe {
+                    let mut after = None;
+                    while let Ok(hwnd) =
+                        FindWindowExW(None, after, w!("Kazenlo.Purity"), PCWSTR::null())
+                    {
+                        let mut owner = 0;
+                        GetWindowThreadProcessId(hwnd, Some(&mut owner));
+                        if owner == pid {
+                            PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)).unwrap();
+                            return seen;
+                        }
+                        after = Some(hwnd)
+                    }
+                }
+                if now.elapsed() > Duration::from_secs(20) {
+                    return false;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let result = show(dir.clone(), "https://probe.invalid/", Some(addr));
+    assert!(
+        worker.join().unwrap(),
+        "WebView2 did not reach isolated proxy"
+    );
+    result.unwrap();
+    for _ in 0..20 {
+        if std::fs::remove_dir_all(&dir).is_ok() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+}

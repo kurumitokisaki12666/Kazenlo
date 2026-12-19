@@ -46,6 +46,9 @@ impl App {
                     )));
                 }
                 w.set_draft(data.into());
+                if kind != "rules" {
+                    crate::forms::init(&w);
+                }
                 w.set_editing(true);
             }
         });
@@ -55,6 +58,7 @@ impl App {
             w.set_editing(false);
             w.set_draft("".into());
             w.set_kind("".into());
+            w.set_fields(Default::default());
             w.set_rule_lines(Default::default());
         });
     }
@@ -283,11 +287,28 @@ impl App {
                 .into()
             }
             "purity" => {
-                for (i, (name, _)) in SITES.iter().enumerate() {
-                    items
-                        .push(Item::new(*name, "浏览器打开 ↗").act(format!("ext:site:{i}"), false));
+                if self.core.is_some() {
+                    items.push(
+                        Item::new(
+                            "检测路径 · 仅此窗口",
+                            if self.purity_system {
+                                "系统网络"
+                            } else {
+                                "本机代理"
+                            },
+                        )
+                        .act("ext:compare", false),
+                    );
                 }
-                "第三方检测可见浏览器出口 IP · 走系统网络或 TUN".into()
+                for (i, (name, _)) in SITES.iter().enumerate() {
+                    items.push(Item::new(*name, "内置检测").act(format!("ext:site:{i}"), false));
+                }
+                if self.core.is_some() && !self.purity_system {
+                    "内置检测 · 使用本机代理 · 站点可见出口 IP"
+                } else {
+                    "内置检测 · 使用系统网络 · 站点可见出口 IP"
+                }
+                .into()
             }
             "rewrite" => {
                 let v = &self.rewrites;
@@ -355,6 +376,10 @@ impl App {
     pub(super) fn extra(&mut self, cmd: &str) -> Result<()> {
         match cmd {
             "rules" => {
+                if let Some(raw) = self.native_source()? {
+                    self.open_editor("native", raw);
+                    return Ok(());
+                }
                 let current = rules(&self.read_profile()?)?;
                 self.open_editor("rules", current.join("\n"));
             }
@@ -409,6 +434,10 @@ impl App {
                     .and_then(|mut c| c.set_text(data))
                     .map_err(|_| "无法复制")?;
                 self.notice = "已复制".into();
+            }
+            "compare" => {
+                self.purity_system = !self.purity_system;
+                self.notice = "下次打开检测窗口生效，系统网络仍可能经过已有代理或 TUN".into();
             }
             "advanced" => {
                 let p = crate::prefs::Prefs::read(&self.dir)?;
@@ -484,20 +513,34 @@ impl App {
                     let (_, url) = SITES
                         .get(id.parse::<usize>().map_err(|_| "站点无效")?)
                         .ok_or("站点无效")?;
-                    let url: Vec<u16> = url.encode_utf16().chain([0]).collect();
-                    let rc = unsafe {
-                        windows_sys::Win32::UI::Shell::ShellExecuteW(
-                            std::ptr::null_mut(),
-                            std::ptr::null(),
-                            url.as_ptr(),
-                            std::ptr::null(),
-                            std::ptr::null(),
-                            1,
-                        )
-                    };
-                    if rc as usize <= 32 {
-                        return Err("无法启动浏览器".into());
+                    crate::purity::open(
+                        self.dir.clone(),
+                        url,
+                        self.core
+                            .as_ref()
+                            .filter(|_| !self.purity_system)
+                            .map(|c| c.http_addr()),
+                    )?;
+                } else if let Some(raw) = cmd.strip_prefix("native:") {
+                    if self.core.is_some() || self.fetching {
+                        return Err("请先停止内核并等待配置更新完成".into());
                     }
+                    let file = self.active_file()?;
+                    let mut p = Profile::load(&file)?;
+                    if p.toml_source.is_none() {
+                        return Err("当前配置已改变".into());
+                    }
+                    let yaml = library::convert_toml(raw)?;
+                    engine::NativePorts::parse(raw)?;
+                    Engine::check_toml(&self.dir, raw)?;
+                    p.toml_source = Some(raw.into());
+                    p.yaml = yaml;
+                    p.overrides = None;
+                    p.updated = library::now();
+                    p.save(&file)?;
+                    self.upsert(p.summary(file));
+                    self.close_editor();
+                    self.notice = "已保存原生 TOML，启动后生效".into();
                 } else if let Some(v) = cmd.strip_prefix("prefs:") {
                     let pref = crate::prefs::Prefs::parse(v.as_bytes())?;
                     if let Ok(source) = self.read_profile() {
@@ -595,6 +638,12 @@ impl App {
                     cfg[key].as_array_mut().ok_or("重写列表无效")?.push(row);
                     self.open_rewrites(cfg)?;
                 } else if let Some(host) = cmd.strip_prefix("diagnose:") {
+                    let (port, host) = host.split_once(':').ok_or("请输入端口和目标")?;
+                    let port = port
+                        .parse::<u16>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or("端口范围 1–65535")?;
                     let q = url::form_urlencoded::byte_serialize(host.trim().as_bytes())
                         .collect::<String>();
                     let v = self
@@ -602,9 +651,9 @@ impl App {
                         .as_ref()
                         .ok_or("请启动内核")?
                         .ctl
-                        .get(&format!("/rules/diagnose?host={q}&port=443&network=tcp"))?;
+                        .get(&format!("/rules/diagnose?host={q}&port={port}&network=tcp"))?;
                     self.notice = format!(
-                        "TCP 443 · 规则 {} → {}",
+                        "TCP {port} · 规则 {} → {}",
                         number(&v["index"]),
                         text(&v["target"])
                     );

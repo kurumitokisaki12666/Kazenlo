@@ -1,6 +1,7 @@
 slint::slint! { #[edition = "1.19"]
 import { ListView, TextEdit } from "std-widgets.slint";
 export global Palette { pure callback lens(float,float,float,float,bool,float)->image; in-out property<bool> light; }
+export struct FormRow { key:string, title:string, ty:string, content:string, depth:int, entry:bool, secret:bool, optional:bool, origin:int }
 export struct Entry { flag:image, name:string, note:string, chosen:bool, action:string, }
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("../../assets/app_icon.png");
@@ -164,7 +165,13 @@ export component Desktop inherits Window {
     in property<bool> paused;
     in-out property<bool> editing;
     in-out property<string> draft;
+    private property<string> diag-port:"443";
+    private property<int> which-rule;
     in-out property<string> kind;
+    in property<[FormRow]> fields;
+    in-out property<string> form-error;
+    private property<bool> form:kind=="rewrite" || kind=="prefs" || kind=="native" || kind=="toml";
+    callback form-op(string,int,string);
     in property<[string]> rule-lines;
     in-out property<bool> raw-mode;
     callback rule-op(string,int,string);
@@ -342,7 +349,7 @@ export component Desktop inherits Window {
         }
         if root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
-            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 保存前请核对规则 · cron 使用 UTC 五段式 · 逐行脚本返回字符串" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "TOML · 原生 SOCKS5 与 HTTP CONNECT 双端口 · 切换前先停止内核" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
+            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:root.form-error!="" ? root.form-error : root.kind=="native" ? "原生 TOML · 依次匹配，点击切换方式和动作 · 停止内核后可保存" : root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 保存前请核对规则 · cron 使用 UTC 五段式 · 逐行脚本返回字符串" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "TOML · 原生 SOCKS5 与 HTTP CONNECT 双端口 · 切换前先停止内核" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
             if root.kind=="rules" && !root.raw-mode: ListView{
                 x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;
                 for line[i] in root.rule-lines: Rectangle {
@@ -355,26 +362,66 @@ export component Desktop inherits Window {
                     Button{x:parent.width - 58px;y:5px;width:58px;caption:"删除";invoke=>{root.rule-op("delete",i,"");}}
                 }
             }
-            if root.kind!="rules" || root.raw-mode: TextEdit{x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;text<=>root.draft;font-family:"Consolas";font-size:14px;}
+            if root.form && !root.raw-mode: ListView{
+                x:14px;y:51px;width:parent.width - 28px;height:parent.height - 116px;
+                for f[i] in root.fields: Rectangle {
+                    height:f.ty=="multiline" ? 148px : 52px;
+                    Rectangle{x:min(f.depth,4)*12px;width:parent.width - self.x - 4px;height:100%;
+                        Rectangle{height:1px;y:parent.height - 1px;background:Palette.light ? #10194013 : #fbfcff11;}
+                        if f.ty=="rule":HorizontalLayout{
+                            padding-top:7px;spacing:5px;
+                            Button{width:96px;caption:f.key=="domain" ? "域名" : f.key=="domain_suffix" ? "域名后缀" : f.key=="ip_cidr" ? "IP 网段" : f.key;invoke=>{root.form-op("match",i,"");}}
+                            Field{value:f.content;prompt:"匹配值";changed(v)=>{root.form-op("value",i,v);}}
+                            Button{width:66px;caption:f.title=="direct" ? "直连" : "拒绝";invoke=>{root.form-op("target",i,"");}}
+                            Button{width:38px;caption:"↑";enabled:i>3;invoke=>{root.form-op("up",i,"");}}
+                            Button{width:38px;caption:"↓";enabled:i+1<root.fields.length;invoke=>{root.form-op("down",i,"");}}
+                            Button{width:54px;caption:"删除";invoke=>{root.form-op("del",i,"");}}
+                        }
+                        if f.ty!="rule": HorizontalLayout{
+                            padding-top:7px;spacing:5px;
+                            if f.depth==0: Label{width:176px;height:36px;font-size:13px;text:f.title;}
+                            if f.entry:Field{width:min(180px,parent.width*0.31);value:f.key;prompt:"字段名";changed(v)=>{root.form-op("key",i,v);}}
+                            if f.depth>0:Button{width:60px;caption:f.ty=="list" ? "列表" : f.ty=="map" ? "分组" : f.ty=="number" ? "数字" : f.ty=="bool" ? "开关" : f.ty=="null" ? "空值" : "文本";invoke=>{root.form-op("type",i,"");}}
+                            if f.ty=="multiline":TextEdit{text:f.content;edited=>{root.form-op("value",i,self.text);}}
+                            if f.ty=="number" || f.ty=="text":Field{value:f.content;secret:f.secret;prompt:f.optional ? "留空跟随配置" : f.secret ? "用户名:密码" : f.key=="bypass" ? "留空使用默认值" : "填写内容";changed(v)=>{root.form-op("value",i,v);}}
+                            if f.ty=="map" || f.ty=="list":Button{caption:f.optional && f.content=="" ? "跟随配置  ·  + 添加覆盖" : "+ 添加子项";invoke=>{root.form-op("add",i,"");}}
+                            if f.ty=="null":Sub{text:"空值";height:36px;}
+                            if f.ty!="map" && f.ty!="list" && f.ty!="number" && f.ty!="text" && f.ty!="multiline" && f.ty!="null":Button{
+                                primary:f.content=="true";caption:(f.content=="" ? "跟随配置" : f.content=="true" ? "开启" : f.content=="false" ? "关闭" : f.ty=="action" ? (f.content=="reject" ? "拒绝" : "直连") : f.content)+"  ⇄";
+                                invoke=>{root.form-op("toggle",i,"");}
+                            }
+                            if f.optional:Button{width:58px;caption:"重置";enabled:f.content!="";invoke=>{root.form-op("reset",i,"");}}
+                            if f.depth>0 && !f.entry:Button{width:36px;caption:"↑";invoke=>{root.form-op("up",i,"");}}
+                            if f.depth>0 && !f.entry:Button{width:36px;caption:"↓";invoke=>{root.form-op("down",i,"");}}
+                            if f.depth>0:Button{width:48px;caption:"删除";invoke=>{root.form-op("del",i,"");}}
+                        }
+                    }
+                }
+            }
+            if root.form:Button{x:12px;y:parent.height - 52px;width:60px;caption:root.raw-mode ? "表单" : "原文";invoke=>{root.form-op("swap",0,"");}}
+            if (root.kind=="native" || root.kind=="toml") && !root.raw-mode:Button{x:76px;y:parent.height - 52px;width:62px;caption:"+ 规则";invoke=>{root.form-op("add-rule",0,"");}}
+            if (root.kind!="rules" && !root.form) || root.raw-mode: TextEdit{x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;text<=>root.draft;font-family:"Consolas";font-size:14px;}
             if root.kind=="rules": Button{x:14px;y:parent.height - 52px;width:60px;caption:root.raw-mode ? "表格" : "原文";invoke=>{root.rule-op("swap",0,"");}}
             if root.kind=="rules" && !root.raw-mode: Button{x:79px;y:parent.height - 52px;width:60px;caption:"添加";invoke=>{root.rule-op("add",0,"");}}
             if root.kind=="rules" && root.managed: Button{x:144px;y:parent.height - 52px;width:112px;caption:"恢复原规则";invoke=>{root.command("ext:original");}}
-            if root.kind=="toml": Button{x:16px;y:parent.height - 52px;width:104px;caption:"保存原文";enabled:!root.fetching;invoke=>{root.command("write-toml");}}
-            if root.kind=="toml": Button{x:126px;y:parent.height - 52px;width:114px;caption:"另存并应用";enabled:!root.fetching;invoke=>{root.command("apply-toml:"+root.draft);}}
+            if root.kind=="toml": Button{x:143px;y:parent.height - 52px;width:68px;caption:"导出";enabled:!root.fetching;invoke=>{root.form-op("write",0,"");}}
+            if root.kind=="toml": Button{x:215px;y:parent.height - 52px;width:106px;caption:"另存并应用";enabled:!root.fetching;invoke=>{root.form-op("apply",0,"");}}
             if root.kind=="yaml": Button{x:16px;y:parent.height - 52px;width:132px;caption:"另存并应用";enabled:!root.fetching;invoke=>{root.command("apply-draft:"+root.draft);}}
-            Button{x:parent.width - 288px;y:parent.height - 52px;width:96px;caption:"取消";enabled:!root.fetching;invoke=>{root.draft="";root.editing=false;root.rule-op("clear",0,"");}}
-            Button{x:parent.width - 180px;y:parent.height - 52px;width:162px;primary:true;caption:root.fetching ? "校验中" : root.kind=="yaml" || root.kind=="toml" ? "校验并另存" : "校验并应用";enabled:!root.fetching;invoke=>{if root.kind=="rules" && !root.raw-mode{root.rule-op("save",0,"");}else{root.command((root.kind=="rules" ? "ext:rules:" : root.kind=="rewrite" ? "ext:save:" : root.kind=="prefs" ? "ext:prefs:" : root.kind=="toml" ? "toml:" : "draft:")+root.draft);}}}
+            Button{x:parent.width - (root.form && root.kind!="rewrite" ? 237px : 288px);y:parent.height - 52px;width:root.form && root.kind!="rewrite" ? 65px : 96px;caption:"取消";enabled:!root.fetching;invoke=>{root.draft="";root.editing=false;root.rule-op("clear",0,"");root.form-op("clear",0,"");}}
+            Button{x:parent.width - 166px;y:parent.height - 52px;width:148px;primary:true;caption:root.fetching ? "校验中" : root.kind=="native" || root.kind=="prefs" ? "校验并保存" : root.kind=="yaml" || root.kind=="toml" ? "校验并另存" : "校验并应用";enabled:!root.fetching;invoke=>{if root.form{root.form-op("save",0,"");}else if root.kind=="rules" && !root.raw-mode{root.rule-op("save",0,"");}else{root.command((root.kind=="rules" ? "ext:rules:" : root.kind=="rewrite" ? "ext:save:" : root.kind=="prefs" ? "ext:prefs:" : root.kind=="toml" ? "toml:" : "draft:")+root.draft);}}}
         }
         if root.page!=0 && !root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
             Sub {x:21px;y:8px;height:48px;width:parent.width - 156px;text:root.subtitle;}
+            if root.page==7:Button{x:parent.width - 118px;y:14px;width:98px;caption:"高级设置";invoke=>{root.command("ext:advanced");}}
             if root.tool!="": Button {
                 x:parent.width - 122px;y:14px;width:102px;caption:root.tool;
                 enabled:!root.busy && !root.fetching;invoke=>{root.command("tool");}
             }
             if root.page==2 || root.page==7: Rectangle{
                 x:18px;y:60px;width:parent.width - 36px;height:40px;
-                Field {x:0;width:parent.width - 110px;secret:root.page==2 && !root.renaming;
+                if root.page==7:Button{x:parent.width - 193px;width:84px;caption:"默认值";invoke=>{root.input="http://www.gstatic.com/generate_204";}}
+                Field {x:0;width:parent.width - (root.page==7 ? 204px : 110px);secret:root.page==2 && !root.renaming;
                     prompt:root.page==7 ? "测速地址 · HTTP(S) 204 或空响应" : root.renaming ? "输入新名称" : "粘贴订阅 URL、Base64 或节点链接";
                     value<=>root.input;accepted=>{root.submit();}
                 }
@@ -398,13 +445,16 @@ export component Desktop inherits Window {
             }
             if root.page==1 || root.page==3 || root.page==4 || root.page==5: Rectangle {
                 x:18px;y:60px;height:40px;width:parent.width - 36px;
-                Field {x:0;width:parent.width - (root.page==1 || root.page==3 ? 122px : root.page==5 ? 372px : 0px);prompt:root.page==3 ? "搜索规则或输入域名进行诊断" : "搜索";value<=>root.input;
+                Field {x:0;width:parent.width - (root.page==3 ? 290px : root.page==1 ? 196px : root.page==5 ? 372px : 0px);prompt:root.page==3 ? "搜索规则或输入域名进行诊断" : "搜索";value<=>root.input;
                     changed(s)=>{root.command("find:"+s);}}
                 if root.page==5: Button {x:parent.width - 364px;width:76px;caption:"来源";invoke=>{root.command("log-filter");}}
                 if root.page==5: Button {x:parent.width - 281px;width:90px;caption:"复制 50 条";invoke=>{root.command("last-log");}}
                 if root.page==5: Button {x:parent.width - 184px;width:88px;caption:root.paused ? "继续" : "暂停";invoke=>{root.command("pause");}}
                 if root.page==5: Button {x:parent.width - 88px;width:88px;caption:"复制";invoke=>{root.command("copy-log");}}
-                if root.page==3: Button {x:parent.width - 110px;width:110px;caption:"诊断";enabled:root.ready && root.input!="";invoke=>{root.command("ext:diagnose:"+root.input);}}
+                if root.page==3: Button{x:parent.width - 282px;width:79px;caption:root.which-rule==0 ? "全部" : root.which-rule==1 ? "生效" : "忽略";invoke=>{root.which-rule=mod(root.which-rule+1,3);root.command("rule-filter:"+root.which-rule);}}
+                if root.page==3: Field{x:parent.width - 196px;width:78px;prompt:"端口";value<=>root.diag-port;}
+                if root.page==1:Button{x:parent.width - 186px;width:68px;caption:"刷新";enabled:root.ready;invoke=>{root.command("refresh-groups");}}
+                if root.page==3: Button {x:parent.width - 110px;width:110px;caption:"诊断";enabled:root.ready && root.input!="";invoke=>{root.command("ext:diagnose:"+root.diag-port+":"+root.input);}}
                 if root.page==1: Button {x:parent.width - 110px;width:110px;caption:root.sorted ? "恢复顺序" : "延迟排序";invoke=>{root.command("sort");}}
             }
             ListView {

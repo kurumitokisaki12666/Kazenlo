@@ -5,6 +5,7 @@ mod controller;
 mod dialog;
 mod engine;
 mod flags;
+mod forms;
 mod glass;
 mod http {
     include!("../../native/src/http.rs");
@@ -14,6 +15,7 @@ mod library;
 mod login;
 mod measure;
 mod prefs;
+mod purity;
 mod nodes {
     include!("../../native/src/nodes.rs");
 }
@@ -63,6 +65,14 @@ fn run() -> Result<(), String> {
     let w = ui::Desktop::new().map_err(|e| e.to_string())?;
     w.global::<ui::Palette>().on_lens(glass::render);
     w.on_inspect(glass::inspect);
+    let weak_editor = w.as_weak();
+    w.on_form_op(move |op, i, s| {
+        if let Some(w) = weak_editor.upgrade()
+            && let Err(e) = forms::act(&w, &op, i as usize, s)
+        {
+            w.set_form_error(e.into())
+        }
+    });
     let weak_editor = w.as_weak();
     w.on_rule_op(move |op, i, line| {
         use slint::Model;
@@ -183,6 +193,25 @@ fn run() -> Result<(), String> {
                 let _ = sender.send(Event::Visible(false));
             }
         } else {
+            if cmd == "manual-core" {
+                use windows_sys::Win32::UI::WindowsAndMessaging::*;
+                let message: Vec<_> =
+                    "下载并校验最新的 Windows 正式内核？下次启动时切换，可在高级设置中关闭。\0"
+                        .encode_utf16()
+                        .collect();
+                let title: Vec<_> = "Kazenlo · 内核更新\0".encode_utf16().collect();
+                if unsafe {
+                    MessageBoxW(
+                        std::ptr::null_mut(),
+                        message.as_ptr(),
+                        title.as_ptr(),
+                        MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2,
+                    )
+                } != IDYES
+                {
+                    return;
+                }
+            }
             if cmd == "tun" && !w.get_tun() && !confirm_tun() {
                 w.set_busy(false);
                 return;

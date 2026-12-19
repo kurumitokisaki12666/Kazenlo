@@ -72,7 +72,9 @@ impl Controller {
                 if let Some(end) = bytes.windows(4).position(|s| s == b"\r\n\r\n") {
                     let head = std::str::from_utf8(&bytes[..end]).map_err(|_| "无效响应")?;
                     let code = head.split_whitespace().nth(1).unwrap_or("");
-                    if !code.starts_with('2') {
+                    let probe_error =
+                        code == "504" && path.starts_with("/proxies/") && path.contains("/delay?");
+                    if !code.starts_with('2') && !probe_error {
                         return Err(match code {
                             "401" => "控制接口鉴权失败",
                             "409" => {
@@ -94,14 +96,21 @@ impl Controller {
                         .and_then(|(_, v)| v.trim().parse::<usize>().ok())
                         .filter(|v| *v <= 16 * 1024 * 1024)
                         .ok_or("内核响应长度异常")?;
-                    header = Some((end + 4, size));
+                    header = Some((end + 4, size, probe_error));
                 } else if bytes.len() > 16384 {
                     return Err("响应头过长".into());
                 }
             }
-            if let Some((offset, len)) = header
+            if let Some((offset, len, probe_error)) = header
                 && bytes.len() >= offset + len
             {
+                if probe_error {
+                    let detail = serde_json::from_slice::<Json>(&bytes[offset..offset + len])
+                        .unwrap_or_default();
+                    return Err(
+                        probe_failure(detail["message"].as_str().unwrap_or_default()).into(),
+                    );
+                }
                 return if len == 0 {
                     Ok(Json::Null)
                 } else {
@@ -130,6 +139,37 @@ impl Controller {
             .map(|n| n.max(1))
             .ok_or("无响应".into())
     }
+}
+fn probe_failure(message: &str) -> &'static str {
+    let m = message.to_ascii_lowercase();
+    for (tag, words) in [
+        ("超时", &["timeout", "timed out", "deadline"][..]),
+        (
+            "认证失败",
+            &["auth", "password", "unauthorized", "credentials"],
+        ),
+        ("握手失败", &["tls", "certificate", "handshake"]),
+        ("连接拒绝", &["refused", "10061"]),
+        ("解析失败", &["resolve", "dns", "lookup"]),
+        ("状态异常", &["status", "non-http"]),
+        ("未支持", &["unsupported", "not supported"]),
+    ] {
+        if words.iter().any(|word| m.contains(word)) {
+            return tag;
+        }
+    }
+    "测速失败"
+}
+#[test]
+fn safe_probe_errors() {
+    assert_eq!(
+        probe_failure("TLS handshake: certificate rejected"),
+        "握手失败"
+    );
+    assert_eq!(probe_failure("connect timed out"), "超时");
+    assert_eq!(probe_failure("authentication failed"), "认证失败");
+    assert_eq!(probe_failure("non-http response"), "状态异常");
+    assert_eq!(probe_failure("unknown detail"), "测速失败");
 }
 fn encode(value: &str) -> String {
     url::form_urlencoded::byte_serialize(value.as_bytes())

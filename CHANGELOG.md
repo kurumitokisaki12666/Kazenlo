@@ -1,5 +1,9 @@
 # Kazenlo
 
+## Rust Desktop 0.7.1 Windows x64 本地候选
+
+- 内置 WebView2 IP 检测，增加系统网络对照、后退与重检。高级设置、TOML 原生规则、重写脚本支持表单与原文。补齐规则状态筛选与自定义端口、测速错误分类、手动换核和六小时版本通知。内核仍为 AvenRoute 0.4.1+win.070，不改变 Flutter 或 Android。
+
 ## Rust Desktop 0.7.0 Windows x64 本地候选
 
 - 更新 AvenRoute 0.4.1+win.070，加入 HTTP/2、压缩、流式正文、UTC 五段 cron、单项删除确认和实时统计。Flutter 与 Android 版本不变。

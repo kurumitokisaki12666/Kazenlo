@@ -200,6 +200,7 @@ impl App {
             let _ = self.view.upgrade_in_event_loop(|w| {
                 w.set_editing(false);
                 w.set_draft("".into());
+                w.set_fields(Default::default());
             });
         }
         self.upsert(public);

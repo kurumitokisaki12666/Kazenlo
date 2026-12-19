@@ -10,6 +10,7 @@ pub struct Prefs {
     pub allow_lan: bool,
     pub bypass: String,
     pub override_yaml: Mapping,
+    pub manual_kernel: bool,
     pub auto_kernel: bool,
 }
 impl Default for Prefs {
@@ -20,6 +21,7 @@ impl Default for Prefs {
             allow_lan: false,
             bypass: String::new(),
             override_yaml: Mapping::new(),
+            manual_kernel: false,
             auto_kernel: false,
         }
     }

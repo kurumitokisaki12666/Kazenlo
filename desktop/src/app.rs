@@ -65,10 +65,11 @@ pub enum Event {
     WriteToml(PathBuf, String),
     Backup(PathBuf),
     UpdateInfo(Result<String>),
+    ManualCore(Result<(String, bool)>),
     Downloaded(PathBuf, bool, Box<Result<crate::library::Profile>>),
     Visible(bool),
     Quit,
-    Delay(u64, String, Option<u64>),
+    Delay(u64, String, Result<u64>),
 }
 fn text(v: &Json) -> &str {
     v.as_str().unwrap_or("")
@@ -120,6 +121,8 @@ struct App {
     rewrites: Json,
     checking: bool,
     automatic: bool,
+    notify_kernel: bool,
+    next_notice: u64,
     auto_kernel: bool,
     mask_hosts: bool,
     next_check: u64,
@@ -142,10 +145,12 @@ struct App {
     groups: Json,
     group: String,
     mode: String,
-    delays: HashMap<String, Option<u64>>,
+    delays: HashMap<String, Result<u64>>,
     serial: u64,
     pending: usize,
     cancel: Arc<AtomicBool>,
+    rule_filter: u8,
+    purity_system: bool,
     rules: Vec<Item>,
     connections: Vec<Item>,
     count: usize,
@@ -239,8 +244,8 @@ impl App {
     }
     fn node(&self, name: &str) -> Item {
         let delay = match self.delays.get(name) {
-            Some(Some(v)) => format!("{v} ms"),
-            Some(None) => "无响应".into(),
+            Some(Ok(v)) => format!("{v} ms"),
+            Some(Err(e)) => e.clone(),
             None => text(&self.groups["proxies"][name]["type"]).to_string(),
         };
         Item::new(name, delay).act(format!("select:{name}"), name == self.current())
@@ -279,7 +284,11 @@ impl App {
                     let mut members = self.members();
                     if self.sort_delay {
                         members.sort_by_key(|n| {
-                            self.delays.get(n).copied().flatten().unwrap_or(u64::MAX)
+                            self.delays
+                                .get(n)
+                                .and_then(|r| r.as_ref().ok())
+                                .copied()
+                                .unwrap_or(u64::MAX)
                         });
                     }
                     rows.extend(members.iter().map(|n| self.node(n)));
@@ -304,7 +313,17 @@ impl App {
                 } else {
                     "启动后查看分流规则".into()
                 };
-                return (title, button, self.rules.clone());
+                let visible = self
+                    .rules
+                    .iter()
+                    .filter(|r| match self.rule_filter {
+                        1 => r.1 != "未启用",
+                        2 => r.1 == "未启用",
+                        _ => true,
+                    })
+                    .cloned()
+                    .collect();
+                return (title, button, visible);
             }
             4 => {
                 if running {
@@ -464,10 +483,6 @@ impl App {
                         .act("ext:silent", login["silent"] == true),
                     );
                 }
-                rows.push(
-                    Item::new("测速超时、代理守卫、绕过地址与全局覆盖", "高级设置")
-                        .act("ext:advanced", false),
-                );
                 for (shell, action) in [("PowerShell", "shell"), ("CMD", "cmd"), ("Bash", "bash")] {
                     rows.push(
                         Item::new("复制终端代理命令", shell).act(format!("ext:{action}"), false),
@@ -515,6 +530,22 @@ impl App {
                         },
                     )
                     .act("check", false),
+                );
+                rows.push(
+                    Item::new(
+                        "仅检查内核版本 · 启动及每 6 小时",
+                        if self.notify_kernel {
+                            "开启"
+                        } else {
+                            "关闭"
+                        },
+                    )
+                    .act("notice-auto", self.notify_kernel),
+                );
+                rows.push(Item::new("检查内核版本 · 不下载", "检查").act("notice-now", false));
+                rows.push(
+                    Item::new("手动更新内核 · 普通权限，校验后下次启动使用", "确认更新")
+                        .act("manual-core", false),
                 );
                 rows.push(Item::new("测速地址", &self.probe));
             }
@@ -707,7 +738,7 @@ impl App {
                     let Some(name) = q.lock().ok().and_then(|mut it| it.next()) else {
                         break;
                     };
-                    let time = ctl.delay(&name, &url, timeout).ok();
+                    let time = ctl.delay(&name, &url, timeout);
                     if s.send(Event::Delay(serial, name, time)).is_err() {
                         break;
                     }
@@ -1035,7 +1066,7 @@ impl App {
         let tmp = self.dir.join("state.new");
         fs::write(
             &tmp,
-            json!({"profile":self.profile,"light":self.light,"system_theme":self.system_theme,"glass":self.glass,"probe":self.probe,"start":self.auto_start,"mask_hosts":self.mask_hosts,"automatic":self.automatic,"next_check":self.next_check}).to_string(),
+            json!({"profile":self.profile,"light":self.light,"system_theme":self.system_theme,"glass":self.glass,"probe":self.probe,"start":self.auto_start,"mask_hosts":self.mask_hosts,"automatic":self.automatic,"notify_kernel":self.notify_kernel,"next_check":self.next_check}).to_string(),
         )
         .and_then(|_| fs::rename(tmp, self.dir.join("state.json")))
         .map_err(|_| "保存设置失败".into())
@@ -1086,6 +1117,10 @@ impl App {
             self.tool_view = "home".into();
             self.page = id.parse().unwrap_or(0);
             self.search.clear();
+        } else if s == "refresh-groups" {
+            self.refresh_groups()?;
+        } else if let Some(n) = s.strip_prefix("rule-filter:") {
+            self.rule_filter = n.parse().unwrap_or(0);
         } else if s == "trim" {
             self.memory(true)?;
             self.notice = "已请求释放两个进程的空闲工作集，活跃页面会重新载入".into();
@@ -1118,9 +1153,30 @@ impl App {
             self.automatic = !self.automatic;
             self.next_check = 0;
             self.save()?;
+        } else if s == "notice-auto" {
+            self.notify_kernel = !self.notify_kernel;
+            self.next_notice = 0;
+            self.save()?;
+        } else if matches!(s, "notice-now" | "manual-core") {
+            if self.checking {
+                return Err("正在检查更新".into());
+            }
+            let installing = s == "manual-core";
+            self.checking = true;
+            self.next_notice = crate::library::now() + 21600;
+            let home = self.dir.clone();
+            let send = self.send.clone();
+            thread::spawn(move || {
+                let _ = send.send(if installing {
+                    Event::ManualCore(crate::kernel::check(&home))
+                } else {
+                    Event::UpdateInfo(crate::kernel::notify(&home))
+                });
+            });
         } else if s == "kernel-auto" {
             let mut p = crate::prefs::Prefs::read(&self.dir)?;
             p.auto_kernel = !p.auto_kernel;
+            p.manual_kernel = false;
             p.save(&self.dir)?;
             self.auto_kernel = p.auto_kernel;
             if p.auto_kernel {
@@ -1140,7 +1196,11 @@ impl App {
             thread::spawn(move || {
                 let mut notes = Vec::new();
                 if kernel {
-                    notes.push(crate::kernel::check(&home).unwrap_or_else(|s| s));
+                    notes.push(
+                        crate::kernel::check(&home)
+                            .map(|(msg, _)| msg)
+                            .unwrap_or_else(|s| s),
+                    );
                 }
                 if client {
                     notes.push(crate::upgrade::check(dir).unwrap_or_else(|s| s));
@@ -1386,6 +1446,8 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
         rewrites: Json::Null,
         checking: false,
         mask_hosts: saved["mask_hosts"].as_bool().unwrap_or(false),
+        notify_kernel: saved["notify_kernel"] == true,
+        next_notice: 0,
         auto_kernel: crate::prefs::Prefs::read(&dir).is_ok_and(|p| p.auto_kernel),
         automatic: saved["automatic"].as_bool().unwrap_or(false),
         next_check: saved["next_check"].as_u64().unwrap_or(0),
@@ -1422,6 +1484,8 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
         serial: 0,
         pending: 0,
         cancel: Arc::default(),
+        rule_filter: 0,
+        purity_system: false,
         rules: vec![],
         connections: vec![],
         count: 0,
@@ -1502,6 +1566,18 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                     app.change_profile(Some(p))
                 }
             }
+            Ok(Event::ManualCore(v)) => {
+                app.checking = false;
+                v.and_then(|(msg, updated)| {
+                    if updated {
+                        let mut pref = crate::prefs::Prefs::read(&app.dir)?;
+                        pref.manual_kernel = true;
+                        pref.save(&app.dir)?;
+                    }
+                    app.notice = msg;
+                    Ok(())
+                })
+            }
             Ok(Event::UpdateInfo(v)) => {
                 app.checking = false;
                 v.map(|message| {
@@ -1559,6 +1635,10 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                 let previous = app.fetching;
                 let mut dirty = false;
                 app.due();
+                if app.notify_kernel && !app.checking && crate::library::now() >= app.next_notice {
+                    let _ = app.command("notice-now");
+                    dirty = true;
+                }
                 if (app.automatic || app.auto_kernel)
                     && !app.checking
                     && crate::library::now() >= app.next_check
