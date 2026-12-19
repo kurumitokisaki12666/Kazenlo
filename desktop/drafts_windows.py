@@ -27,7 +27,20 @@ def run(exe,home,kind):
         data=json.loads(crypt(file.read_bytes(),False))
         assert 'MATCH,DIRECT' in data['yaml']
         if kind=='toml':
+            assert data['toml_source'].startswith('socks5 = "127.0.0.1:1080"')
+            assert data['toml_source'].endswith('action = "reject"\n')
             assert 'DOMAIN-SUFFIX,example.invalid,REJECT' in data['yaml']
+            # Simulate a restored backup with annotations and Windows line endings.
+            data["toml_source"] = "\ufeff# 注释\r\n" + data["toml_source"].replace("\n", "\r\n")
+            file.write_bytes(crypt(json.dumps(data).encode(), True))
+            click(431,86)
+            click(320,207)
+            click(991,rect.bottom/s-56)
+            wait(lambda:len(list(base.glob("*.kz")))==2)
+            copy = next(x for x in base.glob("*.kz") if x != file)
+            restored = json.loads(crypt(copy.read_bytes(),False))
+            assert restored["toml_source"] == data["toml_source"]
+            print("PASS TOML reopen + resave, exact BOM, comments and CRLF")
         print('PASS',kind,'template, checked, saved and selected')
     finally:
         if window(p.pid):

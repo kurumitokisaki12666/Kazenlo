@@ -124,7 +124,12 @@ impl App {
             && let Some(c) = &self.core
         {
             let value = self.rewrite_config()?;
-            c.ctl.call("PUT", "/rewrite", value)?;
+            if value["enabled"] == false {
+                return Ok(());
+            }
+            c.ctl.call("PUT", "/rewrite", value).map_err(
+                |_| "恢复重写失败，请检查脚本和本机证书，或在「工具 → 重写」关闭总开关后再启动",
+            )?;
         }
         Ok(())
     }
@@ -151,16 +156,22 @@ impl App {
         let data = library::crypt(&data, true)?;
         let tmp = self.dir.join("http.pending");
         fs::write(&tmp, data).map_err(|_| "无法暂存重写配置")?;
-        if c.ctl.call("PUT", "/rewrite", v).is_err() {
+        let mut submitted = v;
+        if submitted["enabled"] == false && submitted["mitm"].is_object() {
+            submitted["mitm"]["enabled"] = json!(false);
+        }
+        if c.ctl.call("PUT", "/rewrite", submitted).is_err() {
             let _ = fs::remove_file(tmp);
-            return Err("重写校验失败，请核对正则、响应头和动作。仅支持明文 HTTP".into());
+            return Err(
+                "未应用，请核对正则、脚本和标头。HTTPS 仅支持本机 IP:端口及配套证书".into(),
+            );
         }
         if fs::rename(tmp, self.dir.join("http.rules")).is_err() {
             c.ctl.call("PUT", "/rewrite", old)?;
             return Err("保存失败，已撤销修改".into());
         }
         self.close_editor();
-        self.notice = "已更新本机 HTTP 重写".into();
+        self.notice = "重写已生效".into();
         Ok(())
     }
     pub(super) fn tools(&self, items: &mut Vec<Item>) -> String {
@@ -253,7 +264,7 @@ impl App {
                 let v = &self.rewrites;
                 items.push(
                     Item::new(
-                        "明文 HTTP 重写",
+                        "HTTP 与本机 HTTPS 重写",
                         if v["enabled"] == true {
                             "已开启"
                         } else {
@@ -284,7 +295,19 @@ impl App {
                         );
                     }
                 }
-                "Mixed 明文 HTTP 首个请求 · 不解密 HTTPS".into()
+                items.push(Item::new("JavaScript · 请求标头", "添加示例").act("ext:new:js", false));
+                items.push(
+                    Item::new(
+                        "HTTPS 调试 · 仅本机回环",
+                        if v["mitm"]["enabled"] == true {
+                            "已配置"
+                        } else {
+                            "配置证书与地址"
+                        },
+                    )
+                    .act("ext:tls", false),
+                );
+                "仅首个 HTTP/1.1 请求 · HTTPS 需自备证书，详见 README".into()
             }
             _ => String::new(),
         }
@@ -299,7 +322,16 @@ impl App {
             "toggle" => {
                 let mut v = self.rewrites.clone();
                 v["enabled"] = json!(v["enabled"] != true);
-                self.set_rewrite(v)?;
+                if v["enabled"] == false && self.core.is_none() {
+                    let data = serde_json::to_vec(&v).map_err(|_| "配置序列化失败")?;
+                    let tmp = self.dir.join("http.pending");
+                    fs::write(&tmp, library::crypt(&data, true)?)
+                        .and_then(|_| fs::rename(&tmp, self.dir.join("http.rules")))
+                        .map_err(|_| "无法保存停用状态")?;
+                    self.notice = "已停用重写，保留全部规则。可以重新启动内核。".into();
+                } else {
+                    self.set_rewrite(v)?;
+                }
             }
             "login" | "silent" => {
                 let current = crate::login::handle(r#"{"action":"get"}"#)?;
@@ -345,6 +377,16 @@ impl App {
             "advanced" => {
                 let p = crate::prefs::Prefs::read(&self.dir)?;
                 self.open_editor("prefs",format!("# delay_timeout_ms 测速 1000–15000 毫秒\n# guard 守卫仅在系统代理开启时生效，bypass 用分号分隔\n# allow_lan 局域网必须配置 authentication\n# override_yaml 可覆盖 mode、rules、dns、hosts、mixed-port 等\n# auto_kernel 每日检查，普通权限下下次启动优先使用新版\n{}",serde_yaml::to_string(&p).map_err(|_|"设置读取失败")?));
+            }
+            "tls" => {
+                let mut cfg = self.rewrites.clone();
+                if cfg["mitm"]["hostnames"]
+                    .as_array()
+                    .is_none_or(Vec::is_empty)
+                {
+                    cfg["mitm"] = json!({"enabled":false,"hostnames":["127.0.0.1:8443"],"skip_server_cert_verify":false});
+                }
+                self.open_rewrites(cfg)?;
             }
             "edit" => self.open_rewrites(self.rewrites.clone())?,
             "reset" => {
@@ -445,6 +487,9 @@ impl App {
                         "header_rewrites" => {
                             json!({"header":"X-Example","value":"test","scope":"request","action":"set"})
                         }
+                        "js" => {
+                            json!({"name":"本机示例","hook_type":"http-request","script":"js: if (method === 'GET') return {'X-Example': 'yes'};"})
+                        }
                         "scripts" => {
                             json!({"name":"示例","hook_type":"http-request","script":"if method=GET set X-Example: yes"})
                         }
@@ -452,6 +497,12 @@ impl App {
                         _ => return Err("类型无效".into()),
                     };
                     row["pattern"] = json!("^http://example[.]invalid/");
+                    let key = if key == "js" {
+                        row["pattern"] = json!("^https?://127[.]0[.]0[.]1:8443/");
+                        "scripts"
+                    } else {
+                        key
+                    };
                     row["id"] = json!(format!("rule-{}", library::now()));
                     row["enabled"] = json!(true);
                     if cfg[key].is_null() {

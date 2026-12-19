@@ -62,6 +62,7 @@ pub enum Event {
     Open(PathBuf),
     Workspace(PathBuf, bool),
     Export(PathBuf, bool),
+    WriteToml(PathBuf, String),
     Backup(PathBuf),
     UpdateInfo(Result<String>),
     Downloaded(PathBuf, bool, Box<Result<crate::library::Profile>>),
@@ -1099,6 +1100,12 @@ impl App {
             self.auto_start = !self.auto_start;
             self.save()?;
         } else if s == "edit" {
+            if let Some(p) = self.profile.as_ref().filter(|p| library::managed(p))
+                && let Some(raw) = library::Profile::load(p)?.toml_source
+            {
+                self.open_editor("toml", raw);
+                return Ok(());
+            }
             let doc = self.read_profile()?;
             let _ = self.view.upgrade_in_event_loop(move |w| {
                 if w.get_page() == 2 {
@@ -1111,8 +1118,17 @@ impl App {
             self.open_editor("yaml", engine::SAMPLE.into());
         } else if s == "new-toml" {
             self.open_editor("toml","socks5 = \"127.0.0.1:1080\"\nhttp_connect = \"127.0.0.1:8080\"\ndefault_action = \"direct\"\n\n[[rules]]\nmatch = \"domain_suffix\"\nvalue = \"example.invalid\"\naction = \"reject\"\n".into());
-        } else if let Some(raw) = s.strip_prefix("toml:") {
-            self.launch_download(library::convert_toml(raw)?, None, Some("本地副本".into()))?;
+        } else if let Some(raw) = s
+            .strip_prefix("toml:")
+            .or_else(|| s.strip_prefix("apply-toml:"))
+        {
+            self.launch_profile(
+                library::convert_toml(raw)?,
+                None,
+                Some("本地副本".into()),
+                Some(raw.into()),
+            )?;
+            self.apply_next = s.starts_with("apply-toml:");
         } else if let Some(raw) = s
             .strip_prefix("draft:")
             .or_else(|| s.strip_prefix("apply-draft:"))
@@ -1369,6 +1385,8 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                 Ok(())
             }
             Ok(Event::Workspace(path, export)) => app.workspace(&path, export),
+            Ok(Event::WriteToml(path, raw)) => library::write_text(&path, &raw)
+                .map(|_| app.notice = "TOML 原文已保存 · 未切换配置".into()),
             Ok(Event::Export(p, log)) => (|| {
                 let doc = if log {
                     format!(
@@ -1398,8 +1416,7 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                     .and_then(|v| v.to_str())
                     .is_some_and(|v| v.eq_ignore_ascii_case("toml"))
                 {
-                    crate::library::legacy(&p)
-                        .and_then(|raw| app.launch_download(raw, None, Some("TOML 导入".into())))
+                    crate::library::legacy(&p).map(|raw| app.open_editor("toml", raw))
                 } else {
                     app.change_profile(Some(p))
                 }

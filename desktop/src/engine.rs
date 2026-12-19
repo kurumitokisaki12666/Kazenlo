@@ -19,7 +19,7 @@ use std::{
 };
 use windows_sys::Win32::System::JobObjects::*;
 
-pub const VERSION: &str = "0.3.8+win.066";
+pub const VERSION: &str = "0.3.9+win.068";
 pub const SAMPLE: &str = "mixed-port: 17890\nmode: rule\nrules:\n  - MATCH,DIRECT\n";
 
 pub fn snapshot(source: &str, api: &Controller) -> Result<(String, u16)> {
@@ -187,7 +187,7 @@ impl Engine {
         let pins = [
             verify(
                 &exe,
-                "11b957132ed470e467f379f4fcd7f12f2f4eead26c4b4f856e3b5f70c05dfe33",
+                "de6d9932c8e09d6fa7b262e633e9eeffd8aa913851a8ec9f0285039dd64859f8",
             )?,
             verify(
                 &exe.with_file_name("wintun.dll"),
@@ -195,6 +195,24 @@ impl Engine {
             )?,
         ];
         Ok((exe, pins, VERSION.to_owned()))
+    }
+    pub fn check_toml(home: &Path, source: &str) -> Result<()> {
+        let (exe, _pins, _) = Self::files(home)?;
+        let path = crate::library::new_path(home)?.with_extension("toml");
+        crate::library::write_text(&path, source.strip_prefix('\u{feff}').unwrap_or(source))?;
+        let status = Command::new(&exe)
+            .args(["--check", "--offline", "--check-timeout", "10"])
+            .arg(&path)
+            .current_dir(home)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x08000000)
+            .status();
+        fs::remove_file(&path).map_err(|_| "校验临时文件清理失败")?;
+        if !status.is_ok_and(|s| s.success()) {
+            return Err("内核拒绝 TOML，请检查入口、DNS 和分流规则".into());
+        }
+        Ok(())
     }
     pub fn check(home: &Path, source: &str) -> Result<()> {
         let (exe, _pins, _) = Self::files(home)?;
@@ -319,6 +337,7 @@ impl Engine {
             .arg(&path)
             .current_dir(exe.parent().unwrap())
             .env("AVENROUTE_STOP_FILE", &stop)
+            .env("AVENROUTE_LOCAL_TLS", home.join("local-tls"))
             .env("AVENROUTE_RUNTIME_TUN", "1")
             .env_remove("AVENROUTE_TUN_ENABLE")
             .creation_flags(0x08000000)

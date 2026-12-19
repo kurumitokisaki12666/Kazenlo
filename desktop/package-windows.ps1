@@ -5,7 +5,7 @@ param(
   [string]$Compiler="$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
 )
 $ErrorActionPreference="Stop"
-$version="0.6.7"
+$version="0.6.8"
 $base="Kazenlo-Rust-$version-windows-x64"
 $bin=Join-Path $Out $base
 if(Test-Path -LiteralPath $bin){throw 'Use a fresh staging directory'}
@@ -19,7 +19,7 @@ Copy-Item -LiteralPath $Core -Destination "$bin/AvenRoute.exe"
 foreach($name in 'wintun.dll','vcruntime140.dll','WINTUN-LICENSE.txt'){
   Copy-Item -LiteralPath "$Runtime/$name" -Destination $bin
 }
-Copy-Item -LiteralPath "$PSScriptRoot/target/release/kazenlo-desktop.exe","$PSScriptRoot/../LICENSE","$PSScriptRoot/../assets/FLAGS-LICENSE.md","$PSScriptRoot/README.md","$PSScriptRoot/PARITY.md" -Destination $bin
+Copy-Item -LiteralPath "$PSScriptRoot/target/release/kazenlo-desktop.exe","$PSScriptRoot/../LICENSE","$PSScriptRoot/../assets/FLAGS-LICENSE.md","$PSScriptRoot/README.md","$PSScriptRoot/PARITY.md","$PSScriptRoot/QUICKJS-LICENSE.md" -Destination $bin
 Compress-Archive -LiteralPath $bin -DestinationPath "$Out/$base-portable.zip"
 & $Compiler /Qp "/DBin=$bin" "/O$Out" "$PSScriptRoot/KazenloRust.iss"
 if($LASTEXITCODE -ne 0){throw "Chinese installer failed"}

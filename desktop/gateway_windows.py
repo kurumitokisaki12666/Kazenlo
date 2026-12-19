@@ -72,6 +72,13 @@ def test(exe,d,origin):
         query("PUT","/rewrite",bad,400)
         assert get("script")[:2]==(200,b"scripted")
         print("PASS request + response scripts and invalid script rollback")
+        active=json.loads(json.dumps(rules))
+        active["scripts"][0]["script"]="js: return {'X-QA':method.toLowerCase()}"
+        active["scripts"][1]["script"]="js: if(status===200)return {'X-Hook':'accepted'}"
+        query("PUT","/rewrite",active,204)
+        assert get("script")[:2]==(200,b"get")
+        query("PUT","/rewrite",rules,204)
+        print("PASS QuickJS over plain HTTP")
         assert get('local')[:2]==(200,b'local')
         assert get('deny')[0]==403
         assert get('next')==(307,b'','https://example.invalid/new')

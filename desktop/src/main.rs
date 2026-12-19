@@ -118,7 +118,17 @@ fn run() -> Result<(), String> {
     let sender = tx.clone();
     w.on_command(move |cmd| {
         let Some(w) = weak.upgrade() else { return };
-        if cmd == "save-workspace" || cmd == "restore-workspace" {
+        if cmd == "write-toml" {
+            let raw = w.get_draft().to_string();
+            match dialog::choose("Kazenlo.toml") {
+                Ok(v) => {
+                    if let Some(path) = v["path"].as_str() {
+                        let _ = sender.send(Event::WriteToml(path.into(), raw));
+                    }
+                }
+                Err(e) => w.set_message(e.into()),
+            }
+        } else if cmd == "save-workspace" || cmd == "restore-workspace" {
             let export = cmd == "save-workspace";
             match dialog::choose(if export {
                 "Kazenlo.kzw"

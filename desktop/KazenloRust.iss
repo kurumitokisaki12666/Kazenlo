@@ -1,4 +1,4 @@
-﻿#define Version "0.6.7"
+﻿#define Version "0.6.8"
 [Setup]
 AppId={{5A17F354-44D3-4F9F-B115-C4599719BB56}
 AppName=Kazenlo Rust

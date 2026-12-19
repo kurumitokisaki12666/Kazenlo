@@ -1,5 +1,10 @@
 # Kazenlo
 
+## Rust Desktop 0.6.8 Windows x64 本地候选
+
+- AvenRoute 0.3.9+win.068，增加回环 HTTPS 调试、QuickJS 请求和响应标头脚本、停机时关闭重写。
+- TOML 文件支持保留原文、语法定位、原子另存和运行副本双重校验。Flutter 和 Android 版本不变。
+
 ## 0.6.4 Windows x64 候选版
 
 - 配套 AvenRoute 0.3.6+win.064，合入安全修复，降低多连接 TUN 缓冲占用。

@@ -72,7 +72,7 @@ impl App {
                 .act("sample", self.profile.is_none()),
         );
         items.push(Item::new("新建 YAML", "打开示例").act("new-yaml", false));
-        items.push(Item::new("新建 TOML", "转换为 Mixed").act("new-toml", false));
+        items.push(Item::new("新建 TOML", "原文编辑").act("new-toml", false));
         items.push(Item::new("导出当前 YAML · 包含凭据", "保存到文件").act("export-config", false));
         items
     }
@@ -95,6 +95,15 @@ impl App {
         update: Option<PathBuf>,
         title: Option<String>,
     ) -> Result<()> {
+        self.launch_profile(source, update, title, None)
+    }
+    pub(super) fn launch_profile(
+        &mut self,
+        source: String,
+        update: Option<PathBuf>,
+        title: Option<String>,
+        toml_source: Option<String>,
+    ) -> Result<()> {
         if self.fetching {
             return Err("正在处理另一份配置".into());
         }
@@ -113,6 +122,9 @@ impl App {
                     &source
                 };
                 let local = title.as_deref() == Some("本地副本") && previous.is_none();
+                if let Some(raw) = &toml_source {
+                    Engine::check_toml(&dir, raw)?;
+                }
                 let mut profile = if local {
                     let doc: serde_yaml::Value =
                         serde_yaml::from_str(input).map_err(|_| "本地 YAML 无效")?;
@@ -123,7 +135,13 @@ impl App {
                         })
                         .transpose()?;
                     Profile {
-                        title: "本地副本".into(),
+                        title: if toml_source.is_some() {
+                            "TOML 副本"
+                        } else {
+                            "本地副本"
+                        }
+                        .into(),
+                        toml_source,
                         yaml: input.into(),
                         overrides: None,
                         local_port: port,

@@ -17,6 +17,8 @@ const LIMIT: usize = 8 * 1024 * 1024;
 pub struct Profile {
     pub title: String,
     pub yaml: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub toml_source: Option<String>,
     #[serde(default)]
     pub overrides: Option<Vec<String>>,
     #[serde(default)]
@@ -49,7 +51,45 @@ pub fn legacy(path: &Path) -> Result<String> {
         return Err("配置过大".into());
     }
     let raw = fs::read_to_string(path).map_err(|_| "无法读取 TOML")?;
-    convert_toml(&raw)
+    Ok(raw)
+}
+pub fn validate_text(raw: &str) -> Result<()> {
+    if raw.len() > LIMIT {
+        return Err("配置超过 8 MiB".into());
+    }
+    let clean = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+    toml::from_str::<toml::Table>(clean).map_err(|e| {
+        let pos = e.span().map_or(0, |span| span.start.min(clean.len()));
+        let prefix = clean.get(..pos).unwrap_or_default();
+        let row = prefix.matches('\n').count() + 1;
+        let col = prefix
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .chars()
+            .count()
+            + 1;
+        format!("TOML 语法错误 · 第 {row} 行，第 {col} 列")
+    })?;
+    Ok(())
+}
+pub fn write_text(path: &Path, raw: &str) -> Result<()> {
+    validate_text(raw)?;
+    if !path
+        .extension()
+        .is_some_and(|v| v.eq_ignore_ascii_case("toml"))
+    {
+        return Err("请选择 .toml 文件".into());
+    }
+    let temp = new_path(path.parent().ok_or("路径无效")?)?.with_extension("pending");
+    let mut f = fs::File::create_new(&temp).map_err(|_| "无法创建临时文件")?;
+    use std::io::Write;
+    let result = f.write_all(raw.as_bytes()).and_then(|_| f.sync_all());
+    drop(f);
+    result.and_then(|_| fs::rename(&temp, path)).map_err(|_| {
+        let _ = fs::remove_file(temp);
+        "保存 TOML 失败，原文件未覆盖".to_owned()
+    })
 }
 pub fn convert_toml(raw: &str) -> Result<String> {
     #[derive(Deserialize)]
@@ -76,7 +116,9 @@ pub fn convert_toml(raw: &str) -> Result<String> {
             _ => Err("TOML 动作无效".into()),
         }
     }
-    let cfg: Legacy = toml::from_str(raw).map_err(|_| "仅支持 AvenRoute 旧版 TOML 分流配置")?;
+    validate_text(raw)?;
+    let cfg: Legacy = toml::from_str(raw.strip_prefix('\u{feff}').unwrap_or(raw))
+        .map_err(|_| "此 TOML 无法转成 Mixed 配置，可用「保存原文」保留全部字段")?;
     if !cfg.socks5.ip().is_loopback() || !cfg.http_connect.ip().is_loopback() {
         return Err("预览版仅支持本机入口".into());
     }
@@ -262,6 +304,7 @@ impl Profile {
                 .or_else(|| old.map(|p| p.title.clone()))
                 .unwrap_or(title),
             yaml,
+            toml_source: None,
             local_port: None,
             overrides: old.and_then(|o| o.overrides.clone()),
             url,
@@ -356,4 +399,20 @@ fn subscription_integration_when_requested() {
         "HTTPS import={} refresh={} DPAPI and kernel check passed",
         first.count, fresh.count
     );
+}
+
+#[test]
+fn raw_file_roundtrip_and_rollback() {
+    let file = new_path(&std::env::temp_dir())
+        .unwrap()
+        .with_extension("toml");
+    let sample = "\u{feff}# 备注\r\n[future]\r\nvalue = 'abc'  # 注释\r\n";
+    write_text(&file, sample).unwrap();
+    assert!(convert_toml(sample).is_err());
+    assert!(write_text(&file, "# ok\nbad = [\n]").is_ok());
+    write_text(&file, sample).unwrap();
+    let error = write_text(&file, "# ok\nbad = ]").unwrap_err();
+    assert!(error.contains("第 2 行"));
+    assert_eq!(legacy(&file).unwrap().as_bytes(), sample.as_bytes());
+    fs::remove_file(file).unwrap();
 }

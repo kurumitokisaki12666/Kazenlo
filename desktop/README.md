@@ -1,6 +1,6 @@
-# Kazenlo Windows · Rust 0.6.7 · Windows x64 本地候选版
+# Kazenlo Windows · Rust 0.6.8 · Windows x64 本地候选版
 
-这是独立试用版，界面用 Rust 和 Slint，转发由 AvenRoute 0.3.8+win.066 完成。只适用于 Windows x64。未签名，尚未公开发布。只从可信来源取得包，解压到受保护的目录使用。Windows 核心文件不得替换，默认核对编译时固定的内核和 Wintun 文件哈希。此检查不能为客户端本身提供签名保证。
+这是独立试用版，界面用 Rust 和 Slint，转发由 AvenRoute 0.3.9+win.068 完成。只适用于 Windows x64。未签名，尚未公开发布。只从可信来源取得包，解压到受保护的目录使用。Windows 核心文件不得替换，默认核对编译时固定的内核和 Wintun 文件哈希。此检查不能为客户端本身提供签名保证。
 
 ## 试用
 
@@ -12,7 +12,7 @@
 6. 本地 YAML 使用文件路径，每次启动重读。支持导入基本直连和拒绝规则的旧 TOML，转换到 Mixed。使用自包含配置或绝对路径。「编辑副本」会显示明文凭据，保存成独立 YAML 副本，不改源文件。工具页可备份选中订阅，配置页打开 .kzb 文件恢复为新项。恢复后定时更新默认关闭。
 7. 「设置」可更换主题、跟随 Windows、切换液体玻璃、随客户端启动内核、当前会话路由模式及隐藏至托盘。单击托盘图标或再次启动可恢复窗口。隐藏时暂停界面采样并收回工作集。关闭窗口或选择托盘退出将停止自带内核并尝试还原系统代理。
 
-## 0.6.7 操作提示
+## 0.6.8 操作提示
 
 - 概览显示客户端与内核的工作集，合计为两个显示值之和，共享页可能重复计算。释放内存只请求 Windows 修剪这两个进程的工作集，不会强制回收仍在使用的分配。点击 Mixed 和控制接口可复制本机地址。
 - 点击「连通检测」进入网络工具。网站、带宽、IP、DNS 均由用户手动触发。测速会下载对应大小的数据，流式计数。Gemini 会比较 Windows 默认网络与本机代理，默认网络可能已受系统代理或 TUN 影响。IP 归属地、DNS 查询会向对应第三方服务发送请求。
@@ -32,7 +32,7 @@
 - 「规则」可手动调整顺序、添加、删除、切换原文和按域名诊断 TCP 443。每行一条，例如 DOMAIN-SUFFIX,example.invalid,REJECT，兜底 MATCH,DIRECT 放最后。修改订阅时保存独立覆盖，更新订阅不会覆盖本地规则。恢复原规则会移除整份覆盖。本地文件编辑为新副本，入口端口变化时请先停止内核。
 - 「流量统计」按本机用户跨会话累计用量与同名策略数据，保留峰值、连接计数和最近 24 个小时桶。流量有变化时每 15 秒用 DPAPI 加密保存，正常关停前再保存。异常退出可能损失最后一段采样。点两次确认清零。
 - 「IP 纯度」由默认浏览器打开所选第三方站点，站点会看到浏览器的网络出口，结果由对应服务提供。浏览器不一定走当前节点，请核对浏览器代理或 TUN。
-- 「HTTP 重写」在工具页添加示例，编辑 YAML 后校验并应用。先开启总开关，再按需要切换单条规则。仅处理本机代理收到的明文 HTTP 首个请求，顺序为本地响应、重定向或拒绝、请求头。支持响应头和受限脚本。不会解密 HTTPS，不执行 JavaScript、系统命令或定时任务。重写设置对当前客户端的所有配置生效。只使用可信规则。
+- 「HTTP 重写」在工具页添加示例，编辑 YAML 后校验并应用。先开启总开关，再按需要切换单条规则。默认只处理明文 HTTP 首个请求，顺序为本地响应、重定向或拒绝、请求头。支持响应头和受限脚本。可选本机 HTTPS 调试和受限 JavaScript，不提供系统命令或定时任务。重写设置对当前客户端的所有配置生效。只使用可信规则。
 - 「设置」可手动检查或开启每日更新。只接受 GitHub 正式版中命名匹配的 Rust Windows x64 安装包，验证来源地址、文件大小及 GitHub SHA-256，复核后放入 updates 目录。安装需自行确认。便携版不会被原地覆盖。没有更新时不会切换到 Flutter 或 Android 版本。
 
 ## 新增设置与脚本
@@ -41,7 +41,7 @@
 - 「高级设置」编辑加密保存的 YAML，代理相关变更下次启动内核时生效。delay_timeout_ms 范围 1000–15000。guard 仅在本软件接管系统代理期间每 20 秒检查。bypass 用分号分隔，留空使用默认值。allow_lan 默认关闭，开启时 Mixed 将监听全部 IPv4 接口，必须有有效 authentication，注意防火墙和网络信任范围。
 - override_yaml 按顶层字段替换，支持 mode、rules、ipv6、log-level、unified-delay、tcp-concurrent、find-process-mode、hosts、authentication、dns、mixed-port。不要分享设置编辑器内容。
 - 「自动换核」默认关闭。开启后每天检查 GitHub AvenRoute 最新稳定版，仅支持符合约定的 Windows x64 ZIP。下载时校验来源、大小和 SHA-256，提取 x64 EXE 与驱动并用 DPAPI 保存摘要。下次启动逐文件复核并锁定，核对控制接口版本。不会热替换运行中进程。更新失败可关闭自动换核后重新启动，恢复随包版本。用户级缓存不提供管理员信任，管理员运行时始终使用随包版。该机制依赖 GitHub 发布者账号及当前 Windows 账户安全，不等同于代码签名。
-- 「工具 → HTTP 重写」新增脚本示例。hook_type 可用 http-request 或 http-response，pattern 为完整 URL 正则。script 每行一条，支持 set、delete 及可选方法或状态码条件。单条脚本最多 8192 字节，最多 32 个启用脚本、合计 128 条语句。示例如下，分别放在请求和响应脚本中。
+- 「工具 → HTTP 重写」新增脚本示例。hook_type 可用 http-request 或 http-response，pattern 为完整 URL 正则。旧式 script 每行一条，支持 set、delete 及可选方法或状态码条件。单条脚本最多 8192 字节，最多 32 个启用脚本、合计 128 条语句。示例如下，分别放在请求和响应脚本中。
 
 ```text
 if method=GET set X-Example: yes
@@ -67,3 +67,33 @@ cargo build --release --locked
 在本地交互式 Windows 桌面执行 py smoke_windows.py <完整 EXE 路径>。该测试用独立临时配置目录及本机回环，自动操作预览窗口，测试端口占用、HTTP CONNECT、SOCKS5、策略切换、重启、隐藏、恢复与关闭。另运行 py subscriptions_windows.py <完整 EXE 路径> 检查订阅与节点。history_windows.py、tools_windows.py 和 node_probe_windows.py 使用相同参数，gateway_windows.py 参数是内核路径。不要在测试期间操作预览窗口。
 
 客户端和内核的许可见 LICENSE，国旗字体来源及许可见 FLAGS-LICENSE.md，Wintun 许可见 WINTUN-LICENSE.txt。
+
+## TOML 原文
+
+在「配置」打开 UTF-8 TOML 或从示例开始。编辑后点「保存原文」，在文件对话框选择 .toml 目标，覆盖前确认。语法错误会报告行列。原文直接写入，不经 YAML 序列化。包含未知字段的 TOML 也能保存。文件可能含敏感值，请保存在个人目录。
+
+「校验并另存」会校验旧版 AvenRoute TOML 与运行副本，并将原文和副本一同保存在本机加密配置中。选择该项后点「编辑副本」重新打开原文。「另存并应用」会切换配置。桌面客户端仍统一使用 Mixed 入口，不另外绑定 TOML 里的两个端口。图形规则覆盖和导出 YAML 针对运行副本，不反写原文。旧版已丢失原文的导入项需重新打开原始文件。
+
+## 本机 HTTPS 调试与 JavaScript
+
+仅对自己管理的回环测试服务开启。工具 → HTTP 重写 → HTTPS 调试可添加配置，在编辑器中修改后保存。证书由用户提供，客户端与内核都不会安装系统证书。请在 %LOCALAPPDATA%\KazenloRustPreview\local-tls 目录放置 server.pem（服务端证书链）、server-key.pem（对应 PEM 私钥）和 origin-ca.pem（验证测试源站的一张 CA 证书）。限定目录访问权限，不要把私钥放入配置、备份或日志。测试客户端应单独信任测试证书，证书需匹配目标 IP。仅使用明确知道内容的本地脚本。
+
+示例适用于由本机客户端经 CONNECT 访问的自有 127.0.0.1:8443 服务。需要 DIRECT 路由、明确的回环 IP 和端口、相同的 Host 标头。只处理一个 HTTP/1.1 请求，60 秒上限，不支持分块请求、协议升级、HTTP/2 或通配拦截。无匹配时照常透传。关闭前将 mitm.enabled 改回 false。更换证书后重新应用配置。若证书移走导致无法恢复，在停机状态进入「工具 → HTTP 重写」关闭总开关后再启动，原有规则仍保留。
+
+~~~yaml
+enabled: true
+mitm:
+  enabled: true
+  hostnames: ["127.0.0.1:8443"]
+  skip_server_cert_verify: false
+scripts:
+  - id: demo
+    name: 本机响应
+    pattern: '^https://127[.]0[.]0[.]1:8443/'
+    hook_type: http-response
+    script: |
+      js:
+      if (status === 200) return {"X-Result": "ok", "X-Old": null};
+~~~
+
+js: 后为同步函数体，请求提供 method 字符串，响应提供 status 数字。不提供请求正文、原始标头、文件或网络接口。返回对象最多含 16 个 X- 标头，字符串为设置，null 为删除，不返回值则不修改。每次新建 QuickJS 环境，堆限额 2 MiB，执行中断检查预算 30 毫秒，最多 4 个并发执行。执行失败会拒绝请求或中止响应。运行时与内核共用进程，资源限制不等于进程隔离。

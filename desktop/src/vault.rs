@@ -117,7 +117,10 @@ pub fn flutter(path: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
             .as_str()
             .filter(|s| s.len() <= 8 * 1024 * 1024)
             .ok_or("旧版配置缺少文本或超过限制")?;
-        let yaml = if toml::from_str::<toml::Table>(raw).is_ok() {
+        let toml_source = toml::from_str::<toml::Table>(raw)
+            .is_ok()
+            .then(|| raw.to_owned());
+        let yaml = if toml_source.is_some() {
             library::convert_toml(raw)?
         } else {
             raw.to_owned()
@@ -143,6 +146,7 @@ pub fn flutter(path: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
             .collect();
         let profile = Profile {
             title,
+            toml_source,
             yaml,
             url,
             updated: library::now(),
@@ -200,6 +204,7 @@ fn workspace_roundtrip() {
     fs::create_dir(&dir).unwrap();
     let path = dir.join("safe.kzw");
     let p = Profile {
+        toml_source: None,
         title: "private fixture".into(),
         yaml: "rules: ['MATCH,DIRECT']".into(),
         url: None,
