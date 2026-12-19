@@ -1,10 +1,10 @@
-# Windows 功能对照 · Kazenlo Rust 0.6.9
+# Windows 功能对照 · Kazenlo Rust 0.7.0
 
 范围为同仓库 lib 下的 Flutter 桌面页面与 desktop/src 的 Rust 客户端。只列 Windows。可操作的入口与本轮实际测试分开记录。
 
 | Flutter 来源 | Rust 版实现 | 本轮验证及差异 |
 |---|---|---|
-| overview.dart 活动 | 概览，60 秒点阵、上下行、跨会话累计、活动连接 | 回环传输、重启累计通过。统计页另列策略峰值 |
+| overview.dart 活动 | 概览，60 秒点阵、上下行、跨会话累计、活动连接 | 回环传输、重启累计通过。统计页另列开始时间、运行时长、实时速度和策略峰值 |
 | overview.dart 网络 | 当前选择、模式、系统代理、运行时 TUN、常用节点、测速 | 实测手动组切换。系统代理、TUN 未操作 |
 | overview.dart 内存 | 工作集合计、双色分段、两个进程明细、手动修剪 | 实窗采样颜色及修剪后监听检查。工作集不等于私有提交 |
 | overview.dart 入口、版本和诊断 | Mixed、控制地址、复制、版本检查、连通检测 | 内核启动与端口冲突已测。复制、外网与线上更新未测 |
@@ -18,8 +18,8 @@
 | tools_page.dart / stats_page.dart | 策略累计、峰值、小时、重置、加密检查点 | 真实进程重启及重置测试。托盘按 15 秒检查点保存 |
 | network_tools_page.dart | 三个下载源、十站点检测、Gemini 双路径、出口归属地、DoH A/AAAA、规则诊断 | WinHTTP 经回环代理验证状态和流式计数，外部服务未请求。DNS 服务使用 Google，带宽报告为整次下载平均值 |
 | ip_purity_page.dart | 六个第三方检测入口 | 系统浏览器打开，不提供内嵌 WebView。未打开外站 |
-| rewrite_page.dart | URL、Map Local、请求与响应头、脚本、逐条开关和 YAML 管理 | 回环验证生效与无效规则回退。回环 HTTP 与持有证书的指定域名 HTTPS 调试。QuickJS 支持受限文本正文和按秒刷新 X- 标头。无自动签发、日历表达式、任意系统任务或 HTTP/2 |
-| settings_page.dart | 外观、启动、静默、隐私、测速、代理守卫、LAN、终端、绕过、全局覆盖、诊断导出 | 静默唤醒、端口覆盖及设置校验已测。部分参数用高级 YAML；未写系统登录项或修改网络 |
+| rewrite_page.dart | URL、Map Local、请求与响应头、脚本、逐条开关和 YAML 管理 | 新增单项删除草稿与确认。自有 HTTPS 调试支持 HTTP/2，回环 HTTP 使用 HTTP/1.1。QuickJS 支持压缩文本正文、逐行处理和 UTC 五段 cron。无自动签发或任意系统任务 |
+| settings_page.dart | 外观、启动、静默、隐私、测速、代理守卫、LAN、终端（含双端口 ALL_PROXY）、绕过、全局覆盖、诊断导出 | 静默唤醒、端口覆盖及设置校验已测。部分参数用高级 YAML；未写系统登录项或修改网络 |
 | settings_page.dart 备份 | .kzb 单配置、.kzw 配置库和偏好、旧版当前订阅导入 | 加密往返及防篡改测试。新格式为同账户备份。Flutter JSON 只离线追加 profiles 及未包含的 saved，不带入旧登录项、网络选项、内核路径和定时任务 |
 | app_model.dart 更新 | 正式通道客户端包校验与下载，普通权限下下次启动换核 | 本地归档、版本、摘要与回退测试。安装需手动确认，管理员仅运行随包内核 |
 | main.dart 托盘 | 后台转发、单实例唤醒、停止并退出 | 150% 缩放实窗、托盘、恢复、退出清理已测 |

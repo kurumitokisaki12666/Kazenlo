@@ -191,6 +191,32 @@ impl App {
                     )
                     .act("ext:reset", false),
                 );
+                let start = number(&self.stats["startedAtMs"]) / 1000;
+                if start > 0 && self.core.is_some() {
+                    let elapsed = (number(&self.stats["nowMs"]) / 1000).saturating_sub(start);
+                    items.push(Item::new(
+                        format!(
+                            "本次统计 · {:02}:{:02}:{:02} UTC 开始",
+                            start / 3600 % 24,
+                            start / 60 % 60,
+                            start % 60
+                        ),
+                        format!(
+                            "已运行 {:02}:{:02}:{:02}",
+                            elapsed / 3600,
+                            elapsed / 60 % 60,
+                            elapsed % 60
+                        ),
+                    ));
+                    items.push(Item::new(
+                        "实时速度",
+                        format!(
+                            "↓ {}/s    ↑ {}/s",
+                            human(number(&self.stats["downRate"])),
+                            human(number(&self.stats["upRate"]))
+                        ),
+                    ));
+                }
                 let mut hourly = [0u64; 24];
                 for s in self.stats["policies"].as_array().into_iter().flatten() {
                     for (n, b) in hourly
@@ -313,12 +339,15 @@ impl App {
                 for (key, title) in [
                     ("request-body", "JavaScript · 请求正文"),
                     ("response-body", "JavaScript · 响应正文"),
-                    ("cron", "定时脚本 · 刷新标头"),
+                    ("request-stream", "JavaScript · 请求逐行"),
+                    ("response-stream", "JavaScript · 响应逐行"),
+                    ("cron", "定时脚本 · 固定间隔"),
+                    ("calendar", "定时脚本 · Cron（UTC）"),
                 ] {
                     items.push(Item::new(title, "添加示例").act(format!("ext:new:{key}"), false));
                 }
                 items.push(Item::new("定时任务运行情况", "查看").act("ext:jobs", false));
-                "仅 HTTP/1.1 · 正文上限 64 KiB · HTTPS 请自备证书".into()
+                "HTTP/1.1 与 HTTP/2 · 整段 1 MiB · 每行 128 KiB".into()
             }
             _ => String::new(),
         }
@@ -363,12 +392,8 @@ impl App {
                     if c.authenticated {
                         return Err("认证入口不生成含凭据的命令".into());
                     }
-                    let url = format!("http://{}", c.http_addr());
-                    match cmd {
-                        "cmd" => format!("set HTTP_PROXY={url}&& set HTTPS_PROXY={url}"),
-                        "bash" => format!("export http_proxy='{url}' https_proxy='{url}'"),
-                        _ => format!("$env:HTTP_PROXY='{url}'; $env:HTTPS_PROXY=$env:HTTP_PROXY"),
-                    }
+                    let http = c.http_addr();
+                    shell_proxy(cmd, http, c.native.map_or(http, |n| n.socks5))
                 } else {
                     format!(
                         "Kazenlo Rust {} / bundled {} / running={} / tun={} / proxy={} / profiles={}",
@@ -496,6 +521,21 @@ impl App {
                             .map(str::to_string)
                             .collect(),
                     ))?;
+                } else if let Some(v) = cmd.strip_prefix("remove:ext:enable:") {
+                    let (key, index) = v.split_once(':').ok_or("规则无效")?;
+                    let mut cfg = self.rewrites.clone();
+                    let list = cfg
+                        .get_mut(key)
+                        .and_then(|v| v.as_array_mut())
+                        .ok_or("规则不存在")?;
+                    let i = index.parse::<usize>().map_err(|_| "规则序号无效")?;
+                    if i >= list.len() {
+                        return Err("规则已变化".into());
+                    }
+                    list.remove(i);
+                    self.notice =
+                        "已从草稿移除一项。点「校验并应用」确认，取消则保留原规则。".into();
+                    self.open_rewrites(cfg)?;
                 } else if let Some(v) = cmd.strip_prefix("enable:") {
                     let (key, i) = v.split_once(':').ok_or("规则无效")?;
                     let mut cfg = self.rewrites.clone();
@@ -514,7 +554,10 @@ impl App {
                         "header_rewrites" => {
                             json!({"header":"X-Example","value":"test","scope":"request","action":"set"})
                         }
-                        "request-body" | "response-body" => {
+                        "calendar" => {
+                            json!({"name":"每工作日刷新","hook_type":"cron","cron":"0 9 * * MON-FRI","script":"js: return {'X-Refresh':String(Date.now())};"})
+                        }
+                        "request-body" | "response-body" | "request-stream" | "response-stream" => {
                             json!({"name":"文本替换","hook_type":key,"script":"js: return body.replaceAll('before','after');"})
                         }
                         "cron" => {
@@ -530,7 +573,15 @@ impl App {
                         _ => return Err("类型无效".into()),
                     };
                     row["pattern"] = json!("^http://example[.]invalid/");
-                    let key = if matches!(key, "js" | "request-body" | "response-body" | "cron") {
+                    let key = if matches!(
+                        key,
+                        "js" | "request-body"
+                            | "response-body"
+                            | "cron"
+                            | "calendar"
+                            | "request-stream"
+                            | "response-stream"
+                    ) {
                         row["pattern"] = json!("^https?://127[.]0[.]0[.]1:8443/");
                         "scripts"
                     } else {
@@ -578,4 +629,32 @@ fn ordered_rules() {
         rules("rules: ['DOMAIN,x,DIRECT','MATCH,REJECT']").unwrap(),
         ["DOMAIN,x,DIRECT", "MATCH,REJECT"]
     );
+}
+
+fn shell_proxy(cmd: &str, http: std::net::SocketAddr, socks: std::net::SocketAddr) -> String {
+    let vars = [
+        ("HTTP_PROXY", format!("http://{http}")),
+        ("HTTPS_PROXY", format!("http://{http}")),
+        ("ALL_PROXY", format!("socks5h://{socks}")),
+    ];
+    vars.into_iter()
+        .map(|(key, value)| match cmd {
+            "cmd" => format!("set \"{key}={value}\""),
+            "bash" => format!("export {}='{value}'", key.to_ascii_lowercase()),
+            _ => format!("$env:{key}='{value}'"),
+        })
+        .collect::<Vec<_>>()
+        .join(if cmd == "cmd" { " && " } else { "; " })
+}
+
+#[test]
+fn terminal_uses_active_endpoints() {
+    let http = "127.0.0.1:8080".parse().unwrap();
+    let socks = "[::1]:1080".parse().unwrap();
+    for shell in ["cmd", "bash", "shell"] {
+        let command = shell_proxy(shell, http, socks).to_ascii_lowercase();
+        assert_eq!(command.matches("http://127.0.0.1:8080").count(), 2);
+        assert!(command.contains("all_proxy=") && command.contains("socks5h://[::1]:1080"));
+        assert!(shell_proxy(shell, http, http).contains("socks5h://127.0.0.1:8080"));
+    }
 }

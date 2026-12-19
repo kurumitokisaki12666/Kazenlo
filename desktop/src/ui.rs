@@ -342,7 +342,7 @@ export component Desktop inherits Window {
         }
         if root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
-            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 域名:端口需匹配证书 · 正文脚本返回字符串，定时脚本返回 X- 标头" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "TOML · 原生 SOCKS5 与 HTTP CONNECT 双端口 · 切换前先停止内核" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
+            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 保存前请核对规则 · cron 使用 UTC 五段式 · 逐行脚本返回字符串" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "TOML · 原生 SOCKS5 与 HTTP CONNECT 双端口 · 切换前先停止内核" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
             if root.kind=="rules" && !root.raw-mode: ListView{
                 x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;
                 for line[i] in root.rule-lines: Rectangle {
@@ -411,9 +411,13 @@ export component Desktop inherits Window {
                 x:8px;y:root.list-top;width:parent.width - 16px;height:parent.height - root.list-top - 12px;
                 for entry[i] in root.entries: Rectangle {
                     height:50px;
-                    Row {x:0;width:parent.width - (entry.action.starts-with("select:") ? 78px : 0px);
+                    Row {x:0;width:parent.width - (entry.action.starts-with("select:") || entry.action.starts-with("ext:enable:") ? 78px : 0px);
                         flag:entry.flag;name:entry.name;note:entry.note;chosen:entry.chosen;last:i==root.entries.length - 1;
                         enabled:!root.busy && !(root.measuring && entry.action.starts-with("measure:"));invoke=>{root.removing=false;if(entry.action!=""){root.command(entry.action);}}
+                    }
+                    if entry.action.starts-with("ext:enable:"): Button{
+                        x:parent.width - 73px;width:68px;caption:"删除…";enabled:!root.busy;
+                        invoke=>{root.command("ext:remove:"+entry.action);}
                     }
                     if entry.action.starts-with("select:"): Button{
                         x:parent.width - 73px;width:68px;caption:"测速";enabled:!root.testing;

@@ -19,7 +19,7 @@ use std::{
 };
 use windows_sys::Win32::System::JobObjects::*;
 
-pub const VERSION: &str = "0.4.0+win.069";
+pub const VERSION: &str = "0.4.1+win.070";
 pub const SAMPLE: &str = "mixed-port: 17890\nmode: rule\nrules:\n  - MATCH,DIRECT\n";
 
 pub fn snapshot(source: &str, api: &Controller) -> Result<(String, u16)> {
@@ -206,7 +206,7 @@ impl Engine {
         let pins = [
             verify(
                 &exe,
-                "48bc0ac4168ea8530399cfda22be95ba002c1303a11fc1d84451f3fcca8baca6",
+                "a0dbb642141cb4bdaf310576cad49e036f907a0e9882f6563725312eb04473c5",
             )?,
             verify(
                 &exe.with_file_name("wintun.dll"),

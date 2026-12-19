@@ -819,6 +819,29 @@ impl App {
             });
         }
     }
+    fn stats_view(&self, live: Json) -> Json {
+        let mut next = self
+            .book
+            .as_ref()
+            .map(|b| b.view(&live))
+            .unwrap_or_else(|| live.clone());
+        if live["startedAtMs"].is_number() {
+            next["startedAtMs"] = live["startedAtMs"].clone();
+            next["nowMs"] = live["nowMs"].clone();
+            let ms = number(&live["nowMs"]).saturating_sub(number(&self.stats["nowMs"]));
+            if (250..=5000).contains(&ms) && self.stats["startedAtMs"] == live["startedAtMs"] {
+                for (key, rate) in [("downloadTotal", "downRate"), ("uploadTotal", "upRate")] {
+                    next[rate] = json!(
+                        number(&next[key])
+                            .saturating_sub(number(&self.stats[key]))
+                            .saturating_mul(1000)
+                            / ms
+                    );
+                }
+            }
+        }
+        next
+    }
     fn tick(&mut self) -> Result<()> {
         if self.visible && self.system_theme && library::now() >= self.theme_poll {
             self.theme_poll = library::now() + 5;
@@ -852,8 +875,9 @@ impl App {
                 b.save(&live, false)?;
             }
             if show {
-                let next = self.book.as_ref().map(|b| b.view(&live)).unwrap_or(live);
-                if next["policies"] != self.stats["policies"]
+                let next = self.stats_view(live);
+                if next["nowMs"] != self.stats["nowMs"]
+                    || next["policies"] != self.stats["policies"]
                     || next["downloadTotal"] != self.stats["downloadTotal"]
                     || next["uploadTotal"] != self.stats["uploadTotal"]
                 {
@@ -1313,7 +1337,7 @@ impl App {
                 } else {
                     Json::Null
                 };
-                self.stats = self.book.as_ref().map(|b| b.view(&live)).unwrap_or(live);
+                self.stats = self.stats_view(live);
             }
         }
         if self.page == 3

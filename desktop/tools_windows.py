@@ -67,6 +67,19 @@ def run(exe, home):
         click(450,315)
         assert status()==(200,b'OK')
         print("PASS reactivate individual rewrite -> 200")
+        click(420,85)
+        click(rect.right/scale-76,310)
+        assert status()==(200,b'OK')
+        click(rect.right/scale-264,bottom)
+        assert status()==(200,b'OK')
+        click(420,85)
+        click(rect.right/scale-76,310)
+        assert status()==(200,b'OK')
+        click(994,bottom)
+        assert status()[0]==403
+        from history_windows import crypt
+        assert not json.loads(crypt((base/'http.rules').read_bytes(),False))['map_locals']
+        print("PASS single rewrite deletion preview, cancel and confirmed persistence")
     finally:
         if window(p.pid):
             user.PostMessageW(wt.HWND(window(p.pid)),16,0,0)
