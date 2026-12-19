@@ -56,19 +56,31 @@ def run(exe,home):
             origin=wt.POINT(0,0)
             user.ClientToScreen(h,ct.byref(origin))
             def hover(x,y):
-                pt=wt.POINT()
-                assert user.GetCursorPos(ct.byref(pt))
-                dx=pt.x-round(x*scale)-origin.x
-                dy=pt.y-round(y*scale)-origin.y
-                assert user.SetWindowPos(h,wt.HWND(-1),outer.left+dx,outer.top+dy,0,0,0x11),ct.get_last_error()
-                time.sleep(.18)
-                assert user.GetCursorPos(ct.byref(pt))
-                hit=user.GetAncestor(wt.HWND(user.WindowFromPoint(pt)),2)
-                assert user.ScreenToClient(h,ct.byref(pt))
-                assert hit==h.value and abs(pt.x-x*scale)<4 and abs(pt.y-y*scale)<4,(hit==h.value,round(pt.x/scale),round(pt.y/scale),scale)
-                user.PostMessageW(h,512,0,pt.x+(pt.y<<16))
-                time.sleep(.14)
-                return capture(region)
+                def hit_target():
+                    pt=wt.POINT()
+                    assert user.GetCursorPos(ct.byref(pt))
+                    hit=user.GetAncestor(wt.HWND(user.WindowFromPoint(pt)),2)
+                    assert user.ScreenToClient(h,ct.byref(pt))
+                    return hit==h.value and abs(pt.x-x*scale)<4 and abs(pt.y-y*scale)<4
+                def stable_sample():
+                    pt=wt.POINT()
+                    assert user.GetCursorPos(ct.byref(pt))
+                    time.sleep(.20)
+                    now=wt.POINT()
+                    assert user.GetCursorPos(ct.byref(now))
+                    if (pt.x,pt.y)!=(now.x,now.y):
+                        return None
+                    dx=pt.x-round(x*scale)-origin.x
+                    dy=pt.y-round(y*scale)-origin.y
+                    assert user.SetWindowPos(h,wt.HWND(-1),outer.left+dx,outer.top+dy,0,0,0x11),ct.get_last_error()
+                    time.sleep(.18)
+                    if not hit_target():
+                        return None
+                    assert user.PostMessageW(h,512,0,round(x*scale)+(round(y*scale)<<16))
+                    time.sleep(.14)
+                    pixels=capture(region)
+                    return pixels if hit_target() else None
+                return wait(stable_sample,15)
             try:
                 a=hover(300,230)
                 b=hover(430,230)
