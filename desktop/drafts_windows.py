@@ -4,7 +4,7 @@ from history_windows import crypt
 
 def run(exe,home,kind):
     base=home/'KazenloRustPreview'
-    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home)))
+    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
     try:
         h=wt.HWND(wait(lambda:window(p.pid)))
         s=user.GetDpiForWindow(h)/96

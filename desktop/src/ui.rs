@@ -137,7 +137,7 @@ component Stat inherits VerticalLayout {
 }
 
 export component Desktop inherits Window {
-    title:"Kazenlo · Windows Preview";
+    title:"Kazenlo";
     icon:@image-url("../../assets/app_icon.png");
     default-font-family:"Microsoft YaHei UI";
     background:Palette.light ? #edf2f9 : #0e1422;
@@ -204,6 +204,8 @@ export component Desktop inherits Window {
     in property <image> chart;
     in property <[Entry]> nodes;
     in property <[Entry]> entries;
+    in property <int> groups-len;
+    private property <bool> grid: page==1 && self.width>=960px && entries.length>groups-len;
     in property <string> subtitle;
     in property <string> tool;
     pure callback inspect(image,float,float,float,float,bool)->image;
@@ -288,9 +290,9 @@ export component Desktop inherits Window {
             x:parent.width - root.side;y:root.top;width:root.side;height:root.upper;glass:root.glass;
             private property<length> pad:min(19px,self.width*0.055);
             private property<int> parts:root.mem-web=="" ? 2 : 3;private property<length> step:min(34px,(self.height - 108px)/(parts+3));
-            Label {x:parent.pad;y:9px;height:29px;text:"内存占用";font-weight:600;}
+            Label {x:parent.pad;y:9px;height:29px;text:"私有提交";font-weight:600;}
             Action {x:parent.width - 90px;y:7px;width:82px;height:32px;hint:"释放工作集";
-                Sub {text:"释放内存";color:Palette.light ? #095ab7 : #76bcff;horizontal-alignment:center;}
+                Sub {text:"修剪工作集";color:Palette.light ? #095ab7 : #76bcff;horizontal-alignment:center;}
                 invoke=>{root.command("trim");}
             }
             Label {x:parent.pad;y:36px;height:33px;font-size:23px;font-weight:700;text:root.mem-total;}
@@ -463,11 +465,42 @@ export component Desktop inherits Window {
                 if root.page==3: Button {x:parent.width - 110px;width:110px;caption:"诊断";enabled:root.ready && root.input!="";invoke=>{root.command("ext:diagnose:"+root.diag-port+":"+root.input);}}
                 if root.page==1: Button {x:parent.width - 110px;width:110px;caption:root.sorted ? "恢复顺序" : "延迟排序";invoke=>{root.command("sort");}}
             }
-            ListView {
+            if root.grid: ListView {
+                x:8px;y:root.list-top;width:parent.width - 16px;height:parent.height - root.list-top - 12px;
+                for idx[i] in root.groups-len + ceil((root.entries.length - root.groups-len)/2): Rectangle {
+                    height:i<root.groups-len ? 50px : 78px;
+                    if i<root.groups-len: Row {
+                        width:parent.width;name:root.entries[i].name;flag:root.entries[i].flag;note:root.entries[i].note;chosen:root.entries[i].chosen;
+                        enabled:!root.busy;invoke=>{root.command(root.entries[i].action);}
+                    }
+                    if i>=root.groups-len: HorizontalLayout {
+                        spacing:8px;padding:4px;
+                        for col in 2: Rectangle {
+                            private property<int> pos: root.groups-len + (i - root.groups-len)*2 + col;
+                            private property<Entry> item:root.entries[self.pos];
+                            horizontal-stretch:1;
+                            visible:pos<root.entries.length;
+                            border-radius:16px;
+                            background:Palette.light ? #f2f6fc : #ffffff09;
+                            choose := Action {
+                                width:parent.width;height:parent.height;border-radius:16px;
+                                hint:item.name+" "+item.note;selected:item.chosen;enabled:!root.busy;
+                                invoke=>{root.command(item.action);}
+                                if item.flag.width>0:Image{x:14px;y:15px;width:22px;height:16px;source:item.flag;}
+                                Label{x:item.flag.width>0 ? 44px : 14px;y:10px;height:25px;width:parent.width - self.x - 90px;text:item.name;font-weight:600;}
+                                Sub{x:14px;y:36px;height:23px;width:parent.width - 105px;text:(item.chosen ? "已选用  ·  " : "")+item.note;}
+                            }
+                            Button{x:parent.width - 78px;y:16px;width:68px;caption:"测速";enabled:!root.testing && !root.busy;invoke=>{root.command("one:"+item.action);}}
+                        }
+                    }
+                }
+            }
+            if !root.grid: ListView {
                 x:8px;y:root.list-top;width:parent.width - 16px;height:parent.height - root.list-top - 12px;
                 for entry[i] in root.entries: Rectangle {
                     height:50px;
                     Row {x:0;width:parent.width - (entry.action.starts-with("select:") || entry.action.starts-with("ext:enable:") ? 78px : 0px);
+                        toggle:root.page==7 && (entry.action=="glass" || entry.action=="privacy" || entry.action=="system-theme" || entry.action=="startup" || entry.action=="auto-update" || entry.action=="kernel-auto" || entry.action=="notice-auto" || entry.action=="ext:login" || entry.action=="ext:silent");
                         flag:entry.flag;name:entry.name;note:entry.note;chosen:entry.chosen;last:i==root.entries.length - 1;
                         enabled:!root.busy && !(root.measuring && entry.action.starts-with("measure:"));invoke=>{root.removing=false;if(entry.action!=""){root.command(entry.action);}}
                     }

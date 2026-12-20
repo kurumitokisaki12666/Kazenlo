@@ -1,7 +1,20 @@
 """Live opt-in. Isolated profiles, synthetic credentials, masked results only."""
 from purity_windows import memory,inspector
 from smoke_windows import *
-import secrets
+import secrets, http.client, re
+
+def stats(doc):
+    def field(k):
+        return re.search(r"(?m)^"+k+r": *([^\r\n]+)",doc).group(1).strip().strip("'\"")
+    host,port=field("external-controller").rsplit(':',1)
+    assert host=='127.0.0.1'
+    conn=http.client.HTTPConnection(host,int(port),timeout=3)
+    try:
+        conn.request('GET','/connections',headers={'Authorization':'Bearer '+field('secret')})
+        res=conn.getresponse()
+        assert res.status==200
+        return json.loads(res.read())['downloadTotal']
+    finally:conn.close()
 def run(exe,home,auth):
     if auth:
         base=home/'KazenloRustPreview'
@@ -10,15 +23,20 @@ def run(exe,home,auth):
             sock.bind(('127.0.0.1',0))
             port=sock.getsockname()[1]
         cfg=base/'local.yaml'
-        cfg.write_text(f"mixed-port: {port}\nauthentication: ['demo:{secrets.token_hex(12)}:x']\nrules: ['DOMAIN,my.ippure.com,DIRECT', 'MATCH,REJECT']\n")
+        cfg.write_text(f"mixed-port: {port}\nauthentication: ['本地:{secrets.token_hex(12)}:测']\nrules: ['DOMAIN,my.ippure.com,DIRECT', 'MATCH,REJECT']\n",encoding='utf8')
         (base/'state.json').write_text(json.dumps(dict(start=True,profile=str(cfg),mask_hosts=True)))
     else:
         base=home/'KazenloRustPreview'
         base.mkdir()
         (base/'state.json').write_text(json.dumps(dict(mask_hosts=True)))
-    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home)))
+    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
     known=set()
     try:
+        if auth:
+            def capture():
+                try: return (base/'session.yaml').read_text(encoding='utf8')
+                except OSError:return None
+            doc=wait(capture)
         h=wt.HWND(wait(lambda:window(p.pid)))
         s=user.GetDpiForWindow(h)/96
         assert user.SetWindowPos(h,0,0,0,round(1120*s),round(740*s),0x54)
@@ -63,6 +81,7 @@ def run(exe,home,auth):
         before=names()
         assert before[0]>80 and not any(before[2:]),before
         for cycle in range(2):
+            if auth:initial=stats(doc)
             click(450,165,.02)
             started=time.monotonic()
             peak=[0,0]
@@ -81,6 +100,9 @@ def run(exe,home,auth):
                     raise AssertionError(('missing validated rows',[before.index(v) if v in before else -1 for v in after]))
                 time.sleep(.05)
             assert memory(p,known,'result')==0
+            if auth:
+                wait(lambda:stats(doc)>initial)
+                print('PASS authenticated core download counter increased')
             print('PASS IPPure validated score, residential, broadcast and masked IP rows', 'authenticated' if auth else 'system',cycle+1, 'sampled WS/private MiB', [round(x/2**20,2) for x in peak])
             click(450,415)
             assert names()==before

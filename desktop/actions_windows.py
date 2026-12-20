@@ -13,7 +13,7 @@ def run(exe,home,echo):
     path.write_text(f"mixed-port: {port}\nrules: ['MATCH,DIRECT']\n")
     (base/'state.json').write_text(json.dumps({'profile':str(path)}))
     for phase in range(2):
-        p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home)))
+        p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
         try:
             h=wt.HWND(wait(lambda:window(p.pid)))
             s=user.GetDpiForWindow(h)/96
@@ -46,7 +46,7 @@ def run(exe,home,echo):
             if window(p.pid):user.PostMessageW(wt.HWND(window(p.pid)),16,0,0)
             assert p.wait(10)==0
     (base/'state.json').write_text(json.dumps({'profile':str(path),'start':True}))
-    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home)))
+    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
     try:
         h=wt.HWND(wait(lambda:window(p.pid)))
         assert user.SetWindowPos(h,0,0,0,round(1120*s),round(740*s),0x54)

@@ -67,6 +67,11 @@ impl Prefs {
                 return Err("覆盖项不支持该字段，请检查说明".into());
             }
         }
+        if let Some(rules) = v.override_yaml.get("rules")
+            && !rules.as_sequence().is_some_and(|s| !s.is_empty())
+        {
+            return Err("全局规则不能为空，请重置以保留订阅规则".into());
+        }
         if let Some(tun) = v.override_yaml.get("tun")
             && (!tun.is_mapping() || tun.get("enable").is_some())
         {

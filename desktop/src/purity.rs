@@ -16,9 +16,9 @@ use windows::{
     },
     core::{HSTRING, Interface, PCWSTR, w},
 };
-static WEB_WS: AtomicUsize = AtomicUsize::new(0);
-pub fn working_set() -> usize {
-    WEB_WS.load(Ordering::Relaxed)
+static WEB_PRIVATE: AtomicUsize = AtomicUsize::new(0);
+pub fn private_commit() -> usize {
+    WEB_PRIVATE.load(Ordering::Relaxed)
 }
 // Query only this private WebView environment. Never enumerate unrelated Edge sessions.
 fn sample_web(env: &ICoreWebView2Environment8) -> windows::core::Result<()> {
@@ -49,18 +49,40 @@ fn sample_web(env: &ICoreWebView2Environment8) -> windows::core::Result<()> {
             if h.is_null() {
                 continue;
             }
-            let mut info = PROCESS_MEMORY_COUNTERS::default();
-            if K32GetProcessMemoryInfo(h, &mut info, std::mem::size_of_val(&info) as u32) != 0 {
-                bytes = bytes.saturating_add(info.WorkingSetSize)
+            let mut info = PROCESS_MEMORY_COUNTERS_EX::default();
+            if K32GetProcessMemoryInfo(
+                h,
+                (&raw mut info).cast(),
+                std::mem::size_of_val(&info) as u32,
+            ) != 0
+            {
+                bytes = bytes.saturating_add(info.PrivateUsage)
             }
             CloseHandle(h);
         }
-        WEB_WS.store(bytes, Ordering::Relaxed);
+        WEB_PRIVATE.store(bytes, Ordering::Relaxed);
         Ok(())
     }
 }
 static BUSY: AtomicBool = AtomicBool::new(false);
 
+static STOP: AtomicBool = AtomicBool::new(false);
+static WORKER: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
+pub fn shutdown() {
+    STOP.store(true, Ordering::Release);
+    if let Ok(mut worker) = WORKER.lock()
+        && let Some(handle) = worker.take()
+    {
+        let _ = handle.join();
+    }
+}
+fn private_folder(dir: &std::path::Path) -> std::io::Result<PathBuf> {
+    let mut id = [0; 16];
+    getrandom::fill(&mut id).map_err(|_| std::io::Error::other("random"))?;
+    let path = dir.join(format!("inspector-{:032x}", u128::from_be_bytes(id)));
+    std::fs::create_dir(&path)?;
+    Ok(path)
+}
 pub fn open(
     dir: PathBuf,
     url: &'static str,
@@ -70,21 +92,37 @@ pub fn open(
     if proxy.is_some_and(|p| !p.ip().is_loopback() || p.port() == 0) {
         return Err("检测仅支持本机代理入口".into());
     }
+    let mut slot = WORKER.lock().map_err(|_| "检测线程不可用")?;
+    if STOP.load(Ordering::Acquire) {
+        return Err("正在退出".into());
+    }
     BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .map_err(|_| "请先关闭已有的检测窗口")?;
-    std::thread::spawn(move || {
-        if show(dir, url, proxy, credential).is_err() {
-            unsafe {
+    let path = private_folder(&dir).map_err(|_| {
+        BUSY.store(false, Ordering::Release);
+        "无法创建临时检测目录"
+    })?;
+    *slot = Some(std::thread::spawn(move || {
+        let failed = show(path.clone(), url, proxy, credential).is_err();
+        WEB_PRIVATE.store(0, Ordering::Relaxed);
+        for _ in 0..50 {
+            if std::fs::remove_dir_all(&path).is_ok() || !path.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        if failed && !STOP.load(Ordering::Acquire) {
+            let _ = slint::invoke_from_event_loop(|| unsafe {
                 MessageBoxW(
                     None,
-                    w!("无法打开内置检测，请检查 Microsoft Edge WebView2 运行时。"),
+                    w!("无法打开内置检测，请检查 WebView2 运行时。"),
                     w!("Kazenlo"),
                     MB_OK | MB_ICONERROR,
                 );
-            }
+            });
         }
         BUSY.store(false, Ordering::Release);
-    });
+    }));
     Ok(())
 }
 
@@ -207,14 +245,7 @@ fn show(
         }
         opt.set_additional_browser_arguments(args);
         let options: ICoreWebView2EnvironmentOptions = opt.into();
-        let folder = HSTRING::from(
-            dir.join(if proxy.is_some() {
-                "inspector-proxy"
-            } else {
-                "inspector-system"
-            })
-            .as_os_str(),
-        );
+        let folder = HSTRING::from(dir.as_os_str());
         let (tx, rx) = mpsc::channel();
         CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
             Box::new(move |h| {
@@ -339,7 +370,9 @@ fn show(
         SetTimer(Some(hwnd), 73, 1000, None);
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             if msg.message == WM_TIMER && msg.hwnd == hwnd && msg.wParam.0 == 73 {
-                if credential.as_ref().is_some_and(|k| k.upgrade().is_none()) {
+                if STOP.load(Ordering::Acquire)
+                    || credential.as_ref().is_some_and(|k| k.upgrade().is_none())
+                {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                 }
                 let _ = sample_web(&monitor);
@@ -349,7 +382,7 @@ fn show(
             DispatchMessageW(&msg);
         }
         ACTIVE.with(|v| v.replace(None));
-        WEB_WS.store(0, Ordering::Relaxed);
+        WEB_PRIVATE.store(0, Ordering::Relaxed);
         ctl.Close()?;
         Ok(())
     }

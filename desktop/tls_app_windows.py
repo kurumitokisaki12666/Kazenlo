@@ -46,7 +46,7 @@ def run(exe, home, server):
     client = ssl.create_default_context(cafile=str(tls/"origin-ca.pem"))
     for mode in ["enabled", "offline", "disabled"]:
         state.write_text(json.dumps(dict(start=mode != "offline", profile=str(profile))))
-        p = subprocess.Popen([exe], cwd=exe.parent, env=dict(os.environ, LOCALAPPDATA=str(home)))
+        p = subprocess.Popen([exe], cwd=exe.parent, env=dict(os.environ, LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
         try:
             h = wt.HWND(wait(lambda: window(p.pid)))
             s = user.GetDpiForWindow(h)/96

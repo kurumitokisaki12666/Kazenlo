@@ -4,7 +4,7 @@ from pathlib import Path
 import os, sys, time, subprocess, tempfile
 
 def run(exe, home):
-    env = dict(os.environ, LOCALAPPDATA=str(home))
+    env = dict(os.environ, LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview'))
     p = subprocess.Popen([exe, '--silent'], cwd=exe.parent, env=env)
     try:
         wait(lambda: (home/'KazenloRustPreview/session.lock').exists())

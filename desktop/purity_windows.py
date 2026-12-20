@@ -31,7 +31,7 @@ def memory(p,known,label):
             priv+=info.private
             count+=1
         kernel.CloseHandle(wt.HANDLE(h))
-    print(label,sample(p),f"WebView2 children={count} sumWS={ws/2**20:.2f} sumPrivate={priv/2**20:.2f} MiB",flush=True)
+    print(label,sample(p) if p.poll() is None else 'exited',f"WebView2 children={count} sumWS={ws/2**20:.2f} sumPrivate={priv/2**20:.2f} MiB",flush=True)
     return len(known.intersection(procs))
 
 def inspector(pid):
@@ -58,7 +58,7 @@ $text=$names -join ' '
     return bool(flags['ip'] and flags['title'] and not flags['error'])
 
 def run(exe,home,sites):
-    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home)))
+    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
     known=set()
     try:
         h=wt.HWND(wait(lambda:window(p.pid)))
@@ -99,6 +99,15 @@ def run(exe,home,sites):
             print('site',i)
             time.sleep(6)
             memory(p,known,'open')
+            if '--exit-open' in sys.argv:
+                assert known and memory(p,known,'before exit')>0
+                assert user.PostMessageW(h,16,0,0)
+                assert p.wait(timeout=20)==0
+                time.sleep(2)
+                assert memory(p,known,'after exit')==0
+                assert not list((home/'KazenloRustPreview').glob('inspector-*'))
+                print('PASS main exit while WebView2 open, no orphan processes or profile')
+                return
             ok=inspect(v)
             if not ok:
                 time.sleep(6)
@@ -109,7 +118,7 @@ def run(exe,home,sites):
                 time.sleep(2)
                 bar=capture(strip)
                 shown=bar.count(0xec8eaf)
-                assert shown>30,("missing WebView working set",shown)
+                assert shown>30,("missing WebView private commit",shown)
                 print("PASS memory card showed live WebView2 segment",shown)
             assert user.PostMessageW(v,16,0,0)
             wait(lambda:not inspector(p.pid))
@@ -136,4 +145,4 @@ def run(exe,home,sites):
 if __name__=='__main__':
     if sys.argv[2]!='--live':raise SystemExit('Explicit --live required')
     with tempfile.TemporaryDirectory() as home:
-        run(Path(sys.argv[1]).resolve(),Path(home),[int(n) for n in sys.argv[3:]] or [0])
+        run(Path(sys.argv[1]).resolve(),Path(home),[int(n) for n in sys.argv[3:] if n!='--exit-open'] or [0])

@@ -19,7 +19,7 @@ use std::{
 };
 use windows_sys::Win32::System::JobObjects::*;
 
-pub const VERSION: &str = "0.4.1+win.070";
+pub const VERSION: &str = "0.4.2+win.074";
 pub const SAMPLE: &str = "mixed-port: 17890\nmode: rule\nrules:\n  - MATCH,DIRECT\n";
 
 pub fn snapshot(source: &str, api: &Controller) -> Result<(String, u16)> {
@@ -191,12 +191,12 @@ impl Engine {
             .unwrap_or_else(|| "未知".into())
     }
     fn files(home: &Path) -> Result<(PathBuf, [fs::File; 2], String)> {
-        if let Some(pair) = crate::kernel::selected(home, VERSION)? {
-            let pins = [
-                verify(&pair.file, &pair.exe)?,
-                verify(&pair.file.with_file_name("wintun.dll"), &pair.dll)?,
-            ];
-            return Ok((pair.file, pins, pair.version));
+        // A corrupt staged update must never prevent use of the pinned distribution.
+        if let Ok(Some(pair)) = crate::kernel::selected(home, VERSION)
+            && let Ok(binary) = verify(&pair.file, &pair.exe)
+            && let Ok(driver) = verify(&pair.file.with_file_name("wintun.dll"), &pair.dll)
+        {
+            return Ok((pair.file, [binary, driver], pair.version));
         }
         let exe = std::env::current_exe()
             .map_err(|_| "找不到程序路径")?
@@ -207,7 +207,7 @@ impl Engine {
         let pins = [
             verify(
                 &exe,
-                "a0dbb642141cb4bdaf310576cad49e036f907a0e9882f6563725312eb04473c5",
+                "56130f07a3a694c7cc6ed545b7dd24ff9c160eeeac7f30101a8615fcf8b1c895",
             )?,
             verify(
                 &exe.with_file_name("wintun.dll"),
@@ -235,12 +235,15 @@ impl Engine {
         Ok(())
     }
     pub fn check(home: &Path, source: &str) -> Result<()> {
+        Self::check_with(home, source, &crate::prefs::Prefs::read(home)?)
+    }
+    pub fn check_with(home: &Path, source: &str, prefs: &crate::prefs::Prefs) -> Result<()> {
         let (exe, _pins, _) = Self::files(home)?;
         let ctl = Controller {
             address: "127.0.0.1:1".parse().unwrap(),
             token: "check".into(),
         };
-        let (config, _) = configured(source, &ctl, &crate::prefs::Prefs::read(home)?)?;
+        let (config, _) = configured(source, &ctl, prefs)?;
         let path = home.join("validate.yaml");
         fs::write(&path, config).map_err(|_| "无法写入校验副本")?;
         let validate = |offline: bool| {
@@ -425,7 +428,17 @@ impl Engine {
                 .map_while(std::result::Result::ok)
             {
                 // Classify only. Raw lines can include credentials or destinations.
-                let kind = if line.contains("DNS") {
+                let kind = if line.contains("407") || line.contains("authentication required") {
+                    "stderr · 入口认证失败 (407)，检查用户名与密码"
+                } else if line.contains("certificate") {
+                    "stderr · TLS 证书验证失败，检查证书链和主机名"
+                } else if line.contains("refused") {
+                    "stderr · 远端拒绝连接，检查节点端口"
+                } else if line.contains("unknown outbound") {
+                    "stderr · 分流目标不存在，请检查规则或策略组"
+                } else if line.contains("unreachable") {
+                    "stderr · 目标网络不可达，请检查路由"
+                } else if line.contains("DNS") {
                     "stderr · DNS 诊断"
                 } else if line.contains("TUN") {
                     "stderr · TUN 诊断"
@@ -581,7 +594,7 @@ impl Engine {
         Ok(())
     }
     pub fn shutdown(&mut self) -> Result<()> {
-        self.set_proxy(false)?;
+        let restore = self.set_proxy(false);
         self.credential = None;
         if self.alive() {
             let _ = fs::write(self.home.join("stop"), b"stop");
@@ -592,10 +605,17 @@ impl Engine {
             if self.alive() {
                 let _ = self.child.kill();
                 let _ = self.child.wait();
-                return Err("内核退出超时，已强制结束，请检查路由".into());
+                return Err(format!(
+                    "{}内核退出超时，已强制结束，请检查路由",
+                    if restore.is_err() {
+                        "系统代理还原失败，"
+                    } else {
+                        ""
+                    }
+                ));
             }
         }
-        Ok(())
+        restore
     }
 }
 impl Drop for Engine {

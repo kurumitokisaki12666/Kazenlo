@@ -42,7 +42,12 @@ fn model(items: Vec<Item>) -> ModelRc<Entry> {
         items
             .into_iter()
             .map(|Item(name, note, chosen, action)| {
-                let (name, flag) = crate::flags::split(&name);
+                let (name, flag) = if action.starts_with("select:") || action.starts_with("group:")
+                {
+                    crate::flags::split(&name)
+                } else {
+                    (name, Default::default())
+                };
                 Entry {
                     flag,
                     name: name.into(),
@@ -507,7 +512,7 @@ impl App {
                         .act("restore-workspace", false),
                 );
                 rows.push(Item::new("导出脱敏诊断", "文本文件").act("export-log", false));
-                rows.push(Item::new("Kazenlo Rust", env!("CARGO_PKG_VERSION")));
+                rows.push(Item::new("Kazenlo", env!("CARGO_PKG_VERSION")));
                 rows.push(
                     Item::new(
                         "自动检查并下载 Windows 更新",
@@ -700,6 +705,11 @@ impl App {
             if w.get_page() == page
                 && let Some((sub, tool, rows)) = data
             {
+                w.set_groups_len(
+                    rows.iter()
+                        .take_while(|r| r.3.starts_with("group:"))
+                        .count() as i32,
+                );
                 w.set_entries(model(rows));
                 w.set_subtitle(sub.into());
                 w.set_tool(tool.into());
@@ -845,16 +855,21 @@ impl App {
     fn memory(&self, trim: bool) -> Result<()> {
         use windows_sys::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
         fn sample(h: windows_sys::Win32::Foundation::HANDLE, trim: bool) -> Result<usize> {
-            let mut data = PROCESS_MEMORY_COUNTERS::default();
+            let mut data = PROCESS_MEMORY_COUNTERS_EX::default();
             unsafe {
                 if trim && K32EmptyWorkingSet(h) == 0 {
                     return Err("工作集释放失败".into());
                 }
-                if K32GetProcessMemoryInfo(h, &mut data, std::mem::size_of_val(&data) as u32) == 0 {
+                if K32GetProcessMemoryInfo(
+                    h,
+                    (&raw mut data).cast(),
+                    std::mem::size_of_val(&data) as u32,
+                ) == 0
+                {
                     return Err("内存采样失败".into());
                 }
             }
-            Ok(data.WorkingSetSize)
+            Ok(data.PrivateUsage)
         }
         let core = if let Some(c) = &self.core {
             sample(c.process_handle(), trim)?
@@ -862,7 +877,7 @@ impl App {
             0
         };
         let ui = sample(unsafe { GetCurrentProcess() }, trim)?;
-        let web = crate::purity::working_set();
+        let web = crate::purity::private_commit();
         let total = core + ui + web;
         let _ = self.view.upgrade_in_event_loop(move |w| {
             let mib = |v: usize| format!("{:.1} MiB", v as f64 / 1048576.);
@@ -1704,12 +1719,6 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                     app.stats = Json::Null;
                     app.rewrites = Json::Null;
                     app.clear_test();
-                    // A single trim after dropping models, never an idle polling loop.
-                    unsafe {
-                        windows_sys::Win32::System::ProcessStatus::K32EmptyWorkingSet(
-                            windows_sys::Win32::System::Threading::GetCurrentProcess(),
-                        );
-                    }
                     Ok(())
                 }
             }

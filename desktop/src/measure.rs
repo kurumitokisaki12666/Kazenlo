@@ -29,12 +29,12 @@ pub const BAND: [(&str, &str); 3] = [
 ];
 type Rows = Vec<(String, String)>;
 fn json(url: &str, p: Route<'_>) -> Option<Value> {
-    let r = http::probe(url, p, 262144, None).ok()?.ok().ok()?;
+    let r = crate::wire::probe(url, p, 262144, None).ok()?.ok().ok()?;
     serde_json::from_slice(&r).ok()
 }
 fn ping(name: &str, url: &str, p: Route<'_>) -> (String, String) {
     let begin = Instant::now();
-    let status = match http::probe(url, p, 0, None) {
+    let status = match crate::wire::probe(url, p, 0, None) {
         Ok(v) if v.code == 407 => "代理认证失败".into(),
         Ok(v) => format!("HTTP {} · {} ms", v.code, begin.elapsed().as_millis()),
         Err(_) => "连接失败或超时".into(),
@@ -44,7 +44,7 @@ fn ping(name: &str, url: &str, p: Route<'_>) -> (String, String) {
 pub fn query(cmd: &str, port: Route<'_>, mask: bool) -> Rows {
     let unavailable = || vec![("未获取到结果".into(), "请检查节点或服务".into())];
     if cmd == "risk" {
-        return match http::probe("https://my.ippure.com/v1/info", port, 32768, None) {
+        return match crate::wire::probe("https://my.ippure.com/v1/info", port, 32768, None) {
             Ok(r) if r.code == 200 => risk_rows(&r.body, mask).unwrap_or_else(|| {
                 vec![(
                     "IPPure 数据不完整".into(),
@@ -215,7 +215,7 @@ pub fn speed(
                     );
                     bytes.fetch_add(n as u64, Ordering::Relaxed) + (n as u64) < LIMIT
                 };
-                let _ = http::probe(site.1, endpoint, 110_000_000, Some(&mut cb));
+                let _ = crate::wire::probe(site.1, endpoint, 110_000_000, Some(&mut cb));
                 completed.fetch_add(1, Ordering::Release);
             });
         }
@@ -304,7 +304,7 @@ fn geo(endpoint: Route<'_>, mask: bool, label: &str) -> Rows {
                         .unwrap_or_else(|| field.to_string());
                     rows.push((
                         format!("{label} · {name}"),
-                        if mask && k == "ip" {
+                        if mask {
                             "••••••".into()
                         } else {
                             text.chars().take(96).collect()
@@ -369,7 +369,9 @@ fn parallel_stream_and_cancel() {
 fn risk_rows(bytes: &[u8], mask: bool) -> Option<Rows> {
     let v: Value = serde_json::from_slice(bytes).ok()?;
     let ip = v["ip"].as_str()?.parse::<std::net::IpAddr>().ok()?;
-    let score = v["fraudScore"].as_u64().filter(|s| *s <= 100)?;
+    let score = v["fraudScore"]
+        .as_f64()
+        .filter(|s| (0.0..=100.0).contains(s))?;
     let field = |key: &str| {
         v[key]
             .as_str()

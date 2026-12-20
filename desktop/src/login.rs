@@ -8,7 +8,7 @@ use windows_sys::Win32::System::Registry::{
 };
 
 const RUN_KEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const VALUE_NAME: &str = "Kazenlo Rust";
+const VALUE_NAME: &str = "Kazenlo";
 
 #[derive(Deserialize)]
 struct AutostartRequest {

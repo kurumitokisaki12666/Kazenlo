@@ -7,6 +7,7 @@ mod engine;
 mod flags;
 mod forms;
 mod glass;
+#[allow(dead_code)]
 mod http {
     include!("../../native/src/http.rs");
 }
@@ -16,6 +17,8 @@ mod login;
 mod measure;
 mod prefs;
 mod purity;
+mod wire;
+#[allow(dead_code)]
 mod nodes {
     include!("../../native/src/nodes.rs");
 }
@@ -48,14 +51,28 @@ fn confirm_tun() -> bool {
 }
 
 fn run() -> Result<(), String> {
-    let home = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("找不到本地应用目录")?)
-        .join("KazenloRustPreview");
+    let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("找不到本地应用目录")?);
+    let exe = std::env::current_exe().map_err(|_| "无法定位客户端")?;
+    let old = local.join("KazenloRustPreview");
+    let home = if let Some(path) = std::env::var_os("KAZENLO_DATA_DIR") {
+        let dir = PathBuf::from(path);
+        if !dir.is_absolute() {
+            return Err("数据目录必须是绝对路径".into());
+        }
+        dir
+    } else if exe.with_file_name("portable.enabled").is_file() {
+        exe.with_file_name("Data")
+    } else if old.join("state.json").exists() {
+        old
+    } else {
+        local.join("KazenloDesktop")
+    };
     fs::create_dir_all(&home).map_err(|_| "无法建立配置目录")?;
     let lock = fs::File::create(home.join("session.lock")).map_err(|_| "无法打开会话锁")?;
     match lock.try_lock() {
         Ok(()) => {}
         Err(fs::TryLockError::WouldBlock) => {
-            return fs::write(home.join("show"), b"").map_err(|_| "请从系统托盘打开预览版".into());
+            return fs::write(home.join("show"), b"").map_err(|_| "请从系统托盘打开Kazenlo".into());
         }
         Err(_) => return Err("无法锁定当前会话".into()),
     }
@@ -243,7 +260,15 @@ fn run() -> Result<(), String> {
     tray.on_exit_app(|| {
         let _ = slint::quit_event_loop();
     });
-    w.window().on_close_requested(|| {
+    let on_close = w.as_weak();
+    w.window().on_close_requested(move || {
+        if !std::env::args_os().any(|a| a == "--exit-on-close")
+            && std::env::var_os("KAZENLO_EXIT_ON_CLOSE").is_none()
+            && let Some(w) = on_close.upgrade()
+        {
+            w.invoke_command("hide".into());
+            return slint::CloseRequestResponse::KeepWindowShown;
+        }
         let _ = slint::quit_event_loop();
         slint::CloseRequestResponse::HideWindow
     });
@@ -254,9 +279,10 @@ fn run() -> Result<(), String> {
         let _ = tx.send(Event::Visible(false));
         slint::run_event_loop_until_quit()
     } else {
-        w.run()
+        w.show().and_then(|_| slint::run_event_loop_until_quit())
     };
     let _ = tx.send(Event::Quit);
+    purity::shutdown();
     worker.join().map_err(|_| "后台任务异常退出")?;
     result.map_err(|e| e.to_string())
 }

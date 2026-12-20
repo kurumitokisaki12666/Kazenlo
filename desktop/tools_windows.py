@@ -10,7 +10,7 @@ def run(exe, home):
     path = base / 'initial.yaml'
     path.write_text("mixed-port: 17890\nrules:\n  - MATCH,REJECT\n", encoding='utf8')
     (base/'state.json').write_text(json.dumps(dict(start=True, profile=str(path))))
-    p = subprocess.Popen([exe], cwd=exe.parent, env=dict(os.environ, LOCALAPPDATA=str(home)))
+    p = subprocess.Popen([exe], cwd=exe.parent, env=dict(os.environ, LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
     try:
         h = wt.HWND(wait(lambda: window(p.pid)))
         scale = user.GetDpiForWindow(h)/96

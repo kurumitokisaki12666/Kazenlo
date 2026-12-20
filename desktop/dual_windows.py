@@ -34,7 +34,7 @@ action = "direct"
         s.sendall(payload)
         assert read_exact(s,len(payload)) == payload
     for cycle in range(2):
-        p = subprocess.Popen([exe], cwd=exe.parent, env=dict(os.environ, LOCALAPPDATA=str(home)))
+        p = subprocess.Popen([exe], cwd=exe.parent, env=dict(os.environ, LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
         try:
             wait(lambda:window(p.pid))
             wait(lambda:listening(socks) and listening(http))

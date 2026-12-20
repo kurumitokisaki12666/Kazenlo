@@ -11,7 +11,7 @@ def run(exe,home):
     cfg.write_text(f"mixed-port: {port}\nrules: ['MATCH,REJECT']\n")
     state=base/'state.json'
     state.write_text(json.dumps(dict(profile=str(cfg),start=True,glass=True)))
-    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home)))
+    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
     try:
         h=wt.HWND(wait(lambda:window(p.pid)))
         scale=user.GetDpiForWindow(h)/96
@@ -41,10 +41,35 @@ def run(exe,home):
                 g.DeleteObject(bmp)
                 g.DeleteDC(dc)
                 user.ReleaseDC(h,screen)
-        strip=[(x,156) for x in range(int(w-320),int(w-50))]
+        strip=[(x,156) for x in range(int(w-400),int(w))]
         bar=capture(strip)
         assert 0x98c427 in bar and 0xff9d46 in bar,(hex(bar[30]),hex(bar[-30]))
         fraction=bar.count(0x98c427)/(bar.count(0x98c427)+bar.count(0xff9d46))
+        from purity_windows import Entry,kernel,Memory
+        snap=wt.HANDLE(kernel.CreateToolhelp32Snapshot(2,0))
+        child=[]
+        try:
+            item=Entry()
+            item.size=ct.sizeof(item)
+            ok=kernel.Process32FirstW(snap,ct.byref(item))
+            while ok:
+                if item.parent==p.pid and item.exe.lower()=='avenroute.exe':child.append(item.pid)
+                ok=kernel.Process32NextW(snap,ct.byref(item))
+        finally: kernel.CloseHandle(snap)
+        assert len(child)==1
+        def private(pid):
+            handle=wt.HANDLE(kernel.OpenProcess(0x410,False,pid))
+            assert handle
+            try:
+                info=Memory()
+                info.cb=ct.sizeof(info)
+                assert ct.windll.psapi.GetProcessMemoryInfo(handle,ct.byref(info),info.cb)
+                return info.private
+            finally:kernel.CloseHandle(handle)
+        core=private(child[0])
+        actual=core/(core+private(p.pid))
+        assert abs(fraction-actual)<0.025,(fraction,actual)
+        print('PASS Private Commit fraction',round(actual,3),'bar',round(fraction,3))
         print('PASS live memory split, core fraction',round(fraction,2))
         region=[(x,y) for x in range(393,465,4) for y in range(205,257,4)]
         def lens(enabled):

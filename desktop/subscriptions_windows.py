@@ -34,7 +34,7 @@ def run(exe,home,server,probe,echo):
     with socket.socket() as check: check.bind(proxy)
     url='http://127.0.0.1:'+str(server.server_port)
     (base/'state.json').write_text(json.dumps({'probe':'http://127.0.0.1:'+str(probe.server_port)+'/probe'}))
-    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home)))
+    p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
     try:
         h=wait(lambda:window(p.pid))
         scale=user.GetDpiForWindow(wt.HWND(h))/96
@@ -87,7 +87,7 @@ def run(exe,home,server,probe,echo):
         wait(listening)
         verify(True)
         click(84,166)
-        click(470,315)
+        click(795,275)
         verify(False)
         click(1008,109)
         wait(lambda:'/probe' in Fixture.requests)

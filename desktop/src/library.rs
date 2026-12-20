@@ -15,6 +15,8 @@ const LIMIT: usize = 8 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Profile {
+    #[serde(default)]
+    pub usage: String,
     pub title: String,
     pub yaml: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -33,6 +35,7 @@ pub struct Profile {
 }
 #[derive(Clone)]
 pub struct Summary {
+    pub usage: String,
     pub file: PathBuf,
     pub title: String,
     pub count: u64,
@@ -120,7 +123,7 @@ pub fn convert_toml(raw: &str) -> Result<String> {
     let cfg: Legacy = toml::from_str(raw.strip_prefix('\u{feff}').unwrap_or(raw))
         .map_err(|_| "此 TOML 无法转成 Mixed 配置，可用「保存原文」保留全部字段")?;
     if !cfg.socks5.ip().is_loopback() || !cfg.http_connect.ip().is_loopback() {
-        return Err("预览版仅支持本机入口".into());
+        return Err("Kazenlo仅支持本机入口".into());
     }
     let mut rules = Vec::new();
     for r in cfg.rules {
@@ -260,10 +263,20 @@ impl Profile {
             count: self.count,
             remote: self.url.is_some(),
             updated: self.updated,
+            usage: self.usage.clone(),
             interval: self.interval,
         }
     }
     pub fn import(raw: &str, old: Option<&Profile>, name: Option<String>) -> Result<Self> {
+        Self::import_using(raw, old, name, None)
+    }
+    pub fn import_using(
+        raw: &str,
+        old: Option<&Profile>,
+        name: Option<String>,
+        route: Option<crate::http::Route<'_>>,
+    ) -> Result<Self> {
+        let mut usage = String::new();
         let raw = raw.trim();
         if raw.is_empty() || raw.len() > LIMIT {
             return Err("请输入有效的订阅、节点链接或 YAML，最大 8 MiB".into());
@@ -275,7 +288,9 @@ impl Profile {
             if u.host().is_none() || !u.username().is_empty() || u.password().is_some() {
                 return Err("订阅地址无效或包含用户信息".into());
             }
-            let response = nodes::fetch_subscription(&json!({"url":u.as_str()}).to_string())
+            let (text, info) = crate::wire::subscription(u.clone(), route, LIMIT)?;
+            usage = info;
+            let response = nodes::import_nodes(&json!({"raw":text}).to_string())
                 .map_err(|_| "拉取或解析订阅失败，请检查地址、网络和订阅格式。旧配置未更改。")?;
             (response, redacted_title(&u), Some(u.to_string()))
         } else {
@@ -296,10 +311,11 @@ impl Profile {
         if count == 0 && !providers && (url.is_some() || doc["rules"].as_sequence().is_none()) {
             return Err("订阅未包含节点或节点提供器，已保留原配置".into());
         }
-        if old.is_some() && out["warnings"].as_array().is_some_and(|a| !a.is_empty()) {
-            return Err("有节点解析失败，本次更新已取消".into());
+        if let Some(a) = out["warnings"].as_array().filter(|a| !a.is_empty()) {
+            usage.push_str(&format!(" · {} 项解析警告", a.len()));
         }
         Ok(Self {
+            usage,
             title: name
                 .or_else(|| old.map(|p| p.title.clone()))
                 .unwrap_or(title),

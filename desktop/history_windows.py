@@ -34,7 +34,7 @@ def run(exe,home,echo):
             s.settimeout(.2)
             return s.connect_ex(addr)==0
     for i in (1,2):
-        p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home)))
+        p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
         try:
             h=wait(lambda:window(p.pid))
             wait(ready)

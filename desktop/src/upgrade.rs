@@ -38,7 +38,7 @@ fn select(data: &Value) -> Result<Option<Release>> {
         if v <= best {
             continue;
         }
-        let name = format!("Kazenlo-Rust-{}-windows-x64-setup.exe", &tag[1..]);
+        let name = format!("Kazenlo-{}-windows-x64-setup.exe", &tag[1..]);
         let Some(asset) = row["assets"]
             .as_array()
             .and_then(|a| a.iter().find(|a| a["name"] == name))
@@ -79,8 +79,14 @@ pub fn check(dir: PathBuf) -> Result<String> {
         .map_err(|_| "无法连接 GitHub 更新服务")?;
     let Some(release) = select(&serde_json::from_slice(&data).map_err(|_| "无效发行元数据")?)?
     else {
-        return Ok("未发现更高版本的 Windows Rust 安装包".into());
+        return Ok("未发现更高版本的 Windows 安装包".into());
     };
+    let path = dir.join(&release.name);
+    if fs::metadata(&path).is_ok_and(|m| m.len() == release.size as u64)
+        && fs::read(&path).is_ok_and(|b| valid(&b, &release))
+    {
+        return Ok(format!("更新包已校验 · {}", release.name));
+    }
     let bytes = http::get(&release.url, true, LIMIT)
         .and_then(http::Response::ok)
         .map_err(|_| "安装包下载失败")?;
@@ -88,18 +94,25 @@ pub fn check(dir: PathBuf) -> Result<String> {
         return Err("安装包 SHA-256 或大小异常".into());
     }
     fs::create_dir_all(&dir).map_err(|_| "更新目录不可用")?;
-    let path = dir.join(&release.name);
     let tmp = crate::library::new_path(&dir)?.with_extension("download");
     use std::io::Write;
-    let mut f = fs::File::create_new(&tmp).map_err(|_| "创建更新文件失败")?;
-    f.write_all(&bytes)
-        .and_then(|_| f.sync_all())
+    let f = fs::File::create_new(&tmp).map_err(|_| "创建更新文件失败")?;
+    struct Pending<'a>(&'a std::path::Path);
+    impl Drop for Pending<'_> {
+        fn drop(&mut self) {
+            let _ = fs::remove_file(self.0);
+        }
+    }
+    let _cleanup = Pending(&tmp);
+    let mut file = f;
+    file.write_all(&bytes)
+        .and_then(|_| file.sync_all())
         .map_err(|_| "安装包写入失败")?;
-    drop(f);
+    drop(file);
     if !valid(&fs::read(&tmp).map_err(|_| "更新复核失败")?, &release) {
         return Err("落盘后校验失败".into());
     }
-    fs::rename(tmp, &path).map_err(|_| "安装包暂存失败")?;
+    fs::rename(&tmp, &path).map_err(|_| "安装包暂存失败")?;
     Ok(format!("已校验并下载至更新目录 · {}", release.name))
 }
 #[test]
@@ -107,7 +120,7 @@ fn channel_and_tamper() {
     use serde_json::json;
     let mut bytes = vec![0u8; 1024];
     bytes[0..2].copy_from_slice(b"MZ");
-    let file = "Kazenlo-Rust-1.0.0-windows-x64-setup.exe";
+    let file = "Kazenlo-1.0.0-windows-x64-setup.exe";
     let mut data = json!([{"tag_name":"v1.0.0","draft":false,"prerelease":false,"assets":[{"name":file,"size":1024,"digest":format!("sha256:{:x}",Sha256::digest(&bytes)),"browser_download_url":format!("{ROOT}v1.0.0/{file}")}]}]);
     let item = select(&data).unwrap().unwrap();
     assert!(valid(&bytes, &item));

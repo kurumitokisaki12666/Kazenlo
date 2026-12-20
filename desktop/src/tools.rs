@@ -476,7 +476,7 @@ impl App {
                     shell_proxy(cmd, http, c.native.map_or(http, |n| n.socks5))
                 } else {
                     format!(
-                        "Kazenlo Rust {} / bundled {} / running={} / tun={} / proxy={} / profiles={}",
+                        "Kazenlo {} / bundled {} / running={} / tun={} / proxy={} / profiles={}",
                         env!("CARGO_PKG_VERSION"),
                         engine::VERSION,
                         self.core.is_some(),
@@ -605,13 +605,8 @@ impl App {
                     self.notice = "已保存原生 TOML，启动后生效".into();
                 } else if let Some(v) = cmd.strip_prefix("prefs:") {
                     let pref = crate::prefs::Prefs::parse(v.as_bytes())?;
-                    if let Ok(source) = self.read_profile() {
-                        let check = crate::controller::Controller {
-                            address: "127.0.0.1:1".parse().unwrap(),
-                            token: "check".into(),
-                        };
-                        engine::configured(&source, &check, &pref)?;
-                    }
+                    let source = self.read_profile()?;
+                    Engine::check_with(&self.dir, &source, &pref)?;
                     pref.save(&self.dir)?;
                     if let Some(c) = self.core.as_mut() {
                         c.prefs.guard = pref.guard;

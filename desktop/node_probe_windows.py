@@ -60,7 +60,7 @@ def run(exe, home):
             'rules': ['MATCH,Test']}))
         (base/'state.json').write_text(json.dumps(dict(profile=str(cfg), start=True,
                                                         probe='http://127.0.0.1:18080/probe')))
-        p = subprocess.Popen([exe], cwd=exe.parent, env=dict(os.environ, LOCALAPPDATA=str(home)))
+        p = subprocess.Popen([exe], cwd=exe.parent, env=dict(os.environ, LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
         try:
             h = wt.HWND(wait(lambda: window(p.pid)))
             scale = user.GetDpiForWindow(h)/96
@@ -83,7 +83,7 @@ def run(exe, home):
 
             verify('N00')
             click(84,166)
-            click(470,315)
+            click(795,275)
             verify('N01')
             click(470,265)
             verify('N00')
@@ -94,7 +94,7 @@ def run(exe, home):
             assert sorted(observations)==names and 1 < peak <= 12
             print(f"PASS {len(names)} real SOCKS5 delays, peak={peak}, incl clicks={time.monotonic()-start:.3f}s")
             time.sleep(.5)
-            click(1035,315)
+            click(1035,275)
             wait(lambda: len(observations)>24)
             assert observations[24:]==['N01']
             print("PASS single N01 probe")

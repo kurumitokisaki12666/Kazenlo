@@ -146,6 +146,7 @@ pub fn flutter(path: &Path, dir: &Path) -> Result<Vec<PathBuf>> {
             .take(64)
             .collect();
         let profile = Profile {
+            usage: String::new(),
             title,
             toml_source,
             yaml,
@@ -205,6 +206,7 @@ fn workspace_roundtrip() {
     fs::create_dir(&dir).unwrap();
     let path = dir.join("safe.kzw");
     let p = Profile {
+        usage: String::new(),
         toml_source: None,
         title: "private fixture".into(),
         yaml: "rules: ['MATCH,DIRECT']".into(),

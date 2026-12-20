@@ -384,6 +384,20 @@ fn parse_uri(uri: &str, index: usize) -> Result<Mapping, String> {
         "anytls" => {
             let mut node = parse_trojan(&url, index)?;
             node.insert("type".into(), "anytls".into());
+            if let Some(pass) = url.password() {
+                let user = percent_decode(url.username());
+                let pass = percent_decode(pass);
+                let full = if user.is_empty() { pass } else { format!("{user}:{pass}") };
+                node.insert("password".into(), full.into());
+            }
+            if node["password"].as_str().is_none_or(str::is_empty) {
+                return Err("AnyTLS 缺少密码".into());
+            }
+            if let Some(alpn) = query_map(&url).get("alpn") {
+                let values = alpn.split(',').map(str::trim).filter(|s| !s.is_empty())
+                    .map(|s| YamlValue::String(s.to_owned())).collect();
+                node.insert("alpn".into(), YamlValue::Sequence(values));
+            }
             node.insert("name".into(), fragment_name(&url, &format!("AnyTLS-{index}")).into());
             Ok(node)
         }
@@ -641,8 +655,17 @@ fn parse_socks5(url: &Url, index: usize) -> Result<Mapping, String> {
 
 fn apply_transport_opts(m: &mut Mapping, q: &HashMap<String, String>) {
     let net = q.get("type").map(String::as_str).unwrap_or("tcp");
-    if net == "ws" {
-        m.insert("network".into(), "ws".into());
+    if matches!(net, "xhttp" | "splithttp") {
+        m.insert("network".into(), "xhttp".into());
+        let mut opts = Mapping::new();
+        for key in ["path", "host", "mode"] {
+            if let Some(value) = q.get(key).filter(|s| !s.is_empty()) {
+                opts.insert(key.into(), value.clone().into());
+            }
+        }
+        m.insert("xhttp-opts".into(), YamlValue::Mapping(opts));
+    } else if matches!(net, "ws" | "httpupgrade") {
+        m.insert("network".into(), net.into());
         let mut ws = Mapping::new();
         ws.insert(
             "path".into(),
@@ -711,5 +734,18 @@ tuic://b831381d-6324-4d53-ad4f-8cda48b30811:pass@tuic.example.com:443?sni=tuic.e
         assert!(yaml.contains("Trojan-HK"));
         assert!(yaml.contains("TUIC-UK"));
         assert!(yaml.contains("external-controller"));
+    }
+}
+
+#[test]
+fn share_transport_options() {
+    let node = parse_uri("anytls://:test@localhost?alpn=h2,http%2F1.1", 1).unwrap();
+    assert_eq!(node["password"], "test");
+    assert_eq!(node["alpn"][1], "http/1.1");
+    for network in ["xhttp", "httpupgrade"] {
+        let node = parse_uri(&format!("trojan://test@localhost?type={network}&path=%2Fp"), 1).unwrap();
+        assert_eq!(node["network"], network);
+        let opts = if network == "xhttp" { "xhttp-opts" } else { "ws-opts" };
+        assert_eq!(node[opts]["path"], "/p");
     }
 }

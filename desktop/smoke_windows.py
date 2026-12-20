@@ -13,6 +13,7 @@ import time
 from contextlib import closing
 from socketserver import ThreadingTCPServer, BaseRequestHandler
 
+os.environ["KAZENLO_EXIT_ON_CLOSE"]="1"
 user = ct.WinDLL("user32", use_last_error=True)
 user.SetThreadDpiAwarenessContext(ct.c_void_p(-4))
 user.FindWindowExW.restype = wt.HWND
@@ -34,7 +35,7 @@ def sample(p):
 def window(pid):
     h = None
     while True:
-        h = user.FindWindowExW(None, h, None, "Kazenlo · Windows Preview")
+        h = user.FindWindowExW(None, h, None, "Kazenlo")
         if not h:
             return
         owner = wt.DWORD()
@@ -81,7 +82,7 @@ rules:
   - MATCH,测试
 """, encoding='utf8')
     (base/'state.json').write_text(json.dumps({'profile': str(path)}), encoding='utf8')
-    p = subprocess.Popen([exe], cwd=exe.parent, env=dict(os.environ, LOCALAPPDATA=str(home)))
+    p = subprocess.Popen([exe], cwd=exe.parent, env=dict(os.environ, LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
     addr = ('127.0.0.1', port)
     def listening():
         with closing(socket.socket()) as s:
@@ -131,12 +132,12 @@ rules:
             try:
                 assert user.PrintWindow(hwnd,dc,3)
                 if row is not None:
-                    # Verify the blue check mark of the specified member,
-                    # not a sleep or the control API alone.
-                    return any((pixel >> 16) > 206 and (pixel & 255) < 151
-                               for x in range(round((width-141)*scale),round((width-113)*scale))
-                               for y in range(round((row-10)*scale),round((row+10)*scale))
-                               for pixel in [gdi.GetPixel(dc,x,y)])
+                    # Compare the selection tint at the same relative point on both cards.
+                    def blue(x):
+                        pixel=gdi.GetPixel(dc,round(x*scale),round(278*scale))
+                        return (pixel >> 16)-(pixel & 255)
+                    delta=blue(480)-blue(902)
+                    return delta>18 if row=="direct" else delta< -18
                 return gdi.GetPixel(dc,round((width-220.5)*scale),round(39.5*scale))
             finally:
                 gdi.SelectObject(dc,old)
@@ -167,12 +168,12 @@ rules:
             assert read_exact(s,len(data))==data
         print("PASS occupied port recovery, HTTP CONNECT 2 MiB + SOCKS5 echo", sample(p))
         click(87,167) # proxies
-        wait(lambda:status_color(265))
-        click(415,78+112+50*2+25)
-        wait(lambda:status_color(315))
+        wait(lambda:status_color("direct"))
+        click(795,275)
+        wait(lambda:status_color("reject"))
         connect(False)
         click(415,78+112+50+25)
-        wait(lambda:status_color(265))
+        wait(lambda:status_color("direct"))
         connect(True)
         print("PASS selector DIRECT -> REJECT -> DIRECT")
         click(80,113)
@@ -201,7 +202,7 @@ rules:
         time.sleep(8)
         connect(True)
         print("PASS tray forwarding after 10s",sample(p))
-        subprocess.run([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home)),timeout=6,check=True)
+        subprocess.run([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')),timeout=6,check=True)
         h=wait(lambda: window(p.pid))
         wait(lambda: user.IsWindowVisible(wt.HWND(h)))
         click(80,113)

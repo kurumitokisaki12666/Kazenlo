@@ -61,8 +61,11 @@ impl App {
                     "每 6 小时"
                 };
                 items.push(
-                    Item::new(format!("更新于 {time}  ·  {auto}"), "立即更新")
-                        .act(format!("refresh:{id}"), false),
+                    Item::new(
+                        format!("更新于 {time}  ·  {auto}{}", info.usage),
+                        "立即更新",
+                    )
+                    .act(format!("refresh:{id}"), false),
                 );
             }
         }
@@ -126,6 +129,12 @@ impl App {
             Some(f) => f.clone(),
             None => library::new_path(&dir)?,
         };
+        let proxy = self.core.as_ref().map(|c| {
+            (
+                c.http_addr(),
+                c.credential.as_ref().map(std::sync::Arc::downgrade),
+            )
+        });
         self.fetching = true;
         thread::spawn(move || {
             let result = (|| {
@@ -164,10 +173,19 @@ impl App {
                         updated: library::now(),
                         count: doc["proxies"].as_sequence().map_or(0, Vec::len) as u64,
                         choices: Default::default(),
+                        usage: String::new(),
                         interval: 0,
                     }
                 } else {
-                    Profile::import(input, previous.as_ref(), title)?
+                    Profile::import_using(
+                        input,
+                        previous.as_ref(),
+                        title,
+                        proxy.as_ref().map(|(addr, cred)| crate::http::Route {
+                            addr: *addr,
+                            credential: cred.as_ref(),
+                        }),
+                    )?
                 };
                 if let Some(old) = previous {
                     profile.overrides = old.overrides;
