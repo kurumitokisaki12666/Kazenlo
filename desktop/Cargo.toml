@@ -1,6 +1,6 @@
 [package]
 name = "kazenlo-desktop"
-version = "0.7.6"
+version = "0.7.7"
 edition = "2024"
 publish = false
 
@@ -32,3 +32,7 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 [profile.release]
 strip = true
 opt-level = 2
+
+# Slint 1.19.1 with a bounded Win32 software presentation path.
+[patch.crates-io]
+i-slint-backend-winit = { path = "vendor/slint-winit" }
