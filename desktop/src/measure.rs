@@ -327,19 +327,39 @@ fn parallel_stream_and_cancel() {
     for stop in [false, true] {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = l.local_addr().unwrap();
+        // A slow worker can still be connecting on the first progress tick.
+        // Cancel only after four requests arrive, and bound fixture failures.
+        let received = Arc::new(AtomicU64::new(0));
+        let requests = received.clone();
+        l.set_nonblocking(true).unwrap();
         let server = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
             std::thread::scope(|scope| {
                 for _ in 0..4 {
-                    let (mut c, _) = l.accept().unwrap();
-                    scope.spawn(move||{
-                    let mut buf=[0;1024];
-                    assert!(c.read(&mut buf).unwrap()>0);
-                    c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n").unwrap();
-                    for _ in 0..64{
-                        if c.write_all(&[1;16384]).is_err(){break}
-                        std::thread::sleep(Duration::from_millis(10));
-                    }
-                });
+                    let mut c = loop {
+                        match l.accept() {
+                            Ok((socket, _)) => break socket,
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                assert!(Instant::now() < deadline, "missing speed request");
+                                std::thread::sleep(Duration::from_millis(5));
+                            }
+                            Err(e) => panic!("{e}"),
+                        }
+                    };
+                    let requests = requests.clone();
+                    scope.spawn(move || {
+                        c.set_nonblocking(false).unwrap();
+                        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                        c.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                        let mut buf = [0;1024];
+                        assert!(c.read(&mut buf).unwrap()>0);
+                        c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\nConnection: close\r\n\r\n").unwrap();
+                        requests.fetch_add(1, Ordering::Release);
+                        for _ in 0..64 {
+                            if c.write_all(&[1;16384]).is_err(){break}
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                    });
                 }
             });
         });
@@ -354,7 +374,7 @@ fn parallel_stream_and_cancel() {
             cancel.clone(),
             |_| {
                 ticks += 1;
-                if stop {
+                if stop && received.load(Ordering::Acquire) == 4 {
                     cancel.store(true, Ordering::Release)
                 }
             },
