@@ -15,7 +15,7 @@ fn client(route: Option<Route<'_>>) -> io::Result<Client> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(15))
-        .user_agent("clash-verge/v2 Kazenlo/0.7.5");
+        .user_agent("clash-verge/v2 Kazenlo/0.7.6");
     if let Some(r) = route {
         b = b.proxy(loopback(r)?);
     }
@@ -148,81 +148,99 @@ pub fn subscription(
         Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
         _ => false,
     };
-    let client = client(if local { None } else { r }).map_err(|e| e.to_string())?;
-    for _ in 0..5 {
-        let res = client
-            .get(url.clone())
-            .send()
-            .map_err(|_| "拉取失败，请检查代理认证或网络")?;
-        if res.status().is_redirection() {
-            let next = res
-                .headers()
-                .get("location")
-                .and_then(|h| h.to_str().ok())
-                .and_then(|s| url.join(s).ok())
-                .ok_or("无效订阅跳转")?;
-            if (local && next.origin() != url.origin())
-                || next.scheme() != "https"
-                || !next.username().is_empty()
-                || next.password().is_some()
-            {
-                return Err("已拒绝不安全的订阅跳转".into());
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "订阅运行环境不可用")?
+        .block_on(async {
+            let mut builder = reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .connect_timeout(Duration::from_secs(8))
+                .read_timeout(Duration::from_secs(15))
+                .user_agent("clash-verge/v2 Kazenlo/0.7.6");
+            if !local && let Some(route) = r {
+                builder = builder.proxy(loopback(route).map_err(|e| e.to_string())?);
             }
-            url = next;
-            continue;
-        }
-        if res.status() != 200 {
-            return Err(format!("订阅更新失败 · HTTP {}", res.status().as_u16()));
-        }
-        let mut note = String::new();
-        if let Some(v) = res
-            .headers()
-            .get("subscription-userinfo")
-            .and_then(|h| h.to_str().ok())
-        {
-            let get = |name: &str| {
-                v.split(';')
-                    .filter_map(|s| s.trim().split_once('='))
-                    .find(|(k, _)| k.trim().eq_ignore_ascii_case(name))
-                    .and_then(|(_, v)| v.trim().parse::<u64>().ok())
-            };
-            if let (Some(up), Some(down), Some(total)) =
-                (get("upload"), get("download"), get("total"))
-                && total > 0
-            {
-                note = format!(
-                    " · 已用 {:.1} / {:.1} GiB",
-                    up.saturating_add(down) as f64 / 1073741824.,
-                    total as f64 / 1073741824.
-                );
-            }
-            if let Some(expiry) = get("expire").filter(|x| *x > 0 && *x <= 253402300799) {
-                let ticks = (expiry + 11644473600) * 10_000_000;
-                let ft = windows_sys::Win32::Foundation::FILETIME {
-                    dwLowDateTime: ticks as u32,
-                    dwHighDateTime: (ticks >> 32) as u32,
-                };
-                let mut date = windows_sys::Win32::Foundation::SYSTEMTIME::default();
-                if unsafe { windows_sys::Win32::System::Time::FileTimeToSystemTime(&ft, &mut date) }
-                    != 0
-                {
-                    note.push_str(&format!(
-                        " · 到期 {:04}-{:02}-{:02} UTC",
-                        date.wYear, date.wMonth, date.wDay
-                    ));
+            let client = builder.build().map_err(|_| "订阅客户端初始化失败")?;
+            for _ in 0..5 {
+                let mut res = client
+                    .get(url.clone())
+                    .send()
+                    .await
+                    .map_err(|_| "拉取失败，请检查代理认证或网络")?;
+                if res.status().is_redirection() {
+                    let next = res
+                        .headers()
+                        .get("location")
+                        .and_then(|h| h.to_str().ok())
+                        .and_then(|s| url.join(s).ok())
+                        .ok_or("无效订阅跳转")?;
+                    if (local && next.origin() != url.origin())
+                        || next.scheme() != "https"
+                        || !next.username().is_empty()
+                        || next.password().is_some()
+                    {
+                        return Err("已拒绝不安全的订阅跳转".into());
+                    }
+                    url = next;
+                    continue;
                 }
+                if res.status() != 200 {
+                    return Err(format!("订阅更新失败 · HTTP {}", res.status().as_u16()));
+                }
+                let mut note = String::new();
+                if let Some(v) = res
+                    .headers()
+                    .get("subscription-userinfo")
+                    .and_then(|h| h.to_str().ok())
+                {
+                    let get = |name: &str| {
+                        v.split(';')
+                            .filter_map(|s| s.trim().split_once('='))
+                            .find(|(k, _)| k.trim().eq_ignore_ascii_case(name))
+                            .and_then(|(_, v)| v.trim().parse::<u64>().ok())
+                    };
+                    if let (Some(up), Some(down), Some(total)) =
+                        (get("upload"), get("download"), get("total"))
+                        && total > 0
+                    {
+                        note = format!(
+                            " · 已用 {:.1} / {:.1} GiB · {:.2}%",
+                            up.saturating_add(down) as f64 / 1073741824.,
+                            total as f64 / 1073741824.,
+                            100. * up.saturating_add(down) as f64 / total as f64
+                        );
+                    }
+                    if let Some(expiry) = get("expire").filter(|x| *x > 0 && *x <= 253402300799) {
+                        let ticks = (expiry + 11644473600) * 10_000_000;
+                        let ft = windows_sys::Win32::Foundation::FILETIME {
+                            dwLowDateTime: ticks as u32,
+                            dwHighDateTime: (ticks >> 32) as u32,
+                        };
+                        let mut date = windows_sys::Win32::Foundation::SYSTEMTIME::default();
+                        if unsafe {
+                            windows_sys::Win32::System::Time::FileTimeToSystemTime(&ft, &mut date)
+                        } != 0
+                        {
+                            note.push_str(&format!(
+                                " · 到期 {:04}-{:02}-{:02} UTC",
+                                date.wYear, date.wMonth, date.wDay
+                            ));
+                        }
+                    }
+                }
+                let mut buf = Vec::new();
+                while let Some(bytes) = res.chunk().await.map_err(|_| "订阅读取失败")? {
+                    if bytes.len() > limit.saturating_sub(buf.len()) {
+                        return Err("订阅超出大小限制".into());
+                    }
+                    buf.extend_from_slice(&bytes);
+                }
+                return Ok((String::from_utf8(buf).map_err(|_| "订阅编码无效")?, note));
             }
-        }
-        let mut buf = String::new();
-        res.take(limit as u64 + 1)
-            .read_to_string(&mut buf)
-            .map_err(|_| "订阅读取失败")?;
-        if buf.len() > limit {
-            return Err("订阅超出大小限制".into());
-        }
-        return Ok((buf, note));
-    }
-    Err("订阅跳转过多".into())
+            Err("订阅跳转过多".into())
+        })
 }
 
 #[test]
@@ -349,4 +367,23 @@ fn utf8_real_mixed_and_subscription() {
     worker.join().unwrap();
     drop(key);
     assert!(probe(&url, route, 8, None).is_err());
+}
+
+#[test]
+fn active_subscription_can_exceed_fifteen_seconds() {
+    use std::io::Write;
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = Url::parse(&format!("http://{}/test", listener.local_addr().unwrap())).unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut conn, _) = listener.accept().unwrap();
+        assert!(conn.read(&mut [0; 1024]).unwrap() > 0);
+        conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\na")
+            .unwrap();
+        for _ in 0..6 {
+            std::thread::sleep(Duration::from_secs(3));
+            conn.write_all(b"b").unwrap();
+        }
+    });
+    assert_eq!(subscription(url, None, 8).unwrap().0, "abbbbbb");
+    server.join().unwrap();
 }

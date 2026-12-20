@@ -37,6 +37,29 @@ impl Item {
         self
     }
 }
+fn usage_parts(name: &str) -> (f32, String) {
+    let pct = name
+        .split(" · ")
+        .find_map(|s| s.strip_suffix('%')?.parse::<f32>().ok())
+        .filter(|n| n.is_finite())
+        .map(|n| (n / 100.).clamp(0., 1.))
+        .unwrap_or(-1.);
+    (
+        pct,
+        name.split_once(" · 到期 ")
+            .map(|(_, v)| v.trim_end_matches(" UTC").to_owned())
+            .unwrap_or_default(),
+    )
+}
+#[test]
+fn real_usage_only() {
+    assert_eq!(
+        usage_parts("手动 · 37.5% · 到期 2030-01-01 UTC"),
+        (0.375, "2030-01-01".into())
+    );
+    assert_eq!(usage_parts("手动").0, -1.);
+    assert_eq!(usage_parts("手动 · 125%").0, 1.);
+}
 fn model(items: Vec<Item>) -> ModelRc<Entry> {
     ModelRc::from(
         items
@@ -48,7 +71,14 @@ fn model(items: Vec<Item>) -> ModelRc<Entry> {
                 } else {
                     (name, Default::default())
                 };
+                let (usage, expires) = if action.starts_with("refresh:") {
+                    usage_parts(&name)
+                } else {
+                    (-1., String::new())
+                };
                 Entry {
+                    usage,
+                    expires: expires.into(),
                     delay: note
                         .strip_suffix(" ms")
                         .and_then(|n| n.parse().ok())
@@ -177,6 +207,56 @@ pub(crate) struct App {
     rules: Vec<Item>,
     connections: Vec<Item>,
     count: usize,
+}
+pub(crate) fn mutates_config(s: &str) -> bool {
+    matches!(
+        s.split(':').next(),
+        Some(
+            "ext"
+                | "use"
+                | "refresh"
+                | "power"
+                | "sample"
+                | "open"
+                | "Open"
+                | "delete"
+                | "import"
+                | "draft"
+                | "toml"
+                | "apply-draft"
+                | "rename"
+                | "scheduled"
+                | "restore-workspace"
+                | "new-yaml"
+                | "new-toml"
+                | "edit"
+                | "paste"
+                | "save"
+                | "tool"
+                | "stash"
+                | "interval"
+                | "restore-draft"
+                | "write-toml"
+        )
+    )
+}
+#[test]
+fn validation_interlock() {
+    for c in [
+        "open",
+        "sample",
+        "delete",
+        "import:test",
+        "draft:test",
+        "toml:test",
+        "apply-draft:test",
+        "use:x",
+        "refresh:x",
+        "ext:save:x",
+    ] {
+        assert!(mutates_config(c))
+    }
+    assert!(!mutates_config("page:3"));
 }
 impl App {
     fn in_log(&self, s: &str) -> bool {
@@ -503,8 +583,15 @@ impl App {
                 let login = crate::login::handle(r#"{"action":"get"}"#).unwrap_or_default();
                 let on = login["enabled"] == true;
                 rows.push(
-                    Item::new("登录 Windows 后启动", if on { "已开启" } else { "关闭" })
-                        .act("ext:login", on),
+                    Item::new(
+                        if login["stale"] == true {
+                            "修复旧版登录启动路径"
+                        } else {
+                            "登录 Windows 后启动"
+                        },
+                        if on { "已开启" } else { "关闭" },
+                    )
+                    .act("ext:login", on),
                 );
                 if on {
                     rows.push(
@@ -694,6 +781,7 @@ impl App {
         let mode = mode_name(&self.mode);
         let msg = self.notice.clone();
         let fetching = self.fetching;
+        let validating = self.validating;
         let sorted = self.sort_delay;
         let managed = self.active_file().is_ok();
         let can_refresh = self
@@ -743,6 +831,7 @@ impl App {
             w.set_paused(paused);
             w.set_testing(testing);
             w.set_fetching(fetching);
+            w.set_validating(validating);
             w.set_sorted(sorted);
             w.set_managed(managed);
             w.set_remote(can_refresh);
@@ -1231,12 +1320,7 @@ impl App {
         Ok(())
     }
     fn command(&mut self, s: &str) -> Result<()> {
-        if self.validating
-            && (s.starts_with("ext:")
-                || s.starts_with("use:")
-                || s.starts_with("refresh:")
-                || s == "power")
-        {
+        if self.validating && mutates_config(s) {
             return Err("正在校验，请稍候".into());
         }
         if self.tool_view == "purity" && (s == "tool" || s.starts_with("page:")) {
@@ -1768,6 +1852,9 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                     continue;
                 }
                 Ok(())
+            }
+            Ok(Event::Open(_) | Event::Workspace(_, false)) if app.validating => {
+                Err("正在校验，请稍候".into())
             }
             Ok(Event::Workspace(path, export)) => app.workspace(&path, export),
             Ok(Event::WriteToml(path, raw)) => library::write_text(&path, &raw)

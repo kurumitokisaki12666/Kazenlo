@@ -50,10 +50,69 @@ fn confirm_tun() -> bool {
     }
 }
 
+fn data_home(local: &std::path::Path) -> PathBuf {
+    let current = local.join("KazenloDesktop");
+    let old = local.join("KazenloRustPreview");
+    let populated = |p: &PathBuf| match fs::read_dir(p) {
+        Ok(mut entries) => entries.any(|e| {
+            e.is_err()
+                || e.is_ok_and(|e| {
+                    let path = e.path();
+                    path.is_file()
+                        && (path.extension().is_some_and(|x| x == "kz" || x == "kzp")
+                            || e.file_name() == "state.json")
+                })
+        }),
+        Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+    };
+    if populated(&current) || !populated(&old) {
+        current
+    } else {
+        old
+    }
+}
+fn disposable_check(name: &str) -> bool {
+    name.strip_suffix(".validate.yaml")
+        .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+#[test]
+fn prefer_current_data() {
+    let base = library::new_path(&std::env::temp_dir()).unwrap();
+    let old = base.join("KazenloRustPreview");
+    let new = base.join("KazenloDesktop");
+    fs::create_dir_all(&new).unwrap();
+    fs::create_dir_all(&old).unwrap();
+    fs::write(old.join("prefs.kzp"), b"old").unwrap();
+    assert_eq!(data_home(&base), old);
+    fs::write(new.join("sample.kz"), b"current").unwrap();
+    assert_eq!(data_home(&base), new);
+    assert!(disposable_check(
+        "abcdef0123456789abcdef0123456789.validate.yaml"
+    ));
+    assert!(!disposable_check("my.validate.yaml"));
+    fs::remove_dir_all(base).unwrap();
+}
+fn confirm_exit(editing: bool) -> bool {
+    if !editing {
+        return true;
+    }
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    let msg: Vec<_> = "编辑器仍打开，未保存的修改可能丢失。确定退出？\0"
+        .encode_utf16()
+        .collect();
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            msg.as_ptr(),
+            windows_sys::w!("Kazenlo"),
+            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+        ) == IDYES
+    }
+}
 fn run() -> Result<(), String> {
     let local = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("找不到本地应用目录")?);
     let exe = std::env::current_exe().map_err(|_| "无法定位客户端")?;
-    let old = local.join("KazenloRustPreview");
+
     let home = if let Some(path) = std::env::var_os("KAZENLO_DATA_DIR") {
         let dir = PathBuf::from(path);
         if !dir.is_absolute() {
@@ -62,15 +121,8 @@ fn run() -> Result<(), String> {
         dir
     } else if exe.with_file_name("portable.enabled").is_file() {
         exe.with_file_name("Data")
-    } else if old.join("state.json").is_file()
-        || old.join("prefs.kzp").is_file()
-        || fs::read_dir(&old).is_ok_and(|mut files| {
-            files.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|v| v == "kz")))
-        })
-    {
-        old
     } else {
-        local.join("KazenloDesktop")
+        data_home(&local)
     };
     fs::create_dir_all(&home).map_err(|_| "无法建立配置目录")?;
     let lock = fs::File::create(home.join("session.lock")).map_err(|_| "无法打开会话锁")?;
@@ -82,6 +134,14 @@ fn run() -> Result<(), String> {
         Err(_) => return Err("无法锁定当前会话".into()),
     }
     purity::clean_stale(&home);
+    if let Ok(files) = fs::read_dir(&home) {
+        for e in files
+            .flatten()
+            .filter(|e| disposable_check(&e.file_name().to_string_lossy()))
+        {
+            let _ = fs::remove_file(e.path());
+        }
+    }
     for name in ["session.yaml", "reload.yaml", "validate.yaml"] {
         let _ = fs::remove_file(home.join(name));
     }
@@ -91,6 +151,7 @@ fn run() -> Result<(), String> {
     let weak_editor = w.as_weak();
     w.on_form_op(move |op, i, s| {
         if let Some(w) = weak_editor.upgrade()
+            && !w.get_validating()
             && let Err(e) = forms::act(&w, &op, i as usize, s)
         {
             w.set_form_error(e.into())
@@ -102,6 +163,9 @@ fn run() -> Result<(), String> {
         let Some(w) = weak_editor.upgrade() else {
             return;
         };
+        if w.get_validating() {
+            return;
+        }
         let model = w.get_rule_lines();
         let i = i as usize;
         if op == "change" {
@@ -151,6 +215,10 @@ fn run() -> Result<(), String> {
     let sender = tx.clone();
     w.on_command(move |cmd| {
         let Some(w) = weak.upgrade() else { return };
+        if w.get_validating() && app::mutates_config(cmd.as_str()) {
+            w.set_message("正在校验，请稍候".into());
+            return;
+        }
         if cmd == "write-toml" {
             let raw = w.get_draft().to_string();
             match dialog::choose("Kazenlo.toml") {
@@ -265,24 +333,8 @@ fn run() -> Result<(), String> {
     });
     let closing = w.as_weak();
     tray.on_exit_app(move || {
-        if let Some(view) = closing.upgrade()
-            && view.get_editing()
-        {
-            use windows_sys::Win32::UI::WindowsAndMessaging::*;
-            let msg: Vec<_> = "编辑器仍打开，未保存的修改可能丢失。确定退出？\0"
-                .encode_utf16()
-                .collect();
-            if unsafe {
-                MessageBoxW(
-                    std::ptr::null_mut(),
-                    msg.as_ptr(),
-                    std::ptr::null(),
-                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-                )
-            } != IDYES
-            {
-                return;
-            }
+        if !confirm_exit(closing.upgrade().is_some_and(|v| v.get_editing())) {
+            return;
         }
         let _ = slint::quit_event_loop();
     });
@@ -293,6 +345,9 @@ fn run() -> Result<(), String> {
             && let Some(w) = on_close.upgrade()
         {
             w.invoke_command("hide".into());
+            return slint::CloseRequestResponse::KeepWindowShown;
+        }
+        if !confirm_exit(on_close.upgrade().is_some_and(|v| v.get_editing())) {
             return slint::CloseRequestResponse::KeepWindowShown;
         }
         let _ = slint::quit_event_loop();

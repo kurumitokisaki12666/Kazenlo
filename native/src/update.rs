@@ -289,26 +289,53 @@ pub(crate) fn test_archive(label: &str) -> (Vec<u8>, String) {
     );
     // The test extracts and verifies the driver PE, never loads it.
     let driver = std::env::var_os("SystemRoot").unwrap();
-    let output = Command::new("py")
-        .current_dir(&home)
-        .args([
-            "-3",
-            "-I",
-            "-c",
-            r#"import io, sys, zipfile
-b = io.BytesIO()
-with zipfile.ZipFile(b, 'w', zipfile.ZIP_DEFLATED) as z:
-    z.write('AvenRoute.exe')
-    z.write(sys.argv[1], 'wintun.dll')
-sys.stdout.buffer.write(b.getvalue())"#,
-        ])
-        .arg(PathBuf::from(driver).join("System32/version.dll"))
-        .output()
-        .unwrap();
-    assert!(output.status.success());
+    let exe = fs::read(home.join("AvenRoute.exe")).unwrap();
+    let dll = fs::read(PathBuf::from(driver).join("System32/version.dll")).unwrap();
     fs::remove_dir_all(home).unwrap();
-    let hash = format!("{:x}", Sha256::digest(&output.stdout));
-    (output.stdout, hash)
+    let archive = fixture_zip([("AvenRoute.exe", &exe), ("wintun.dll", &dll)]);
+    let hash = format!("{:x}", Sha256::digest(&archive));
+    (archive, hash)
+}
+
+#[cfg(test)]
+fn fixture_zip(files: [(&str, &[u8]); 2]) -> Vec<u8> {
+    // Stored ZIP, little-endian fields, fixed DOS date. Test fixtures only.
+    let mut archive = Vec::new();
+    let mut directory = Vec::new();
+    for (name, data) in files {
+        let mut crc = u32::MAX;
+        for byte in data {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
+            }
+        }
+        let mut header = Vec::new();
+        for v in [20u16, 0, 0, 0, 33] {
+            header.extend(v.to_le_bytes())
+        }
+        for v in [!crc, data.len() as u32, data.len() as u32] {
+            header.extend(v.to_le_bytes())
+        }
+        header.extend((name.len() as u16).to_le_bytes());
+        header.extend([0; 2]);
+        directory.extend(b"PK\x01\x02\x14\x00");
+        directory.extend(&header);
+        directory.extend([0; 10]);
+        directory.extend((archive.len() as u32).to_le_bytes());
+        directory.extend(name.as_bytes());
+        archive.extend(b"PK\x03\x04");
+        archive.extend(header);
+        archive.extend(name.as_bytes());
+        archive.extend(data);
+    }
+    let offset = archive.len() as u32;
+    archive.extend(&directory);
+    archive.extend(b"PK\x05\x06\0\0\0\0\x02\0\x02\0");
+    archive.extend((directory.len() as u32).to_le_bytes());
+    archive.extend(offset.to_le_bytes());
+    archive.extend([0; 2]);
+    archive
 }
 
 #[cfg(test)]

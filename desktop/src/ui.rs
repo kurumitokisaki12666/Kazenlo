@@ -2,7 +2,7 @@ slint::slint! { #[edition = "1.19"]
 import { ListView, TextEdit } from "std-widgets.slint";
 export global Palette { pure callback lens(float,float,float,float,bool,float)->image; in-out property<bool> light; }
 export struct FormRow { key:string, title:string, ty:string, content:string, depth:int, entry:bool, secret:bool, optional:bool, origin:int }
-export struct Entry { delay:int, flag:image, name:string, note:string, chosen:bool, action:string, }
+export struct Entry { usage:float, expires:string, delay:int, flag:image, name:string, note:string, chosen:bool, action:string, }
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("../../assets/app_icon.png");
     tooltip: "Kazenlo";
@@ -110,11 +110,23 @@ component Toggle inherits Rectangle {
     background:active ? #36c976 : #485165;
     Rectangle {x:root.active ? 21px : 3px;y:3px;width:20px;height:20px;border-radius:10px;background:white;}
 }
+component Usage inherits Rectangle {
+    in property<float> value;
+    in property<string> expiry;
+    height:17px;
+    if value>=0:Rectangle{x:0;y:7px;height:4px;width:max(0px,parent.width - (root.expiry=="" ? 0px : 115px));border-radius:2px;background:#7d96b644;
+        Rectangle{x:0;width:parent.width*root.value;height:4px;border-radius:2px;background:#409afa;}
+    }
+    if expiry!="":Rectangle{x:parent.width - 109px;width:109px;height:17px;border-radius:8px;background:#438de626;
+        Sub{text:"到期 "+root.expiry;font-size:11px;horizontal-alignment:center;}
+    }
+}
 component Row inherits Action {
     in property <string> name;
     in property <string> note;
     in property <bool> chosen;
     in property <image> flag;
+    in property<int> delay;
     in property <bool> toggle;
     in property <bool> last;
     hint:name+" "+note;
@@ -123,7 +135,7 @@ component Row inherits Action {
     Label {x:root.flag.width>0 ? 43px : 12px;width:parent.width*0.62 - self.x;height:100%;text:root.name;font-size:14px;}
     if !toggle: Sub {
         x:parent.width*0.62;width:parent.width*0.38 - (root.chosen ? 36px : 12px);height:100%;horizontal-alignment:right;
-        text:root.note;color:Palette.light ? (root.chosen ? #075fbe : #415775) : root.chosen ? #66b3ff : #c4cfe3;
+        text:root.note;color:root.delay<0 || root.delay>250 ? (Palette.light ? #a52935 : #ff9797) : root.delay>=100 ? (Palette.light ? #925000 : #ffb95f) : root.delay>0 ? (Palette.light ? #007553 : #58dfae) : Palette.light ? (root.chosen ? #075fbe : #415775) : root.chosen ? #66b3ff : #c4cfe3;
     }
     if chosen && !toggle: Text {x:parent.width - 28px;width:20px;height:100%;vertical-alignment:center;font-family:"Segoe MDL2 Assets";font-size:15px;color:Palette.light ? #0960c8 : #67b7ff;text:"\u{e73e}";}
     if toggle: Toggle { x:parent.width - 56px;y:(parent.height - self.height)/2;active:root.chosen; }
@@ -163,6 +175,7 @@ export component Desktop inherits Window {
     in property<bool> measuring;
     in property <bool> testing;
     in property<bool> fetching;
+    in property<bool> validating;
     in property<bool> paused;
     in-out property<bool> editing;
     in-out property<string> draft;
@@ -184,7 +197,7 @@ export component Desktop inherits Window {
     private property<bool> removing;
     private property<length> list-top:page==6 && network ? 112px : page==2 ? 164px : page==7 || page==1 || page==3 || page==4 || page==5 ? 112px : 62px;
     function submit(){
-        if(root.input!="" && !root.fetching){
+        if(root.input!="" && !root.fetching && !root.validating){
             root.command((root.page==7 ? "probe:" : root.renaming ? "rename:" : "import:")+root.input);
             root.input="";root.renaming=false;
         }
@@ -358,7 +371,7 @@ export component Desktop inherits Window {
         }
         if root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
-            if root.kind=="yaml" || root.kind=="toml": Button{x:parent.width - 120px;y:7px;width:104px;caption:"保存草稿";enabled:!root.fetching;invoke=>{if root.kind=="toml"{root.form-op("stash",0,"");}else{root.command("stash:yaml:"+root.draft);}}}
+            if root.kind=="yaml" || root.kind=="toml": Button{x:parent.width - 120px;y:7px;width:104px;caption:"保存草稿";enabled:!root.validating && !root.fetching;invoke=>{if root.kind=="toml"{root.form-op("stash",0,"");}else{root.command("stash:yaml:"+root.draft);}}}
             Sub{x:18px;y:10px;width:parent.width - (root.kind=="yaml" || root.kind=="toml" ? 142px : 32px);height:32px;text:root.form-error!="" ? root.form-error : root.kind=="native" ? "原生 TOML · 依次匹配，点击切换方式和动作 · 停止内核后可保存" : root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 保存前请核对规则 · cron 使用 UTC 五段式 · 逐行脚本返回字符串" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "TOML · 原生 SOCKS5 与 HTTP CONNECT 双端口 · 切换前先停止内核" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
             if root.kind=="rules" && !root.raw-mode: ListView{
                 x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;
@@ -410,25 +423,25 @@ export component Desktop inherits Window {
             }
             if root.form:Button{x:12px;y:parent.height - 52px;width:60px;caption:root.raw-mode ? "表单" : "原文";invoke=>{root.form-op("swap",0,"");}}
             if (root.kind=="native" || root.kind=="toml") && !root.raw-mode:Button{x:76px;y:parent.height - 52px;width:62px;caption:"+ 规则";invoke=>{root.form-op("add-rule",0,"");}}
-            if (root.kind!="rules" && !root.form) || root.raw-mode: TextEdit{x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;text<=>root.draft;font-family:"Consolas";font-size:14px;}
+            if (root.kind!="rules" && !root.form) || root.raw-mode: TextEdit{x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;read-only:root.validating;text<=>root.draft;font-family:"Consolas";font-size:14px;}
             if root.kind=="rules": Button{x:14px;y:parent.height - 52px;width:60px;caption:root.raw-mode ? "表格" : "原文";invoke=>{root.rule-op("swap",0,"");}}
             if root.kind=="rules" && !root.raw-mode: Button{x:79px;y:parent.height - 52px;width:60px;caption:"添加";invoke=>{root.rule-op("add",0,"");}}
             if root.kind=="rules" && root.managed: Button{x:144px;y:parent.height - 52px;width:112px;caption:"恢复原规则";invoke=>{root.command("ext:original");}}
-            if root.kind=="toml": Button{x:143px;y:parent.height - 52px;width:68px;caption:"导出";enabled:!root.fetching;invoke=>{root.form-op("write",0,"");}}
-            if root.kind=="toml": Button{x:215px;y:parent.height - 52px;width:106px;caption:"另存并应用";enabled:!root.fetching;invoke=>{root.form-op("apply",0,"");}}
-            if root.kind=="yaml": Button{x:16px;y:parent.height - 52px;width:132px;caption:"另存并应用";enabled:!root.fetching;invoke=>{root.command("apply-draft:"+root.draft);}}
-            Button{x:parent.width - (root.form && root.kind!="rewrite" ? 237px : 288px);y:parent.height - 52px;width:root.form && root.kind!="rewrite" ? 65px : 96px;caption:"取消";enabled:!root.fetching;invoke=>{root.draft="";root.editing=false;root.rule-op("clear",0,"");root.form-op("clear",0,"");}}
-            Button{x:parent.width - 166px;y:parent.height - 52px;width:148px;primary:true;caption:root.fetching ? "校验中" : root.kind=="native" || root.kind=="prefs" ? "校验并保存" : root.kind=="yaml" || root.kind=="toml" ? "校验并另存" : "校验并应用";enabled:!root.fetching;invoke=>{if root.form{root.form-op("save",0,"");}else if root.kind=="rules" && !root.raw-mode{root.rule-op("save",0,"");}else{root.command((root.kind=="rules" ? "ext:rules:" : root.kind=="rewrite" ? "ext:save:" : root.kind=="prefs" ? "ext:prefs:" : root.kind=="toml" ? "toml:" : "draft:")+root.draft);}}}
+            if root.kind=="toml": Button{x:143px;y:parent.height - 52px;width:68px;caption:"导出";enabled:!root.validating && !root.fetching;invoke=>{root.form-op("write",0,"");}}
+            if root.kind=="toml": Button{x:215px;y:parent.height - 52px;width:106px;caption:"另存并应用";enabled:!root.validating && !root.fetching;invoke=>{root.form-op("apply",0,"");}}
+            if root.kind=="yaml": Button{x:16px;y:parent.height - 52px;width:132px;caption:"另存并应用";enabled:!root.validating && !root.fetching;invoke=>{root.command("apply-draft:"+root.draft);}}
+            Button{x:parent.width - (root.form && root.kind!="rewrite" ? 237px : 288px);y:parent.height - 52px;width:root.form && root.kind!="rewrite" ? 65px : 96px;caption:"取消";enabled:!root.validating && !root.fetching;invoke=>{root.draft="";root.editing=false;root.rule-op("clear",0,"");root.form-op("clear",0,"");}}
+            Button{x:parent.width - 166px;y:parent.height - 52px;width:148px;primary:true;caption:root.fetching || root.validating ? "校验中" : root.kind=="native" || root.kind=="prefs" ? "校验并保存" : root.kind=="yaml" || root.kind=="toml" ? "校验并另存" : "校验并应用";enabled:!root.validating && !root.fetching;invoke=>{if root.form{root.form-op("save",0,"");}else if root.kind=="rules" && !root.raw-mode{root.rule-op("save",0,"");}else{root.command((root.kind=="rules" ? "ext:rules:" : root.kind=="rewrite" ? "ext:save:" : root.kind=="prefs" ? "ext:prefs:" : root.kind=="toml" ? "toml:" : "draft:")+root.draft);}}}
         }
         if root.page!=0 && !root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
             Sub {x:21px;y:8px;height:48px;width:parent.width - (root.page==2 || root.page==5 ? 267px : 156px);text:root.subtitle;}
-            if root.page==2:Button{x:parent.width - 234px;y:14px;width:104px;caption:"恢复草稿";enabled:!root.fetching;invoke=>{root.command("restore-draft");}}
+            if root.page==2:Button{x:parent.width - 234px;y:14px;width:104px;caption:"恢复草稿";enabled:!root.validating && !root.fetching;invoke=>{root.command("restore-draft");}}
             if root.page==5:Button{x:parent.width - 227px;y:14px;width:98px;caption:"展开 / 折叠";invoke=>{root.command("expand-log");}}
             if root.page==7:Button{x:parent.width - 118px;y:14px;width:98px;caption:"高级设置";invoke=>{root.command("ext:advanced");}}
             if root.tool!="": Button {
                 x:parent.width - 122px;y:14px;width:102px;caption:root.tool;
-                enabled:!root.busy && !root.fetching;invoke=>{root.command("tool");}
+                enabled:!root.validating && !root.busy && !root.fetching;invoke=>{root.command("tool");}
             }
             if root.page==2 || root.page==7: Rectangle{
                 x:18px;y:60px;width:parent.width - 36px;height:40px;
@@ -438,7 +451,7 @@ export component Desktop inherits Window {
                     value<=>root.input;accepted=>{root.submit();}
                 }
                 Button{x:parent.width - 98px;width:98px;primary:true;caption:root.page==7 ? "保存测速" : root.renaming ? "保存名称" : "导入";
-                    enabled:!root.fetching && root.input!="";invoke=>{root.submit();}}
+                    enabled:!root.validating && !root.fetching && root.input!="";invoke=>{root.submit();}}
             }
             if root.page==6 && root.network: Rectangle {
                 x:18px;y:60px;height:40px;width:parent.width - 36px;
@@ -448,8 +461,8 @@ export component Desktop inherits Window {
             }
             if root.page==2: HorizontalLayout {
                 x:18px;y:112px;width:parent.width - 36px;height:36px;spacing:8px;
-                Button{caption:"编辑副本";enabled:!root.fetching;invoke=>{root.command("edit");}}
-                Button{caption:"批量粘贴";enabled:!root.fetching;invoke=>{root.command("paste");}}
+                Button{caption:"编辑副本";enabled:!root.validating && !root.fetching;invoke=>{root.command("edit");}}
+                Button{caption:"批量粘贴";enabled:!root.validating && !root.fetching;invoke=>{root.command("paste");}}
                 Button{caption:root.renaming ? "取消" : "重命名";enabled:root.managed;invoke=>{root.input="";root.renaming=!root.renaming;}}
                 Button{caption:"定时更新";enabled:root.remote;invoke=>{root.command("interval");}}
                 Button{caption:root.removing ? "确认删除" : "删除当前";enabled:root.managed && !root.running && !root.fetching;invoke=>{
@@ -527,7 +540,8 @@ export component Desktop inherits Window {
                             }
                             if data.action.starts-with("refresh:"):Action{
                                 height:60px;width:parent.width;enabled:!root.busy;hint:data.name;invoke=>{root.command(parent.data.action);}
-                                Sub{x:12px;width:parent.width - 108px;height:60px;wrap:word-wrap;text:data.name;}
+                                Sub{x:12px;y:0px;width:parent.width - 108px;height:40px;wrap:word-wrap;text:data.name;}
+                                Usage{x:12px;y:40px;width:parent.width - 110px;value:data.usage;expiry:data.expires;}
                                 Label{x:parent.width - 85px;width:82px;height:60px;text:"立即更新";color:Palette.light ? #145ab7 : #7abaff;}
                             }
                         }
@@ -549,9 +563,10 @@ export component Desktop inherits Window {
                     if root.page==3:Rectangle{x:2px;y:16px;width:3px;height:18px;border-radius:1.5px;background:entry.note=="未启用" ? #8793a7 : entry.name.starts-with("DOMAIN") ? #409afa : entry.name.starts-with("IP") ? #35bd98 : #ad8bea;}
                     if entry.action!="section": Row {x:0;width:parent.width - (entry.action.starts-with("select:") || entry.action.starts-with("ext:enable:") || entry.action.starts-with("disconnect:") ? 78px : 0px);
                         toggle:root.page==7 && (entry.action=="glass" || entry.action=="privacy" || entry.action=="system-theme" || entry.action=="startup" || entry.action=="auto-update" || entry.action=="kernel-auto" || entry.action=="notice-auto" || entry.action=="ext:login" || entry.action=="ext:silent");
-                        flag:entry.flag;name:entry.name;note:entry.note;chosen:entry.chosen;last:i==root.entries.length - 1;
+                        delay:entry.delay;flag:entry.flag;name:entry.name;note:entry.note;chosen:entry.chosen;last:i==root.entries.length - 1 || (root.page==7 && root.entries[i + 1].action=="section");
                         enabled:!root.busy && !(root.measuring && entry.action.starts-with("measure:"));invoke=>{root.removing=false;if(entry.action!="" && !entry.action.starts-with("disconnect:")){root.command(entry.action);}}
                     }
+                    if entry.action.starts-with("refresh:"):Usage{x:12px;y:32px;width:parent.width*0.62 - 12px;value:entry.usage;expiry:entry.expires;}
                     if entry.action.starts-with("disconnect:"): Button{
                         x:parent.width - 73px;width:68px;caption:"断开";enabled:!root.busy;
                         invoke=>{root.command(entry.action);}

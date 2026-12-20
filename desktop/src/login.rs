@@ -105,7 +105,7 @@ pub fn handle(raw: &str) -> Result<Value, String> {
                     .map(|exe| parse_command(cmd, &exe.to_string_lossy()))
             })
             .unwrap_or((false, false));
-        Ok(json!({ "enabled": enabled, "silent": silent }))
+        Ok(json!({ "enabled": enabled, "silent": silent, "stale": existing.is_some() && !enabled }))
     } else if req.action == "set" {
         let name_w = wide(VALUE_NAME);
         if req.enabled {

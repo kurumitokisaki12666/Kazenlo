@@ -107,6 +107,21 @@ def test(exe,d,origin):
         assert get("script")[:2]==(200,b"get")
         query("PUT","/rewrite",rules,204)
         print("PASS QuickJS over plain HTTP")
+        slow=json.loads(json.dumps(active))
+        slow["scripts"][0].update(pattern="/slow$",script="js: if (method==='GET'){let t=Date.now();while(Date.now()-t<18){}} return {'X-QA':'slow'}")
+        query("PUT","/rewrite",slow,204)
+        def run_slow(_):
+            try: return get("slow")[:2]
+            except (OSError,http.client.HTTPException): return None
+        with ThreadPoolExecutor(96) as workers:
+            jobs=[workers.submit(run_slow,i) for i in range(80)]
+            time.sleep(.04)
+            assert any(not f.done() for f in jobs)
+            assert list(workers.map(lambda _:get("plain")[:2],range(16)))==[(200,b'old')]*16
+            executed=sum(f.result()==(200,b'slow') for f in jobs)
+            assert executed>0
+            print(f'PASS 16/16 plain during 80 concurrent JS, {executed}/80 slow requests completed')
+        query("PUT","/rewrite",rules,204)
         assert get('local')[:2]==(200,b'local')
         assert get('deny')[0]==403
         assert get('next')==(307,b'','https://example.invalid/new')
@@ -131,6 +146,7 @@ def test(exe,d,origin):
 
 
 if __name__=="__main__":
+    ThreadingHTTPServer.request_queue_size=128
     with tempfile.TemporaryDirectory() as d, ThreadingHTTPServer(('127.0.0.1',0),Origin) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         try:

@@ -50,7 +50,12 @@ impl Traffic {
         w.set_active_count(count.to_string().into());
         w.set_total_down(human(down).into());
         w.set_total_up(human(up).into());
-        let scale = w.window().scale_factor();
+        // Bound the two simultaneously live RGBA surfaces without stretching dots.
+        let scale = w
+            .window()
+            .scale_factor()
+            .min(680. / w.get_plot_w().max(1.))
+            .min(360. / w.get_plot_h().max(1.));
         let width = (w.get_plot_w() * scale).round().clamp(120., 4096.) as i32;
         let height = (w.get_plot_h() * scale).round().clamp(24., 2160.) as i32;
         let spacing = (width as f32 / 60.).min(height as f32 / 20.);
@@ -97,9 +102,38 @@ impl Traffic {
             }
         }
         w.set_chart(Image::from_rgba8(buf));
+        // Renderer resize releases the old surfaces. Ask the process heap to
+        // decommit unused pages once the new window size has settled.
+        reclaim_after_resize(w);
     }
 }
 
+fn reclaim_after_resize(w: &Desktop) {
+    use std::cell::Cell;
+    thread_local! {static SIZE:Cell<(u32,u32)>=const {Cell::new((0,0))};}
+    let size = w.window().size();
+    let dimensions = (size.width, size.height);
+    if SIZE.with(|last| last.replace(dimensions)) == dimensions {
+        return;
+    }
+    let weak = w.as_weak();
+    slint::Timer::single_shot(std::time::Duration::from_millis(300), move || {
+        if let Some(w) = weak.upgrade()
+            && w.window().size() == size
+        {
+            use windows_sys::Win32::System::Memory::*;
+            let options = [1u32, 0u32]; // HEAP_OPTIMIZE_RESOURCES_INFORMATION, version 1
+            unsafe {
+                HeapSetInformation(
+                    GetProcessHeap(),
+                    HeapOptimizeResources,
+                    options.as_ptr().cast(),
+                    std::mem::size_of_val(&options),
+                );
+            }
+        }
+    });
+}
 #[test]
 fn rates_reset_after_pause() {
     let t = Instant::now();

@@ -19,7 +19,7 @@ use std::{
 };
 use windows_sys::Win32::System::JobObjects::*;
 
-pub const VERSION: &str = "0.4.3+win.075";
+pub const VERSION: &str = "0.4.4+win.076";
 pub const SAMPLE: &str = "mixed-port: 17890\nmode: rule\nrules:\n  - MATCH,DIRECT\n";
 
 pub fn snapshot(source: &str, api: &Controller) -> Result<(String, u16)> {
@@ -208,7 +208,7 @@ impl Engine {
         let pins = [
             verify(
                 &exe,
-                "293b912a89ae7eed2f7dc70ffcfaf12674e238d13fd5921654ef0cb268766d82",
+                "25341c1c930fc6800b337692a5c7002ab22a5506ff6244c7a3acc4361774396b",
             )?,
             verify(
                 &exe.with_file_name("wintun.dll"),
@@ -673,8 +673,8 @@ fn redact(raw: &str) -> String {
     static MASK: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r#"(?ix)
       (?:[a-z][a-z0-9+.-]*://|bearer\s+|basic\s+)[^\s]+
-      |(?:proxy-authorization|authorization|password|passwd|secret|token|uuid|api-key|authentication|credential|private-key|cookie)["']?\s*(?:[:=]|\s).*
-      |[a-z]:[\\/][^\r\n]+
+      |\b(?:proxy-authorization|authorization|password|passwd|secret|token|uuid|api-key|authentication|credential|private-key|cookie)["']?\s*(?:[:=]|\s)\s*(?:basic\s+|bearer\s+)?(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\[[^\]]*\]|[^\s,;}\]]+)
+      |[a-z]:[\\/](?:[^\r\n:"'<>|]*[\\/])?[^\\/\s:"'<>|,;]*
       |\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b
       |(?:\d{1,3}\.){3}\d{1,3}
       |(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]+
@@ -682,11 +682,22 @@ fn redact(raw: &str) -> String {
       |[a-z0-9_+/=-]{32,}
     "#).unwrap()
     });
-    MASK.replace_all(raw, "•••")
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(400)
-        .collect()
+    MASK.replace_all(raw, |m: &regex::Captures<'_>| {
+        let v = &m[0];
+        let file = v.rsplit(['\\', '/']).next().unwrap_or("");
+        if ["wintun.dll", "AvenRoute.exe", "Kazenlo.exe"]
+            .iter()
+            .any(|n| file.eq_ignore_ascii_case(n))
+            && (v == file || v.as_bytes().get(1) == Some(&b':'))
+        {
+            return file.to_string();
+        }
+        "•••".to_string()
+    })
+    .chars()
+    .filter(|c| !c.is_control())
+    .take(400)
+    .collect()
 }
 #[test]
 fn diagnostics_mask_fields() {
@@ -707,6 +718,36 @@ fn diagnostics_mask_fields() {
             s.contains("IPv4 address configuration failed")
                 && !s.contains(bad)
                 && !s.contains("sample")
+        );
+    }
+}
+
+#[test]
+fn diagnostic_context_survives() {
+    for bad in [
+        "password=sample",
+        r#"secret="sample one""#,
+        "Authorization: Basic sample",
+        "token: sample",
+        "https://example.invalid/sample",
+        r"C:\Users\sample\local.yaml:",
+    ] {
+        for text in [
+            format!("{bad} bind failed"),
+            format!("error {bad} bind failed"),
+            format!("bind failed {bad}"),
+        ] {
+            let output = redact(&text);
+            assert!(
+                output.contains("bind failed") && !output.contains("sample"),
+                "{output}"
+            );
+        }
+    }
+    for name in ["wintun.dll", "AvenRoute.exe", "Kazenlo.exe"] {
+        let output = redact(&format!(r"C:\Program Files\sample\{name}: not found"));
+        assert!(
+            output.contains(name) && output.contains("not found") && !output.contains("sample")
         );
     }
 }

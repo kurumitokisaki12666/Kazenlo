@@ -1,4 +1,4 @@
-﻿#define Version "0.7.5"
+﻿#define Version "0.7.6"
 [Setup]
 AppId={{5A17F354-44D3-4F9F-B115-C4599719BB56}
 AppName=Kazenlo
@@ -32,6 +32,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Type: files; Name: "{app}\kazenlo-desktop.exe"
 Type: files; Name: "{autoprograms}\Kazenlo Rust\Kazenlo Rust.lnk"
 Type: files; Name: "{autodesktop}\Kazenlo Rust.lnk"
+Type: dirifempty; Name: "{autoprograms}\Kazenlo Rust"
 [Files]
 Source: "{#Bin}\Kazenlo.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Bin}\AvenRoute.exe"; DestDir: "{app}"; Flags: ignoreversion

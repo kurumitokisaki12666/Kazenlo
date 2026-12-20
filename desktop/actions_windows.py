@@ -3,6 +3,16 @@ from smoke_windows import (ct,wt,user,window,wait,tempfile,Path,time,json,subpro
                            ThreadingTCPServer,threading,Echo,socket,closing)
 from history_windows import crypt
 
+def exit_dialog(pid):
+    handle=None
+    while True:
+        handle=user.FindWindowExW(None,handle,"#32770","Kazenlo")
+        if not handle:return None
+        owner=wt.DWORD()
+        user.GetWindowThreadProcessId(wt.HWND(handle),ct.byref(owner))
+        if owner.value==pid and user.IsWindowVisible(wt.HWND(handle)):
+            return wt.HWND(handle)
+
 def run(exe,home,echo):
     base=home/'KazenloRustPreview'
     base.mkdir()
@@ -43,7 +53,20 @@ def run(exe,home,echo):
                 print("PASS draft restored after process restart and validated")
                 continue
         finally:
-            if window(p.pid):user.PostMessageW(wt.HWND(window(p.pid)),16,0,0)
+            if window(p.pid):
+                assert user.PostMessageW(h,16,0,0)
+                if not phase:
+                    dialog=wait(lambda:exit_dialog(p.pid))
+                    assert user.PostMessageW(dialog,273,7,0) # IDNO
+                    wait(lambda:not exit_dialog(p.pid))
+                    assert p.poll() is None
+                    assert user.PostMessageW(h,16,0,0)
+                    assert user.PostMessageW(wait(lambda:exit_dialog(p.pid)),273,6,0)
+                    print("PASS editor exit cancelled then confirmed via named dialog")
+                else:
+                    wait(lambda:p.poll() is not None or exit_dialog(p.pid))
+                    if dialog:=exit_dialog(p.pid):
+                        assert user.PostMessageW(dialog,273,6,0)
             assert p.wait(10)==0
     (base/'state.json').write_text(json.dumps({'profile':str(path),'start':True}))
     p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))

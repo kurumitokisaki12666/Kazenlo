@@ -75,7 +75,11 @@ pub fn render(x: f32, y: f32, w: f32, h: f32, light: bool, lens: f32) -> Image {
     if w <= 0. || h <= 0. {
         return Image::default();
     }
-    let scale = if lens > 0. { 0.76 } else { 0.24 };
+    let scale = if lens > 0. {
+        0.76_f32.min(390. / w.max(1.)).min(320. / h.max(1.))
+    } else {
+        0.14
+    };
     let cols = (w * scale).ceil().clamp(1., 1440.) as u32;
     let rows = (h * scale).ceil().clamp(1., 900.) as u32;
     let mut img = SharedPixelBuffer::<Rgba8Pixel>::new(cols, rows);
