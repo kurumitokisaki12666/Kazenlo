@@ -91,11 +91,20 @@ pub fn clean_stale(home: &std::path::Path) {
 }
 static BUSY: AtomicBool = AtomicBool::new(false);
 
+static INSPECTOR_THREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static STOP: AtomicBool = AtomicBool::new(false);
 static WORKER: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
 pub fn shutdown() {
     if let Ok(mut worker) = WORKER.lock() {
-        STOP.store(true, Ordering::Release);
+        STOP.store(true, Ordering::SeqCst);
+        // Wake the private message pump immediately. Waiting for the next
+        // one-second metrics tick makes browser shutdown unnecessarily slow.
+        let id = INSPECTOR_THREAD.load(Ordering::SeqCst);
+        if id != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(id, WM_NULL, WPARAM(0), LPARAM(0));
+            }
+        }
         if let Some(handle) = worker.take() {
             let _ = handle.join();
         }
@@ -395,7 +404,18 @@ fn show(
         let _ = ShowWindow(hwnd, SW_SHOW);
         let mut msg = MSG::default();
         SetTimer(Some(hwnd), 73, 1000, None);
+        INSPECTOR_THREAD.store(
+            windows_sys::Win32::System::Threading::GetCurrentThreadId(),
+            Ordering::SeqCst,
+        );
+        if STOP.load(Ordering::SeqCst) {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if msg.message == WM_NULL && STOP.load(Ordering::Acquire) {
+                let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                continue;
+            }
             if msg.message == WM_TIMER && msg.hwnd == hwnd && msg.wParam.0 == 73 {
                 if STOP.load(Ordering::Acquire)
                     || credential.as_ref().is_some_and(|k| k.upgrade().is_none())
@@ -408,6 +428,7 @@ fn show(
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        INSPECTOR_THREAD.store(0, Ordering::SeqCst);
         ACTIVE.with(|v| v.replace(None));
         WEB_PRIVATE.store(0, Ordering::Relaxed);
         ctl.Close()?;
