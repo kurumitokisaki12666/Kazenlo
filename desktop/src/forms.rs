@@ -16,7 +16,7 @@ fn row(key: &str, title: &str, ty: &str, text: &str) -> Row {
         ..Default::default()
     }
 }
-const OPTIONS: [(&str, &str, &str); 11] = [
+const OPTIONS: [(&str, &str, &str); 13] = [
     ("mixed-port", "Mixed 端口", "number"),
     ("mode", "运行模式", "mode"),
     ("ipv6", "IPv6", "switch"),
@@ -27,6 +27,8 @@ const OPTIONS: [(&str, &str, &str); 11] = [
     ("dns", "DNS", "map"),
     ("hosts", "主机映射", "map"),
     ("rules", "全局规则 · 按顺序", "list"),
+    ("prepend-rules", "前置个人规则", "list"),
+    ("tun", "TUN · 手动开启", "map"),
     ("authentication", "认证 · 用户名:密码", "list"),
 ];
 fn flatten(rows: &mut Vec<Row>, v: &V, depth: i32, secret: bool) -> Result<()> {

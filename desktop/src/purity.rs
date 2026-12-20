@@ -65,6 +65,7 @@ pub fn open(
     dir: PathBuf,
     url: &'static str,
     proxy: Option<std::net::SocketAddr>,
+    credential: Option<std::sync::Weak<str>>,
 ) -> std::result::Result<(), String> {
     if proxy.is_some_and(|p| !p.ip().is_loopback() || p.port() == 0) {
         return Err("检测仅支持本机代理入口".into());
@@ -72,7 +73,7 @@ pub fn open(
     BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .map_err(|_| "请先关闭已有的检测窗口")?;
     std::thread::spawn(move || {
-        if show(dir, url, proxy).is_err() {
+        if show(dir, url, proxy, credential).is_err() {
             unsafe {
                 MessageBoxW(
                     None,
@@ -153,6 +154,7 @@ fn show(
     dir: PathBuf,
     url: &str,
     proxy: Option<std::net::SocketAddr>,
+    credential: Option<std::sync::Weak<str>>,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
@@ -252,6 +254,36 @@ fn show(
         settings.SetAreHostObjectsAllowed(false)?;
         settings.SetAreDefaultContextMenusEnabled(false)?;
         let mut token = 0;
+        if let (Some(addr), Some(key)) = (proxy, credential.clone()) {
+            view.cast::<ICoreWebView2_10>()?
+                .add_BasicAuthenticationRequested(
+                    &BasicAuthenticationRequestedEventHandler::create(Box::new(move |_, args| {
+                        if let Some(a) = args {
+                            let mut uri = windows::core::PWSTR::null();
+                            let mut challenge = windows::core::PWSTR::null();
+                            a.Uri(&mut uri)?;
+                            let uri = take_pwstr(uri);
+                            a.Challenge(&mut challenge)?;
+                            let challenge = take_pwstr(challenge);
+                            if proxy_challenge(&uri, &challenge, addr)
+                                && let Some(value) = key.upgrade()
+                                && let Some((user, password)) = value.split_once(':')
+                            {
+                                let response = a.Response()?;
+                                response.SetUserName(&HSTRING::from(user))?;
+                                response.SetPassword(&HSTRING::from(password))?;
+                            } else {
+                                a.SetCancel(true)?;
+                            }
+                        }
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+        }
+        if let Ok(page) = view.cast::<ICoreWebView2_19>() {
+            let _ = page.SetMemoryUsageTargetLevel(COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW);
+        }
         view.add_NewWindowRequested(
             &NewWindowRequestedEventHandler::create(Box::new(|_, a| {
                 if let Some(a) = a {
@@ -307,6 +339,9 @@ fn show(
         SetTimer(Some(hwnd), 73, 1000, None);
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             if msg.message == WM_TIMER && msg.hwnd == hwnd && msg.wParam.0 == 73 {
+                if credential.as_ref().is_some_and(|k| k.upgrade().is_none()) {
+                    let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                }
                 let _ = sample_web(&monitor);
                 continue;
             }
@@ -320,8 +355,32 @@ fn show(
     }
 }
 
+fn proxy_challenge(uri: &str, challenge: &str, addr: std::net::SocketAddr) -> bool {
+    addr.ip().is_loopback()
+        && addr.port() != 0
+        && challenge.eq_ignore_ascii_case("Basic realm=\"AvenRoute\"")
+        && (uri == format!("http://{addr}/") || uri == format!("http://{addr}"))
+}
+#[test]
+fn rejects_origin_challenge() {
+    let a = "127.0.0.1:7890".parse().unwrap();
+    for uri in [
+        "https://example.invalid/",
+        "http://127.0.0.1:7891/",
+        "http://127.0.0.1:7890/path",
+        "http://127.0.0.1:7890@example.invalid/",
+    ] {
+        assert!(!proxy_challenge(uri, "Basic realm=\"AvenRoute\"", a));
+    }
+}
 #[test]
 fn embedded_loopback_proxy() {
+    for auth in [false, true] {
+        loopback_view(auth)
+    }
+}
+#[cfg(test)]
+fn loopback_view(auth: bool) {
     use std::{
         io::{Read, Write},
         net::TcpListener,
@@ -340,10 +399,18 @@ fn embedded_loopback_proxy() {
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
                 let mut data = [0; 2048];
                 let count = stream.read(&mut data).unwrap_or(0);
-                seen |= data[..count].starts_with(b"CONNECT probe.invalid:443 ");
-                let _ = stream.write_all(
-                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                );
+                let authenticated = String::from_utf8_lossy(&data[..count])
+                    .lines()
+                    .any(|l| l.eq_ignore_ascii_case("Proxy-Authorization: Basic ZGVtbzphOmI="));
+                if auth && !authenticated {
+                    let _=stream.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"AvenRoute\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else {
+                    seen |= data[..count].starts_with(b"CONNECT probe.invalid:443 ")
+                        && authenticated == auth;
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                }
             }
             if seen || now.elapsed() > Duration::from_secs(18) {
                 unsafe {
@@ -367,7 +434,13 @@ fn embedded_loopback_proxy() {
             std::thread::sleep(Duration::from_millis(20));
         }
     });
-    let result = show(dir.clone(), "https://probe.invalid/", Some(addr));
+    let key = std::sync::Arc::<str>::from("demo:a:b");
+    let result = show(
+        dir.clone(),
+        "https://probe.invalid/",
+        Some(addr),
+        auth.then(|| std::sync::Arc::downgrade(&key)),
+    );
     assert!(
         worker.join().unwrap(),
         "WebView2 did not reach isolated proxy"

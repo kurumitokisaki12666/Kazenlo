@@ -92,8 +92,9 @@ def run(exe,home,sites):
         click(80,427)
         click(450,215)
         assert memory(p,known,'before')==0
+        click(450,215)
         for cycle,i in enumerate(sites):
-            click(450,165+i*50)
+            click(450,265+i*50)
             v=wait(lambda:inspector(p.pid))
             print('site',i)
             time.sleep(6)
@@ -121,6 +122,7 @@ def run(exe,home,sites):
                 assert 0xec8eaf not in capture(strip)
                 print("PASS WebView2 segment cleared")
                 click(80,427)
+                click(450,215)
                 click(450,215)
             print('PASS WebView2 reclaimed',i)
     finally:

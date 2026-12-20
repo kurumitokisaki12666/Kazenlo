@@ -167,6 +167,7 @@ pub struct Engine {
     guard_at: std::time::Instant,
     pub tun: bool,
     pub authenticated: bool,
+    pub credential: Option<std::sync::Arc<str>>,
     auto_route: bool,
     home: PathBuf,
 }
@@ -322,6 +323,10 @@ impl Engine {
         let _ = fs::remove_file(path);
         result?;
         self.authenticated = auth;
+        self.credential = parsed["authentication"]
+            .get(0)
+            .and_then(Value::as_str)
+            .map(std::sync::Arc::from);
         self.auto_route = parsed["tun"]["auto-route"].as_bool().unwrap_or(false);
         Ok(())
     }
@@ -449,6 +454,10 @@ impl Engine {
             prefs,
             guard_at: std::time::Instant::now(),
             authenticated,
+            credential: parsed["authentication"]
+                .get(0)
+                .and_then(Value::as_str)
+                .map(std::sync::Arc::from),
             auto_route: parsed["tun"]["auto-route"].as_bool().unwrap_or(false),
         };
         let (tx, rx) = std::sync::mpsc::channel();
@@ -573,6 +582,7 @@ impl Engine {
     }
     pub fn shutdown(&mut self) -> Result<()> {
         self.set_proxy(false)?;
+        self.credential = None;
         if self.alive() {
             let _ = fs::write(self.home.join("stop"), b"stop");
             let start = Instant::now();

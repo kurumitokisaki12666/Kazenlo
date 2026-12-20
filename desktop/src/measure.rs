@@ -1,4 +1,4 @@
-use crate::http;
+use crate::http::{self, Route};
 use serde_json::Value;
 use std::time::Instant;
 pub const SITES: [(&str, &str); 10] = [
@@ -28,20 +28,34 @@ pub const BAND: [(&str, &str); 3] = [
     ),
 ];
 type Rows = Vec<(String, String)>;
-fn json(url: &str, p: SocketAddr) -> Option<Value> {
+fn json(url: &str, p: Route<'_>) -> Option<Value> {
     let r = http::probe(url, p, 262144, None).ok()?.ok().ok()?;
     serde_json::from_slice(&r).ok()
 }
-fn ping(name: &str, url: &str, p: SocketAddr) -> (String, String) {
+fn ping(name: &str, url: &str, p: Route<'_>) -> (String, String) {
     let begin = Instant::now();
     let status = match http::probe(url, p, 0, None) {
+        Ok(v) if v.code == 407 => "代理认证失败".into(),
         Ok(v) => format!("HTTP {} · {} ms", v.code, begin.elapsed().as_millis()),
         Err(_) => "连接失败或超时".into(),
     };
     (name.into(), status)
 }
-pub fn query(cmd: &str, port: SocketAddr, mask: bool) -> Rows {
+pub fn query(cmd: &str, port: Route<'_>, mask: bool) -> Rows {
     let unavailable = || vec![("未获取到结果".into(), "请检查节点或服务".into())];
+    if cmd == "risk" {
+        return match http::probe("https://my.ippure.com/v1/info", port, 32768, None) {
+            Ok(r) if r.code == 200 => risk_rows(&r.body, mask).unwrap_or_else(|| {
+                vec![(
+                    "IPPure 数据不完整".into(),
+                    "请稍后重试或查看完整网页".into(),
+                )]
+            }),
+            Ok(r) if r.code == 407 => vec![("本机代理认证失败".into(), "请检查入口账号".into())],
+            Ok(r) => vec![("IPPure 暂不可用".into(), format!("HTTP {}", r.code))],
+            Err(_) => vec![("无法连接 IPPure".into(), "请检查检测路径或稍后重试".into())],
+        };
+    }
     if cmd == "matrix" {
         let mut all = vec![];
         for chunk in SITES.chunks(5) {
@@ -77,8 +91,11 @@ pub fn query(cmd: &str, port: SocketAddr, mask: bool) -> Rows {
             ]
         })
     } else if cmd == "geo" {
-        let sys = SocketAddr::from(([127, 0, 0, 1], 0));
-        if port.port() == 0 {
+        let sys = Route {
+            addr: ([127, 0, 0, 1], 0).into(),
+            credential: None,
+        };
+        if port.addr.port() == 0 {
             return geo(sys, mask, "系统网络");
         }
         std::thread::scope(|scope| {
@@ -141,7 +158,10 @@ fn loopback_only() {
         ping(
             "local",
             "http://probe.invalid/",
-            ([127, 0, 0, 1], port).into()
+            Route {
+                addr: ([127, 0, 0, 1], port).into(),
+                credential: None
+            }
         )
         .1
         .contains("200")
@@ -156,7 +176,6 @@ fn loopback_only() {
 }
 
 use std::{
-    net::SocketAddr,
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicU64, Ordering},
@@ -166,7 +185,7 @@ use std::{
 
 pub fn speed(
     site: (&str, &str),
-    endpoint: SocketAddr,
+    endpoint: Route<'_>,
     cancel: Arc<AtomicBool>,
     mut notify: impl FnMut(Rows),
 ) -> Rows {
@@ -261,7 +280,7 @@ pub fn speed(
     }
     result
 }
-fn geo(endpoint: SocketAddr, mask: bool, label: &str) -> Rows {
+fn geo(endpoint: Route<'_>, mask: bool, label: &str) -> Rows {
     for url in ["https://ipwho.is/", "https://api.ip.sb/geoip"] {
         if let Some(v) = json(url, endpoint)
             && v["ip"]
@@ -324,7 +343,10 @@ fn parallel_stream_and_cancel() {
         let mut ticks = 0;
         let rows = speed(
             ("test", "http://speed.invalid/"),
-            addr,
+            Route {
+                addr,
+                credential: None,
+            },
             cancel.clone(),
             |_| {
                 ticks += 1;
@@ -342,4 +364,127 @@ fn parallel_stream_and_cancel() {
         }
         server.join().unwrap();
     }
+}
+
+fn risk_rows(bytes: &[u8], mask: bool) -> Option<Rows> {
+    let v: Value = serde_json::from_slice(bytes).ok()?;
+    let ip = v["ip"].as_str()?.parse::<std::net::IpAddr>().ok()?;
+    let score = v["fraudScore"].as_u64().filter(|s| *s <= 100)?;
+    let field = |key: &str| {
+        v[key]
+            .as_str()
+            .filter(|x| !x.is_empty() && !x.contains(char::is_control))
+            .unwrap_or("未知")
+            .chars()
+            .take(50)
+            .collect::<String>()
+    };
+    let flag = |key: &str| match v[key].as_bool() {
+        Some(true) => "是",
+        Some(false) => "否",
+        None => "未知",
+    };
+    let mut rows = vec![
+        ("IPPure 风险分 · 越低越好".into(), format!("{score} / 100")),
+        ("住宅 IP".into(), flag("isResidential").into()),
+        ("广播 IP".into(), flag("isBroadcast").into()),
+        (
+            "出口 IP".into(),
+            if mask {
+                "••••••".into()
+            } else {
+                ip.to_string()
+            },
+        ),
+    ];
+    if !mask {
+        rows.push(("国家或地区".into(), field("country")));
+        if let Some(asn) = v["asn"].as_u64() {
+            rows.push((format!("AS{asn}"), field("asOrganization")));
+        }
+    }
+    Some(rows)
+}
+#[test]
+fn risk_validates_and_masks() {
+    let b=br#"{"ip":"2001:db8::1","fraudScore":0,"isResidential":false,"asn":64512,"asOrganization":"testnet"}"#;
+    let x = risk_rows(b, true).unwrap();
+    assert_eq!(x[0].1, "0 / 100");
+    assert_eq!(x[1].1, "否");
+    assert_eq!(x[2].1, "未知");
+    assert!(!format!("{x:?}").contains("db8"));
+    assert_eq!(x.len(), 4);
+    assert_eq!(risk_rows(b, false).unwrap()[3].1, "2001:db8::1");
+    for input in [
+        r#"{"ip":"::1"}"#,
+        r#"{"ip":"::1","fraudScore":101}"#,
+        r#"{"ip":"bad","fraudScore":0}"#,
+    ] {
+        assert!(risk_rows(input.as_bytes(), false).is_none());
+    }
+}
+
+#[test]
+fn authenticated_diagnostics_no_origin_credentials() {
+    use std::io::{BufRead, BufReader, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let key = Arc::<str>::from("demo:a:b");
+    let weak = Arc::downgrade(&key);
+    let route = Route {
+        addr: listener.local_addr().unwrap(),
+        credential: Some(&weak),
+    };
+    let worker = std::thread::spawn(move || {
+        listener.set_nonblocking(true).unwrap();
+        let start = Instant::now();
+        let mut requests = 0;
+        while requests < 19 && start.elapsed() < Duration::from_secs(15) {
+            let Ok((mut c, _)) = listener.accept() else {
+                std::thread::sleep(Duration::from_millis(10));
+                continue;
+            };
+            c.set_nonblocking(false).unwrap();
+            c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut ok = false;
+            let mut tunnel = false;
+            for line in BufReader::new(&c).lines() {
+                let line = line.unwrap();
+                if line.is_empty() {
+                    break;
+                }
+                assert!(!line.to_ascii_lowercase().starts_with("authorization:"));
+                tunnel |= line.starts_with("CONNECT ");
+                ok |= line.eq_ignore_ascii_case("Proxy-Authorization: Basic ZGVtbzphOmI=");
+            }
+            assert!(ok);
+            if tunnel {
+                c.write_all(
+                    b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .unwrap();
+            } else {
+                c.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\ntest",
+                )
+                .unwrap();
+            }
+            requests += 1;
+        }
+        requests
+    });
+    assert_eq!(query("matrix", route, true).len(), 10);
+    query("dns:example.invalid", route, true);
+    geo(route, true, "local");
+    query("risk", route, true);
+    let rows = speed(
+        ("test", "http://probe.invalid/"),
+        route,
+        Arc::new(AtomicBool::new(false)),
+        |_| {},
+    );
+    assert_eq!(worker.join().unwrap(), 19);
+    assert!(
+        rows[0].1.ends_with(" · 16 B"),
+        "four authenticated readers must each receive four bytes"
+    );
 }

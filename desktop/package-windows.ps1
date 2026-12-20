@@ -5,7 +5,7 @@ param(
   [string]$Compiler="$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
 )
 $ErrorActionPreference="Stop"
-$version="0.7.2"
+$version="0.7.3"
 $base="Kazenlo-Rust-$version-windows-x64"
 $bin=Join-Path $Out $base
 if(Test-Path -LiteralPath $bin){throw 'Use a fresh staging directory'}

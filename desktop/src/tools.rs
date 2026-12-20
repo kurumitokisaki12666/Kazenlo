@@ -266,8 +266,10 @@ impl App {
                 if self.measuring {
                     items.push(Item::new("网络检测进行中", "取消").act("cancel-measure", false));
                 }
-                for (k, v) in &self.results {
-                    items.push(Item::new(k, v));
+                if !self.risk_task {
+                    for (k, v) in &self.results {
+                        items.push(Item::new(k, v));
+                    }
                 }
                 items.push(
                     Item::new("网站连通性 · 10 个站点", "开始检测").act("measure:matrix", false),
@@ -304,10 +306,30 @@ impl App {
                 .into()
             }
             "purity" => {
+                items.push(
+                    Item::new(
+                        "IPPure · 轻量检测",
+                        if self.measuring {
+                            "检测中…"
+                        } else {
+                            "开始检测"
+                        },
+                    )
+                    .act("measure:risk", false),
+                );
+                if self.measuring {
+                    items.push(Item::new("正在检测", "取消").act("cancel-measure", false));
+                }
+                if self.risk_task && !self.results.is_empty() {
+                    for (k, v) in &self.results {
+                        items.push(Item::new(k, v));
+                    }
+                    items.push(Item::new("清除本次结果", "清除").act("ext:clear-risk", false));
+                }
                 if self.core.is_some() {
                     items.push(
                         Item::new(
-                            "检测路径 · 仅此窗口",
+                            "检测路径 · 点击切换",
                             if self.purity_system {
                                 "系统网络"
                             } else {
@@ -317,13 +339,29 @@ impl App {
                         .act("ext:compare", false),
                     );
                 }
-                for (i, (name, _)) in SITES.iter().enumerate() {
-                    items.push(Item::new(*name, "内置检测").act(format!("ext:site:{i}"), false));
+                items.push(
+                    Item::new(
+                        "完整检测网页 · 额外占用内存",
+                        if self.show_sites {
+                            "收起"
+                        } else {
+                            "展开 6 站"
+                        },
+                    )
+                    .act("ext:sites", false),
+                );
+                if self.show_sites {
+                    for (i, (name, _)) in SITES.iter().enumerate() {
+                        items.push(
+                            Item::new(*name, "完整网页 · 高内存")
+                                .act(format!("ext:site:{i}"), false),
+                        );
+                    }
                 }
                 if self.core.is_some() && !self.purity_system {
-                    "内置检测 · 使用本机代理 · 站点可见出口 IP"
+                    "检测 · 使用本机代理 · 站点可见出口 IP"
                 } else {
-                    "内置检测 · 使用系统网络 · 站点可见出口 IP"
+                    "检测 · 使用系统网络 · 站点可见出口 IP"
                 }
                 .into()
             }
@@ -452,9 +490,12 @@ impl App {
                     .map_err(|_| "无法复制")?;
                 self.notice = "已复制".into();
             }
+            "sites" => self.show_sites = !self.show_sites,
+            "clear-risk" => self.cancel_measure(),
             "compare" => {
+                self.cancel_measure();
                 self.purity_system = !self.purity_system;
-                self.notice = "下次打开检测窗口生效，系统网络仍可能经过已有代理或 TUN".into();
+                self.notice = "下次检测生效，系统网络仍可能经过已有代理或 TUN".into();
             }
             "advanced" => {
                 let p = crate::prefs::Prefs::read(&self.dir)?;
@@ -537,6 +578,10 @@ impl App {
                             .as_ref()
                             .filter(|_| !self.purity_system)
                             .map(|c| c.http_addr()),
+                        self.core
+                            .as_ref()
+                            .filter(|_| !self.purity_system)
+                            .and_then(|c| c.credential.as_ref().map(Arc::downgrade)),
                     )?;
                 } else if let Some(raw) = cmd.strip_prefix("native:") {
                     if self.core.is_some() || self.fetching {

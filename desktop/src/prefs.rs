@@ -50,6 +50,8 @@ impl Prefs {
                 k.as_str(),
                 Some(
                     "mode"
+                        | "prepend-rules"
+                        | "tun"
                         | "rules"
                         | "ipv6"
                         | "log-level"
@@ -65,6 +67,30 @@ impl Prefs {
                 return Err("覆盖项不支持该字段，请检查说明".into());
             }
         }
+        if let Some(tun) = v.override_yaml.get("tun")
+            && (!tun.is_mapping() || tun.get("enable").is_some())
+        {
+            return Err("TUN 覆写必须为映射，开关请在概览中手动操作".into());
+        }
+        if let Some(front) = v.override_yaml.get("prepend-rules") {
+            let lines = front.as_sequence().ok_or("前置规则必须为列表")?;
+            for entry in lines {
+                let line = entry.as_str().ok_or("前置规则必须是文本")?;
+                let mut parts = line.split(',').map(str::trim);
+                if matches!(
+                    parts
+                        .next()
+                        .unwrap_or_default()
+                        .to_ascii_uppercase()
+                        .as_str(),
+                    "" | "MATCH" | "FINAL"
+                ) || parts.next().is_none_or(str::is_empty)
+                    || parts.next().is_none_or(str::is_empty)
+                {
+                    return Err("前置规则必须有匹配条件和动作，不能使用兜底规则".into());
+                }
+            }
+        }
         Ok(v)
     }
     pub fn save(&self, dir: &Path) -> Result<()> {
@@ -75,8 +101,32 @@ impl Prefs {
             .map_err(|_| "高级设置保存失败".into())
     }
     pub fn apply(&self, root: &mut Mapping) -> Result<()> {
+        fn merge(base: &mut Value, patch: &Value) {
+            if let (Some(dst), Some(src)) = (base.as_mapping_mut(), patch.as_mapping()) {
+                for (k, v) in src {
+                    merge(dst.entry(k.clone()).or_insert(Value::Null), v);
+                }
+            } else {
+                base.clone_from(patch)
+            }
+        }
         for (k, v) in &self.override_yaml {
-            root.insert(k.clone(), v.clone());
+            if k.as_str() != Some("prepend-rules") {
+                merge(root.entry(k.clone()).or_insert(Value::Null), v);
+            }
+        }
+        if let Some(front) = self
+            .override_yaml
+            .get("prepend-rules")
+            .and_then(Value::as_sequence)
+            && !front.is_empty()
+        {
+            let rules = root
+                .entry("rules".into())
+                .or_insert(Value::Sequence(vec![]))
+                .as_sequence_mut()
+                .ok_or("原配置规则不是列表")?;
+            rules.splice(0..0, front.iter().cloned());
         }
         if self.allow_lan {
             let valid = root
@@ -106,4 +156,27 @@ fn defaults_and_validation() {
     let p =
         Prefs::parse(b"allow_lan: true\noverride_yaml: {authentication: ['sample:demo']}").unwrap();
     assert!(p.apply(&mut Mapping::new()).is_ok());
+}
+
+#[test]
+fn override_preserves_nested_and_prepends() {
+    let mut root: Mapping = serde_yaml::from_str(
+        "dns: {enable: true, nameserver-policy: {a: one}}\nrules: ['MATCH,DIRECT']",
+    )
+    .unwrap();
+    let p=Prefs::parse(b"override_yaml:\n  prepend-rules: ['DOMAIN,test.invalid,REJECT']\n  dns: {nameserver-policy: {b: two}}\n  rules: ['MATCH,REJECT']").unwrap();
+    p.apply(&mut root).unwrap();
+    assert_eq!(root["dns"]["enable"], true);
+    assert_eq!(root["dns"]["nameserver-policy"]["a"], "one");
+    assert_eq!(root["dns"]["nameserver-policy"]["b"], "two");
+    assert_eq!(root["rules"][0], "DOMAIN,test.invalid,REJECT");
+    assert_eq!(root["rules"][1], "MATCH,REJECT");
+    assert!(!root.contains_key("prepend-rules"));
+    for raw in [
+        "tun: {enable: true}",
+        "prepend-rules: ['MATCH,DIRECT']",
+        "prepend-rules: abc",
+    ] {
+        assert!(Prefs::parse(format!("override_yaml:\n  {raw}").as_bytes()).is_err());
+    }
 }

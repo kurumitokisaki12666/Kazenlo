@@ -67,7 +67,7 @@ fn get_with_ua(
     redirects: bool,
     limit: usize,
     require_https: bool,
-    probe:Option<(std::net::SocketAddr,bool)>,
+    probe:Option<(Route, bool)>,
     mut progress:Option<&mut dyn FnMut(usize)->bool>,
 ) -> io::Result<Response> {
     let parsed = Url::parse(raw_url.trim())
@@ -90,7 +90,7 @@ fn get_with_ua(
         resource.push_str(q);
     }
 
-    let proxy=probe.filter(|(addr,_)|addr.port()!=0).map(|(addr,_)|wide(&addr.to_string()));
+    let proxy=probe.filter(|(r,_)|r.addr.port()!=0).map(|(r,_)|wide(&r.addr.to_string()));
     let session = Handle::new(unsafe {
         WinHttpOpen(
             wide(user_agent).as_ptr(),
@@ -137,6 +137,17 @@ fn get_with_ua(
             WINHTTP_OPTION_REDIRECT_POLICY_NEVER
         },
     )?;
+    if let Some((Route{addr, credential: Some(value)}, _)) = probe {
+        let value=value.upgrade().ok_or_else(||io::Error::other("代理认证已失效"))?;
+        if addr.port()==0 || !addr.ip().is_loopback() || value.contains('\0') {
+            return Err(io::Error::other("代理认证仅限本机入口"));
+        }
+        let (user, password)=value.split_once(':').filter(|(u,p)| !u.is_empty() && !p.is_empty())
+            .ok_or_else(||io::Error::other("入口认证格式无效"))?;
+        // Proxy target only. Never add Authorization or forward a secret to an origin.
+        win_ok(unsafe { WinHttpSetCredentials(request.0, WINHTTP_AUTH_TARGET_PROXY,
+            WINHTTP_AUTH_SCHEME_BASIC, wide(user).as_ptr(), wide(password).as_ptr(), null_mut()) })?;
+    }
     win_ok(unsafe { WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) })?;
     win_ok(unsafe { WinHttpReceiveResponse(request.0, null_mut()) })?;
     let mut code = 0u32;
@@ -201,11 +212,47 @@ fn get_with_ua(
 }
 #[allow(dead_code)]
 pub fn measure(url:&str,port:u16,limit:usize,count_only:bool)->io::Result<Response>{
-    get_with_ua(url,"Kazenlo Windows",false,limit,false,Some((std::net::SocketAddr::from(([127,0,0,1],port)),count_only)),None)
+    get_with_ua(url,"Kazenlo Windows",false,limit,false,Some((Route{addr:([127,0,0,1],port).into(),credential:None},count_only)),None)
 }
 
+#[derive(Clone,Copy)]
+pub struct Route<'a>{
+    pub addr:std::net::SocketAddr,
+    pub credential:Option<&'a std::sync::Weak<str>>,
+}
 #[allow(dead_code)]
-pub fn probe(url:&str,endpoint:std::net::SocketAddr,limit:usize,progress:Option<&mut dyn FnMut(usize)->bool>)->io::Result<Response>{
-    if !endpoint.ip().is_loopback(){return Err(io::Error::other("需要本机入口"))}
+pub fn probe(url:&str,endpoint:Route,limit:usize,progress:Option<&mut dyn FnMut(usize)->bool>)->io::Result<Response>{
+    if !endpoint.addr.ip().is_loopback(){return Err(io::Error::other("需要本机入口"))}
     get_with_ua(url,"Kazenlo Windows",false,limit,false,Some((endpoint,progress.is_some())),progress)
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+    use std::io::{Read,Write};
+    #[test]
+    fn proxy_only_authentication() {
+        let key=std::sync::Arc::<str>::from("demo:a:b");
+        let weak=std::sync::Arc::downgrade(&key);
+        for secure in [false,true] {
+            let l=std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr=l.local_addr().unwrap();
+            let t=std::thread::spawn(move ||{
+                let (mut c,_)=l.accept().unwrap();
+                let mut b=[0;4096];
+                let n=c.read(&mut b).unwrap();
+                let req=String::from_utf8_lossy(&b[..n]);
+                let _=c.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                assert_eq!(secure, req.starts_with("CONNECT "));
+                assert!(!req.to_ascii_lowercase().contains("\r\nauthorization:"));
+                assert!(req.lines().any(|x|x.eq_ignore_ascii_case("Proxy-Authorization: Basic ZGVtbzphOmI=")));
+            });
+            let _=probe(if secure{"https://probe.invalid/"}else{"http://probe.invalid/"},Route{addr,credential:Some(&weak)},0,None);
+            t.join().unwrap();
+        }
+        drop(key);
+        for addr in ["127.0.0.1:1","127.0.0.1:0","192.0.2.1:1"] {
+            assert!(probe("https://probe.invalid/",Route{addr:addr.parse().unwrap(),credential:Some(&weak)},0,None).is_err());
+        }
+    }
 }

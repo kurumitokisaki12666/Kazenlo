@@ -154,6 +154,8 @@ struct App {
     cancel: Arc<AtomicBool>,
     rule_filter: u8,
     purity_system: bool,
+    risk_task: bool,
+    show_sites: bool,
     rules: Vec<Item>,
     connections: Vec<Item>,
     count: usize,
@@ -381,7 +383,7 @@ impl App {
                 title = "工具与诊断".into();
                 for (name, action, note) in [
                     ("流量统计", "stats", "策略与 24 小时"),
-                    ("IP 纯度", "purity", "6 个检测站点"),
+                    ("IP 纯度", "purity", "轻量评分 · 6 个网页"),
                     ("HTTP 重写", "rewrite", "管理规则"),
                     ("网络测速与诊断", "network", "带宽 · 网站 · IP · DNS"),
                     ("从 Flutter 版导入当前订阅", "migrate", "重新拉取"),
@@ -556,6 +558,23 @@ impl App {
                         .act("manual-core", false),
                 );
                 rows.push(Item::new("测速地址", &self.probe));
+                for (name, url) in [
+                    ("Google · 默认", "http://www.gstatic.com/generate_204"),
+                    ("Cloudflare", "https://cp.cloudflare.com/generate_204"),
+                    ("小米", "http://connect.rom.miui.com/generate_204"),
+                ] {
+                    rows.push(
+                        Item::new(
+                            format!("测速预设 · {name}"),
+                            if self.probe == url {
+                                "当前"
+                            } else {
+                                "使用"
+                            },
+                        )
+                        .act(format!("probe:{url}"), self.probe == url),
+                    );
+                }
             }
             _ => {}
         }
@@ -747,7 +766,17 @@ impl App {
                     let Some(name) = q.lock().ok().and_then(|mut it| it.next()) else {
                         break;
                     };
-                    let time = ctl.delay(&name, &url, timeout);
+                    let target = if name.eq_ignore_ascii_case("DIRECT")
+                        && matches!(
+                            url.as_str(),
+                            "http://www.gstatic.com/generate_204"
+                                | "https://cp.cloudflare.com/generate_204"
+                        ) {
+                        "http://connect.rom.miui.com/generate_204"
+                    } else {
+                        &url
+                    };
+                    let time = ctl.delay(&name, target, timeout);
                     if s.send(Event::Delay(serial, name, time)).is_err() {
                         break;
                     }
@@ -1095,6 +1124,12 @@ impl App {
         .map_err(|_| "保存设置失败".into())
     }
     fn command(&mut self, s: &str) -> Result<()> {
+        if self.tool_view == "purity" && (s == "tool" || s.starts_with("page:")) {
+            self.show_sites = false;
+            if self.risk_task {
+                self.cancel_measure();
+            }
+        }
         if s == "cancel-measure" {
             self.cancel_measure();
             self.results = vec![("检测".into(), "已取消".into())];
@@ -1102,9 +1137,7 @@ impl App {
             if self.measuring {
                 return Err("已有检测进行中".into());
             }
-            if self.core.as_ref().is_some_and(|c| c.authenticated) {
-                return Err("此入口要求认证，请使用 IP 纯度窗口交互认证".into());
-            }
+
             if task == "gemini" && self.core.is_none() {
                 return Err("双路径检测需要先启动内核".into());
             }
@@ -1122,11 +1155,16 @@ impl App {
             } else {
                 task.to_owned()
             };
-            let endpoint = self
-                .core
-                .as_ref()
+            let risk = task == "risk";
+            let route = self.core.as_ref().filter(|_| !risk || !self.purity_system);
+            let addr = route
                 .map(|c| c.http_addr())
                 .unwrap_or_else(|| ([127, 0, 0, 1], 0).into());
+            let credential = route.and_then(|c| c.credential.as_ref().map(Arc::downgrade));
+            if route.is_some_and(|c| c.authenticated) && credential.is_none() {
+                return Err("入口认证不可用".into());
+            }
+            self.risk_task = risk;
             self.cancel_measure();
             self.measure_cancel = Arc::new(AtomicBool::new(false));
             let (id, mask, send, cancel) = (
@@ -1138,6 +1176,10 @@ impl App {
             self.results.clear();
             self.measuring = true;
             thread::spawn(move || {
+                let endpoint = crate::http::Route {
+                    addr,
+                    credential: credential.as_ref(),
+                };
                 let result = if let Some(site) = task
                     .strip_prefix("speed:")
                     .and_then(|i| i.parse::<usize>().ok())
@@ -1548,6 +1590,8 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
         cancel: Arc::default(),
         rule_filter: 0,
         purity_system: false,
+        risk_task: false,
+        show_sites: false,
         rules: vec![],
         connections: vec![],
         count: 0,
@@ -1586,7 +1630,7 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                 }
                 app.measuring = !done;
                 app.results = rows;
-                if app.page != 6 || app.tool_view != "network" {
+                if app.page != 6 || !matches!(app.tool_view.as_str(), "network" | "purity") {
                     continue;
                 }
                 Ok(())
