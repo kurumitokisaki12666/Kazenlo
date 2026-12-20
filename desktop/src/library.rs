@@ -416,3 +416,49 @@ fn raw_file_roundtrip_and_rollback() {
     assert_eq!(legacy(&file).unwrap().as_bytes(), sample.as_bytes());
     fs::remove_file(file).unwrap();
 }
+
+// Separate from the active profile. Storing an unfinished draft never causes a reload.
+pub fn draft(dir: &Path, save: Option<(&str, &str)>) -> Result<(&'static str, String)> {
+    let path = dir.join("editor.draft");
+    if let Some((kind, raw)) = save {
+        if !matches!(kind, "yaml" | "toml") || raw.len() > LIMIT {
+            return Err("仅支持 8 MiB 以内的 YAML 或 TOML 草稿".into());
+        }
+        let tmp = dir.join("draft.pending");
+        let content = crypt(format!("{kind}\n{raw}").as_bytes(), true)?;
+        fs::write(&tmp, content)
+            .and_then(|_| fs::rename(&tmp, &path))
+            .map_err(|_| "草稿写入失败，旧版仍保留")?;
+    }
+    let bytes = fs::read(path).map_err(|_| "没有已保存的草稿")?;
+    let text = String::from_utf8(crypt(&bytes, false)?).map_err(|_| "草稿编码损坏")?;
+    let (kind, raw) = text.split_once('\n').ok_or("草稿格式错误")?;
+    let kind = match kind {
+        "yaml" => "yaml",
+        "toml" => "toml",
+        _ => return Err("未知草稿类型".into()),
+    };
+    Ok((kind, raw.into()))
+}
+#[test]
+fn unfinished_draft_roundtrip() {
+    let dir = new_path(&std::env::temp_dir()).unwrap();
+    fs::create_dir(&dir).unwrap();
+    for data in [
+        ("yaml", "unfinished: ["),
+        ("toml", "\u{feff}# fixture\r\n[[rules"),
+    ] {
+        draft(&dir, Some(data)).unwrap();
+        let (kind, value) = draft(&dir, None).unwrap();
+        assert_eq!((kind, value.as_str()), data);
+        assert!(!dir.join("state.json").exists());
+        assert!(
+            !fs::read(dir.join("editor.draft"))
+                .unwrap()
+                .windows(7)
+                .any(|w| w == b"fixture")
+        );
+    }
+    fs::remove_file(dir.join("editor.draft")).unwrap();
+    fs::remove_dir(dir).unwrap();
+}

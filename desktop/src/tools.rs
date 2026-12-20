@@ -1,7 +1,7 @@
 use super::*;
 use crate::library::{self, Profile};
 
-const SITES: [(&str, &str); 6] = [
+pub(crate) const SITES: [(&str, &str); 6] = [
     ("IPPure · 纯净度", "https://ippure.com/"),
     ("Ping0 · 风险与网络类型", "https://ping0.cc/"),
     ("Scamalytics · 欺诈风险", "https://scamalytics.com/ip"),
@@ -263,26 +263,43 @@ impl App {
                 )
             }
             "network" => {
+                if self.measuring {
+                    items.push(Item::new("网络检测进行中", "取消").act("cancel-measure", false));
+                }
                 for (k, v) in &self.results {
                     items.push(Item::new(k, v));
                 }
                 items.push(
-                    Item::new("网站连通性 · 通过本机代理访问 10 个站点", "开始检测")
-                        .act("measure:matrix", false),
+                    Item::new("网站连通性 · 10 个站点", "开始检测").act("measure:matrix", false),
                 );
                 items.push(
                     Item::new("Gemini 连通性", "系统与代理对比").act("measure:gemini", false),
                 );
-                items.push(Item::new("出口 IP 与归属地", "查询第三方").act("measure:geo", false));
+                items.push(
+                    Item::new(
+                        "出口 IP 与归属地",
+                        if self.core.is_some() {
+                            "代理与系统对照"
+                        } else {
+                            "系统网络"
+                        },
+                    )
+                    .act("measure:geo", false),
+                );
                 for (i, (name, _)) in crate::measure::BAND.iter().enumerate() {
                     items.push(
-                        Item::new(*name, "下载测速").act(format!("measure:speed:{i}"), false),
+                        Item::new(*name, "四路 · 最多约 100 MB")
+                            .act(format!("measure:speed:{i}"), false),
                     );
                 }
                 if self.measuring {
                     "检测中 · 请稍候"
                 } else {
-                    "按需访问第三方 · 下载测速会消耗对应流量"
+                    if self.core.is_some() {
+                        "本机代理 · 出口对照会同时访问系统网络"
+                    } else {
+                        "系统网络 · 内核未运行，检测会使用当前系统出口"
+                    }
                 }
                 .into()
             }
@@ -551,6 +568,9 @@ impl App {
                         engine::configured(&source, &check, &pref)?;
                     }
                     pref.save(&self.dir)?;
+                    if let Some(c) = self.core.as_mut() {
+                        c.prefs.guard = pref.guard;
+                    }
                     self.auto_kernel = pref.auto_kernel;
                     self.close_editor();
                     self.notice = "已保存，运行参数下次启动内核生效".into();
@@ -639,6 +659,13 @@ impl App {
                     self.open_rewrites(cfg)?;
                 } else if let Some(host) = cmd.strip_prefix("diagnose:") {
                     let (port, host) = host.split_once(':').ok_or("请输入端口和目标")?;
+                    let (host, port) = if let Some((h, p)) = host.rsplit_once(':')
+                        && !h.contains(':')
+                    {
+                        (h, p)
+                    } else {
+                        (host, port)
+                    };
                     let port = port
                         .parse::<u16>()
                         .ok()

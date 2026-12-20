@@ -53,12 +53,12 @@ fn wide(text: &str) -> Vec<u16> {
 }
 
 pub fn get(url: &str, redirects: bool, limit: usize) -> io::Result<Response> {
-    get_with_ua(url, "Kazenlo/0.0.2", redirects, limit, true,None)
+    get_with_ua(url, "Kazenlo/0.0.2", redirects, limit, true,None,None)
 }
 
 pub fn fetch_subscription(url: &str, limit: usize) -> io::Result<Response> {
     // Mihomo-compatible User-Agent so subscription endpoints return Clash/Mihomo YAML directly
-    get_with_ua(url, "clash-verge/v2.0.0 Kazenlo/0.0.2", true, limit, false,None)
+    get_with_ua(url, "clash-verge/v2.0.0 Kazenlo/0.0.2", true, limit, false,None,None)
 }
 
 fn get_with_ua(
@@ -67,7 +67,8 @@ fn get_with_ua(
     redirects: bool,
     limit: usize,
     require_https: bool,
-    probe:Option<(u16,bool)>,
+    probe:Option<(std::net::SocketAddr,bool)>,
+    mut progress:Option<&mut dyn FnMut(usize)->bool>,
 ) -> io::Result<Response> {
     let parsed = Url::parse(raw_url.trim())
         .map_err(|e| io::Error::other(format!("无效 URL：{e}")))?;
@@ -89,7 +90,7 @@ fn get_with_ua(
         resource.push_str(q);
     }
 
-    let proxy=probe.map(|(port,_)|wide(&format!("127.0.0.1:{port}")));
+    let proxy=probe.filter(|(addr,_)|addr.port()!=0).map(|(addr,_)|wide(&addr.to_string()));
     let session = Handle::new(unsafe {
         WinHttpOpen(
             wide(user_agent).as_ptr(),
@@ -105,7 +106,11 @@ fn get_with_ua(
             WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3,
         );
     }
-    win_ok(unsafe { WinHttpSetTimeouts(session.0, 8_000, 10_000, 10_000, 25_000) })?;
+    if progress.is_some() {
+        win_ok(unsafe { WinHttpSetTimeouts(session.0, 3000, 4000, 4000, 4000) })?;
+    } else {
+        win_ok(unsafe { WinHttpSetTimeouts(session.0, 8_000, 10_000, 10_000, 25_000) })?;
+    }
     let connection =
         Handle::new(unsafe { WinHttpConnect(session.0, wide(host).as_ptr(), port, 0) })?;
     let flags = if is_https { WINHTTP_FLAG_SECURE } else { 0 };
@@ -184,6 +189,7 @@ fn get_with_ua(
                 break;
             }
             received+=read as usize;
+            if progress.as_mut().is_some_and(|cb|!cb(read as usize)){break}
             if received > limit {
                 return Err(io::Error::other("响应内容超出大小限制。"));
             }
@@ -195,5 +201,11 @@ fn get_with_ua(
 }
 #[allow(dead_code)]
 pub fn measure(url:&str,port:u16,limit:usize,count_only:bool)->io::Result<Response>{
-    get_with_ua(url,"Kazenlo Windows",false,limit,false,Some((port,count_only)))
+    get_with_ua(url,"Kazenlo Windows",false,limit,false,Some((std::net::SocketAddr::from(([127,0,0,1],port)),count_only)),None)
+}
+
+#[allow(dead_code)]
+pub fn probe(url:&str,endpoint:std::net::SocketAddr,limit:usize,progress:Option<&mut dyn FnMut(usize)->bool>)->io::Result<Response>{
+    if !endpoint.ip().is_loopback(){return Err(io::Error::other("需要本机入口"))}
+    get_with_ua(url,"Kazenlo Windows",false,limit,false,Some((endpoint,progress.is_some())),progress)
 }

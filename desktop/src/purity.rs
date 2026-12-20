@@ -1,4 +1,5 @@
 //! One on-demand WebView2 inspector. No system proxy or browser profile writes.
+use std::sync::atomic::AtomicUsize;
 use std::{
     path::PathBuf,
     sync::{
@@ -15,6 +16,49 @@ use windows::{
     },
     core::{HSTRING, Interface, PCWSTR, w},
 };
+static WEB_WS: AtomicUsize = AtomicUsize::new(0);
+pub fn working_set() -> usize {
+    WEB_WS.load(Ordering::Relaxed)
+}
+// Query only this private WebView environment. Never enumerate unrelated Edge sessions.
+fn sample_web(env: &ICoreWebView2Environment8) -> windows::core::Result<()> {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::{ProcessStatus::*, Threading::*},
+    };
+    unsafe {
+        let list = env.GetProcessInfos()?;
+        let mut count = 0;
+        list.Count(&mut count)?;
+        let mut bytes = 0usize;
+        for i in 0..count {
+            let mut pid = 0;
+            if list
+                .GetValueAtIndex(i)
+                .and_then(|info| info.ProcessId(&mut pid))
+                .is_err()
+                || pid <= 0
+            {
+                continue;
+            }
+            let h = OpenProcess(
+                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ,
+                0,
+                pid as u32,
+            );
+            if h.is_null() {
+                continue;
+            }
+            let mut info = PROCESS_MEMORY_COUNTERS::default();
+            if K32GetProcessMemoryInfo(h, &mut info, std::mem::size_of_val(&info) as u32) != 0 {
+                bytes = bytes.saturating_add(info.WorkingSetSize)
+            }
+            CloseHandle(h);
+        }
+        WEB_WS.store(bytes, Ordering::Relaxed);
+        Ok(())
+    }
+}
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 pub fn open(
@@ -49,6 +93,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         if msg == WM_SIZE {
             ACTIVE.with(|v| {
                 if let Some(c) = v.borrow().clone() {
+                    let hidden = wp.0 == SIZE_MINIMIZED as usize;
+                    let _ = c.SetIsVisible(!hidden);
+                    if let Ok(page) = c.CoreWebView2().and_then(|v| v.cast::<ICoreWebView2_19>()) {
+                        let _ = page.SetMemoryUsageTargetLevel(if hidden {
+                            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+                        } else {
+                            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+                        });
+                    }
                     let mut r = RECT::default();
                     if GetClientRect(hwnd, &mut r).is_ok() {
                         let _ = c.SetBounds(r);
@@ -67,6 +120,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         }
                         2 => {
                             let _ = web.Reload();
+                        }
+                        10..=15 => {
+                            if let Some((_, url)) = crate::app::tools::SITES.get(wp.0 - 10) {
+                                let _ = web.Navigate(&HSTRING::from(*url));
+                            }
                         }
                         _ => {}
                     }
@@ -132,6 +190,11 @@ fn show(
         let menu = CreateMenu()?;
         AppendMenuW(menu, MF_STRING, 1, w!("后退"))?;
         AppendMenuW(menu, MF_STRING, 2, w!("重新检测"))?;
+        let sites = CreatePopupMenu()?;
+        for (i, (title, _)) in crate::app::tools::SITES.iter().enumerate() {
+            AppendMenuW(sites, MF_STRING, 10 + i, &HSTRING::from(*title))?;
+        }
+        AppendMenuW(menu, MF_POPUP, sites.0 as usize, w!("检测站点"))?;
         SetMenu(hwnd, Some(menu))?;
         let opt = CoreWebView2EnvironmentOptions::default();
         let mut args = String::from(
@@ -164,6 +227,7 @@ fn show(
         let (e, v) = rx.recv()?;
         e?;
         let env = v.ok_or("environment")?;
+        let monitor = env.cast::<ICoreWebView2Environment8>()?;
         let (tx, rx) = mpsc::channel();
         CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
             Box::new(move |h| {
@@ -240,11 +304,17 @@ fn show(
         ACTIVE.with(|v| v.replace(Some(ctl.clone())));
         let _ = ShowWindow(hwnd, SW_SHOW);
         let mut msg = MSG::default();
+        SetTimer(Some(hwnd), 73, 1000, None);
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if msg.message == WM_TIMER && msg.hwnd == hwnd && msg.wParam.0 == 73 {
+                let _ = sample_web(&monitor);
+                continue;
+            }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
         ACTIVE.with(|v| v.replace(None));
+        WEB_WS.store(0, Ordering::Relaxed);
         ctl.Close()?;
         Ok(())
     }

@@ -1,7 +1,7 @@
 #[path = "profiles.rs"]
 mod profiles;
 #[path = "tools.rs"]
-mod tools;
+pub(crate) mod tools;
 use crate::{
     controller::Result,
     engine::{self, Engine},
@@ -58,7 +58,7 @@ fn model(items: Vec<Item>) -> ModelRc<Entry> {
 
 pub enum Event {
     Action(String),
-    Measured(u32, Vec<(String, String)>),
+    Measured(u64, bool, Vec<(String, String)>),
     Open(PathBuf),
     Workspace(PathBuf, bool),
     Export(PathBuf, bool),
@@ -112,7 +112,10 @@ struct App {
     profiles: Vec<crate::library::Summary>,
     retry: HashMap<PathBuf, u64>,
     apply_next: bool,
+    expand_logs: bool,
     log_source: usize,
+    measure_id: u64,
+    measure_cancel: Arc<AtomicBool>,
     measuring: bool,
     results: Vec<(String, String)>,
     tool_view: String,
@@ -175,7 +178,7 @@ impl App {
             stamp % 60,
             s.into()
         ));
-        self.history.truncate(150);
+        self.history.truncate(1500);
     }
     fn profile_name(&self) -> String {
         if let Some(v) = self
@@ -334,14 +337,17 @@ impl App {
                 } else {
                     "内核已停止".into()
                 };
-                return (title, button, std::mem::take(&mut self.connections));
+                return (title, button, self.connections.clone());
             }
             5 => {
                 title = format!(
-                    "{} · UTC · 最近 150 条",
+                    "{} · UTC · 最近 1500 条",
                     ["全部来源", "客户端", "stdout", "stderr"][self.log_source]
                 );
                 button = "清空".into();
+                if self.expand_logs {
+                    title.push_str(" · 已展开");
+                }
                 let mut prior = None;
                 let mut repeats = 0;
                 for s in self
@@ -352,12 +358,14 @@ impl App {
                     .filter(|s| self.in_log(s))
                 {
                     let label = s.get(11..).unwrap_or(s);
-                    if prior == Some(label)
+                    if !self.expand_logs
+                        && prior == Some(label)
                         && label.starts_with("stderr ·")
                         && let Some(last) = rows.last_mut()
                     {
                         repeats += 1;
-                        last.1 = format!("连续 {repeats} 条");
+                        last.1 = format!("连续 {repeats} 条 · 展开");
+                        last.3 = "expand-log".into();
                         continue;
                     }
                     prior = Some(label);
@@ -455,7 +463,7 @@ impl App {
                 );
                 rows.push(
                     Item::new(
-                        "隐藏连接目标与标题栏配置名",
+                        "隐藏连接目标、订阅名称和查询 IP",
                         if self.mask_hosts {
                             "已开启"
                         } else {
@@ -697,6 +705,12 @@ impl App {
         }
         Ok(())
     }
+    fn cancel_measure(&mut self) {
+        self.measure_cancel.store(true, Ordering::Release);
+        self.measure_id += 1;
+        self.measuring = false;
+        self.results.clear()
+    }
     fn clear_test(&mut self) {
         self.serial += 1;
         self.cancel.store(true, Ordering::Release);
@@ -708,6 +722,7 @@ impl App {
     fn test_targets(&mut self, targets: Vec<String>) -> Result<()> {
         let ctl = self.core.as_ref().ok_or("请先启动内核")?.ctl.clone();
         let probe = self.probe.clone();
+        let timeout = crate::prefs::Prefs::read(&self.dir)?.delay_timeout_ms;
         if targets.is_empty() {
             return Err("当前配置没有可测速的策略组".into());
         }
@@ -726,12 +741,6 @@ impl App {
                 queue.clone(),
                 self.cancel.clone(),
             );
-            let timeout = self
-                .core
-                .as_ref()
-                .ok_or("内核已停止")?
-                .prefs
-                .delay_timeout_ms;
             let url = probe.clone();
             thread::spawn(move || {
                 while !cancel.load(Ordering::Acquire) {
@@ -767,7 +776,7 @@ impl App {
         if self.core.as_mut().is_some_and(|c| c.alive()) {
             return result;
         }
-        self.results.clear();
+        self.cancel_measure();
         self.core = None;
         self.book = crate::history::Book::open(&self.dir).ok();
         self.groups = Json::Null;
@@ -784,6 +793,7 @@ impl App {
         result
     }
     fn start(&mut self) -> Result<()> {
+        self.cancel_measure();
         let raw = self.native_source()?;
         let c = Engine::start(&self.dir, &self.read_profile()?, raw.as_deref())?;
         self.mode = text(&c.ctl.get("/configs")?["mode"]).into();
@@ -823,13 +833,26 @@ impl App {
             0
         };
         let ui = sample(unsafe { GetCurrentProcess() }, trim)?;
-        let total = core + ui;
+        let web = crate::purity::working_set();
+        let total = core + ui + web;
         let _ = self.view.upgrade_in_event_loop(move |w| {
             let mib = |v: usize| format!("{:.1} MiB", v as f64 / 1048576.);
             w.set_mem_core(mib(core).into());
             w.set_mem_ui(mib(ui).into());
+            w.set_mem_web(if web > 0 {
+                mib(web).into()
+            } else {
+                Default::default()
+            });
+            w.set_web_fraction(web as f32 / total.max(1) as f32);
             let tenth = |n: usize| (n as f64 * 10. / 1048576.).round() as u64;
-            w.set_mem_total(format!("{:.1} MiB", (tenth(core) + tenth(ui)) as f64 / 10.).into());
+            w.set_mem_total(
+                format!(
+                    "{:.1} MiB",
+                    (tenth(core) + tenth(ui) + tenth(web)) as f64 / 10.
+                )
+                .into(),
+            );
             w.set_fraction(core as f32 / total.max(1) as f32);
         });
         Ok(())
@@ -1072,13 +1095,18 @@ impl App {
         .map_err(|_| "保存设置失败".into())
     }
     fn command(&mut self, s: &str) -> Result<()> {
-        if let Some(task) = s.strip_prefix("measure:") {
+        if s == "cancel-measure" {
+            self.cancel_measure();
+            self.results = vec![("检测".into(), "已取消".into())];
+        } else if let Some(task) = s.strip_prefix("measure:") {
             if self.measuring {
                 return Err("已有检测进行中".into());
             }
-            let c = self.core.as_ref().ok_or("请启动内核")?;
-            if c.authenticated {
-                return Err("网络工具暂不支持认证入口".into());
+            if self.core.as_ref().is_some_and(|c| c.authenticated) {
+                return Err("此入口要求认证，请使用 IP 纯度窗口交互认证".into());
+            }
+            if task == "gemini" && self.core.is_none() {
+                return Err("双路径检测需要先启动内核".into());
             }
             let task = if let Some(q) = task.strip_prefix("dns:") {
                 let host = q.trim();
@@ -1094,15 +1122,34 @@ impl App {
             } else {
                 task.to_owned()
             };
-            if c.http_addr().ip() != std::net::Ipv4Addr::LOCALHOST {
-                return Err("检测工具只支持 127.0.0.1 入口".into());
-            }
-            let (port, pid, mask, send) = (c.port, c.pid(), self.mask_hosts, self.send.clone());
+            let endpoint = self
+                .core
+                .as_ref()
+                .map(|c| c.http_addr())
+                .unwrap_or_else(|| ([127, 0, 0, 1], 0).into());
+            self.cancel_measure();
+            self.measure_cancel = Arc::new(AtomicBool::new(false));
+            let (id, mask, send, cancel) = (
+                self.measure_id,
+                self.mask_hosts,
+                self.send.clone(),
+                self.measure_cancel.clone(),
+            );
             self.results.clear();
             self.measuring = true;
             thread::spawn(move || {
-                let result = crate::measure::query(&task, port, mask);
-                let _ = send.send(Event::Measured(pid, result));
+                let result = if let Some(site) = task
+                    .strip_prefix("speed:")
+                    .and_then(|i| i.parse::<usize>().ok())
+                    .and_then(|i| crate::measure::BAND.get(i))
+                {
+                    crate::measure::speed(*site, endpoint, cancel, |rows| {
+                        let _ = send.send(Event::Measured(id, false, rows));
+                    })
+                } else {
+                    crate::measure::query(&task, endpoint, mask)
+                };
+                let _ = send.send(Event::Measured(id, true, result));
             });
         } else if let Some(cmd) = s.strip_prefix("ext:") {
             self.extra(cmd)?;
@@ -1138,6 +1185,7 @@ impl App {
                 .map_err(|_| "复制失败")?;
             self.notice = "已复制本机访问地址".into();
         } else if s == "privacy" {
+            self.cancel_measure();
             self.results.clear();
             self.mask_hosts = !self.mask_hosts;
             self.save()?;
@@ -1208,6 +1256,14 @@ impl App {
                 let v = Ok(notes.join(" · "));
                 let _ = send.send(Event::UpdateInfo(v));
             });
+        } else if s == "expand-log" {
+            self.expand_logs = !self.expand_logs;
+        } else if let Some(v) = s.strip_prefix("stash:") {
+            library::draft(&self.dir, Some(v.split_once(':').ok_or("草稿格式错误")?))?;
+            self.notice = "本机草稿已加密保存 · 未切换配置".into();
+        } else if s == "restore-draft" {
+            let (kind, data) = library::draft(&self.dir, None)?;
+            self.open_editor(kind, data);
         } else if s == "pause" {
             self.paused = if self.paused.is_some() {
                 None
@@ -1223,7 +1279,7 @@ impl App {
                 .unwrap_or(&self.history)
                 .iter()
                 .filter(|s| self.in_log(s) && s.to_lowercase().contains(&self.search))
-                .take(if s == "last-log" { 50 } else { 150 })
+                .take(if s == "last-log" { 50 } else { 1500 })
                 .cloned()
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -1303,6 +1359,9 @@ impl App {
         } else if let Some(target) = s.strip_prefix("one:select:") {
             self.test_targets(vec![target.into()])?;
         } else if let Some(url) = s.strip_prefix("probe:") {
+            if self.pending > 0 {
+                return Err("测速中，请先停止测速".into());
+            }
             let u = url::Url::parse(url.trim()).map_err(|_| "请输入有效的测速 URL")?;
             if !matches!(u.scheme(), "http" | "https")
                 || u.host().is_none()
@@ -1438,7 +1497,10 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
     let mut app = App {
         profiles: crate::library::scan(&dir),
         apply_next: false,
+        expand_logs: false,
         log_source: 0,
+        measure_id: 0,
+        measure_cancel: Arc::new(AtomicBool::new(false)),
         measuring: false,
         results: vec![],
         tool_view: "home".into(),
@@ -1518,14 +1580,14 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                 app.notice.clear();
                 app.command(&s)
             }
-            Ok(Event::Measured(pid, rows)) => {
-                app.measuring = false;
-                if app.core.as_ref().is_some_and(|c| c.pid() == pid) {
-                    app.results = rows;
-                    if app.mask_hosts {
-                        app.results
-                            .retain(|(k, _)| !matches!(k.as_str(), "出口 IP" | "A" | "AAAA"));
-                    }
+            Ok(Event::Measured(id, done, rows)) => {
+                if app.measure_id != id {
+                    continue;
+                }
+                app.measuring = !done;
+                app.results = rows;
+                if app.page != 6 || app.tool_view != "network" {
+                    continue;
                 }
                 Ok(())
             }

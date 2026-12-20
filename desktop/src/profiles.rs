@@ -39,7 +39,11 @@ impl App {
                 Item::new(
                     format!(
                         "{}  ·  {}",
-                        info.title,
+                        if self.mask_hosts {
+                            "••••••"
+                        } else {
+                            &info.title
+                        },
                         id.chars().take(5).collect::<String>()
                     ),
                     format!(
@@ -65,14 +69,24 @@ impl App {
         if let Some(p) = &self.profile
             && !library::managed(p)
         {
-            items.push(Item::new(self.profile_name(), "本地文件").act(String::new(), true));
+            items.push(
+                Item::new(
+                    if self.mask_hosts {
+                        "••••••".into()
+                    } else {
+                        self.profile_name()
+                    },
+                    "本地文件",
+                )
+                .act(String::new(), true),
+            );
         }
         items.push(
             Item::new("本机直连示例 · Mixed 17890", "使用示例")
                 .act("sample", self.profile.is_none()),
         );
         items.push(Item::new("新建 YAML", "打开示例").act("new-yaml", false));
-        items.push(Item::new("新建 TOML", "原文编辑").act("new-toml", false));
+        items.push(Item::new("新建 TOML", "表单与原文").act("new-toml", false));
         items.push(Item::new("导出当前 YAML · 包含凭据", "保存到文件").act("export-config", false));
         items
     }
@@ -311,6 +325,7 @@ impl App {
         Ok(())
     }
     pub(super) fn after_change(&mut self) -> Result<()> {
+        self.cancel_measure();
         self.clear_test();
         self.group.clear();
         self.delays.clear();

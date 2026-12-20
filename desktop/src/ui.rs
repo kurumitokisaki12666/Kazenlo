@@ -144,6 +144,7 @@ export component Desktop inherits Window {
     preferred-width:1120px; preferred-height:740px; min-width:760px; min-height:620px;
     in-out property <int> page:0;
     in property <string> mem-total:"—";
+    in property<string> mem-web; in property<float> web-fraction;
     in property <string> mem-core:"—";
     in property <string> mem-ui:"—";
     in property <float> fraction;
@@ -286,7 +287,7 @@ export component Desktop inherits Window {
         if root.page==0: Panel {
             x:parent.width - root.side;y:root.top;width:root.side;height:root.upper;glass:root.glass;
             private property<length> pad:min(19px,self.width*0.055);
-            private property<length> step:min(34px,(self.height - 108px)/5);
+            private property<int> parts:root.mem-web=="" ? 2 : 3;private property<length> step:min(34px,(self.height - 108px)/(parts+3));
             Label {x:parent.pad;y:9px;height:29px;text:"内存占用";font-weight:600;}
             Action {x:parent.width - 90px;y:7px;width:82px;height:32px;hint:"释放工作集";
                 Sub {text:"释放内存";color:Palette.light ? #095ab7 : #76bcff;horizontal-alignment:center;}
@@ -294,17 +295,18 @@ export component Desktop inherits Window {
             }
             Label {x:parent.pad;y:36px;height:33px;font-size:23px;font-weight:700;text:root.mem-total;}
             Rectangle {x:parent.pad;y:75px;height:6px;width:parent.width - 2*parent.pad;border-radius:3px;background:#469dff;
+                Rectangle{x:parent.width - self.width;width:parent.width*root.web-fraction;border-radius:3px;background:#af8eec;}
                 Rectangle {x:0;width:parent.width*root.fraction;border-radius:3px;background:#27c498;}
             }
-            for name[i] in ["AvenRoute 内核","Kazenlo 界面"]: Rectangle {
+            for name[i] in ["AvenRoute 内核","Kazenlo 界面","IP 检测"]: Rectangle {visible:i<parent.parts;
                 x:parent.pad;y:85px + i*parent.step;width:parent.width - 2*parent.pad;height:parent.step;
-                Rectangle {x:0;y:(parent.height - 8px)/2;width:8px;height:8px;border-radius:4px;background:i==0 ? #27c498 : #469dff;}
+                Rectangle {x:0;y:(parent.height - 8px)/2;width:8px;height:8px;border-radius:4px;background:i==0 ? #27c498 : i==1 ? #469dff : #af8eec;}
                 Sub{x:14px;width:parent.width - 88px;text:name;font-size:root.slim ? 11px : 12px;}
-                Label {width:100%;horizontal-alignment:right;font-size:12px;text:i==0 ? root.mem-core : root.mem-ui;}
+                Label {width:100%;horizontal-alignment:right;font-size:12px;text:i==0 ? root.mem-core : i==1 ? root.mem-ui : root.mem-web;}
             }
-            Rectangle {x:parent.pad;y:90px + 2*parent.step;width:parent.width - 2*parent.pad;height:1px;background:Palette.light ? #26375622 : #ffffff22;}
+            Rectangle {x:parent.pad;y:90px + parent.parts*parent.step;width:parent.width - 2*parent.pad;height:1px;background:Palette.light ? #26375622 : #ffffff22;}
             for name[i] in [root.socks=="" ? "Mixed" : "HTTP",root.socks=="" ? "控制" : "SOCKS5","内核"]: Action {
-                x:parent.pad - 4px;y:95px + (i+2)*parent.step;width:parent.width - 2*parent.pad + 8px;height:parent.step;
+                x:parent.pad - 4px;y:95px + (i+parent.parts)*parent.step;width:parent.width - 2*parent.pad + 8px;height:parent.step;
                 hint:i==2 ? "检查更新" : "复制"+name;enabled:i==2 || root.running;
                 Sub{x:4px;width:49px;font-size:12px;text:name;}
                 Label {x:48px;width:parent.width - 52px;font-size:root.slim ? 11px : 12px;horizontal-alignment:right;
@@ -349,7 +351,8 @@ export component Desktop inherits Window {
         }
         if root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
-            Sub{x:18px;y:10px;width:parent.width - 32px;height:32px;text:root.form-error!="" ? root.form-error : root.kind=="native" ? "原生 TOML · 依次匹配，点击切换方式和动作 · 停止内核后可保存" : root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 保存前请核对规则 · cron 使用 UTC 五段式 · 逐行脚本返回字符串" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "TOML · 原生 SOCKS5 与 HTTP CONNECT 双端口 · 切换前先停止内核" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
+            if root.kind=="yaml" || root.kind=="toml": Button{x:parent.width - 120px;y:7px;width:104px;caption:"保存草稿";enabled:!root.fetching;invoke=>{if root.kind=="toml"{root.form-op("stash",0,"");}else{root.command("stash:yaml:"+root.draft);}}}
+            Sub{x:18px;y:10px;width:parent.width - (root.kind=="yaml" || root.kind=="toml" ? 142px : 32px);height:32px;text:root.form-error!="" ? root.form-error : root.kind=="native" ? "原生 TOML · 依次匹配，点击切换方式和动作 · 停止内核后可保存" : root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 保存前请核对规则 · cron 使用 UTC 五段式 · 逐行脚本返回字符串" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "TOML · 原生 SOCKS5 与 HTTP CONNECT 双端口 · 切换前先停止内核" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
             if root.kind=="rules" && !root.raw-mode: ListView{
                 x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;
                 for line[i] in root.rule-lines: Rectangle {
@@ -412,7 +415,9 @@ export component Desktop inherits Window {
         }
         if root.page!=0 && !root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
-            Sub {x:21px;y:8px;height:48px;width:parent.width - 156px;text:root.subtitle;}
+            Sub {x:21px;y:8px;height:48px;width:parent.width - (root.page==2 || root.page==5 ? 267px : 156px);text:root.subtitle;}
+            if root.page==2:Button{x:parent.width - 234px;y:14px;width:104px;caption:"恢复草稿";enabled:!root.fetching;invoke=>{root.command("restore-draft");}}
+            if root.page==5:Button{x:parent.width - 227px;y:14px;width:98px;caption:"展开 / 折叠";invoke=>{root.command("expand-log");}}
             if root.page==7:Button{x:parent.width - 118px;y:14px;width:98px;caption:"高级设置";invoke=>{root.command("ext:advanced");}}
             if root.tool!="": Button {
                 x:parent.width - 122px;y:14px;width:102px;caption:root.tool;
@@ -430,8 +435,9 @@ export component Desktop inherits Window {
             }
             if root.page==6 && root.network: Rectangle {
                 x:18px;y:60px;height:40px;width:parent.width - 36px;
-                Field {width:parent.width - 120px;x:0;prompt:"查询域名 · Google DNS over HTTPS";value<=>root.input;}
-                Button{x:parent.width - 110px;width:110px;caption:"查询 DNS";enabled:!root.measuring && root.ready && root.input!="";invoke=>{root.command("measure:dns:"+root.input);}}
+                Field {width:parent.width - 211px;x:0;prompt:"输入域名 · DNS 或 TCP 规则";value<=>root.input;}
+                Button{x:parent.width - 203px;width:86px;caption:"测规则";enabled:root.ready && root.input!="";invoke=>{root.command("ext:diagnose:443:"+root.input);}}
+                Button{x:parent.width - 110px;width:110px;caption:"查询 DNS";enabled:!root.measuring && root.input!="";invoke=>{root.command("measure:dns:"+root.input);}}
             }
             if root.page==2: HorizontalLayout {
                 x:18px;y:112px;width:parent.width - 36px;height:36px;spacing:8px;
