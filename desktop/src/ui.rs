@@ -2,7 +2,7 @@ slint::slint! { #[edition = "1.19"]
 import { ListView, TextEdit } from "std-widgets.slint";
 export global Palette { pure callback lens(float,float,float,float,bool,float)->image; in-out property<bool> light; }
 export struct FormRow { key:string, title:string, ty:string, content:string, depth:int, entry:bool, secret:bool, optional:bool, origin:int }
-export struct Entry { flag:image, name:string, note:string, chosen:bool, action:string, }
+export struct Entry { delay:int, flag:image, name:string, note:string, chosen:bool, action:string, }
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("../../assets/app_icon.png");
     tooltip: "Kazenlo";
@@ -201,10 +201,14 @@ export component Desktop inherits Window {
     in property <string> total-up:"0 B";
     in property <string> active-count:"0";
     in property <string> endpoint;
+    out property <float> plot-w:(body.width - root.side - root.gap - 40px)/1px;
+    out property <float> plot-h:(root.upper - 161px)/1px;
+    private property <int> columns:self.width>=1640px ? 4 : self.width>=1290px ? 3 : 2;
     in property <image> chart;
     in property <[Entry]> nodes;
     in property <[Entry]> entries;
     in property <int> groups-len;
+    private property<bool> wide-config: page==2 && self.width>=1250px;
     private property <bool> grid: page==1 && self.width>=960px && entries.length>groups-len;
     in property <string> subtitle;
     in property <string> tool;
@@ -311,8 +315,9 @@ export component Desktop inherits Window {
                 x:parent.pad - 4px;y:95px + (i+parent.parts)*parent.step;width:parent.width - 2*parent.pad + 8px;height:parent.step;
                 hint:i==2 ? "检查更新" : "复制"+name;enabled:i==2 || root.running;
                 Sub{x:4px;width:49px;font-size:12px;text:name;}
-                Label {x:48px;width:parent.width - 52px;font-size:root.slim ? 11px : 12px;horizontal-alignment:right;
-                    text:i==2 ? root.kernel+"  ↻" : root.running ? (i==0 ? root.mixed : root.socks=="" ? root.control : root.socks)+"  ⧉" : "未监听";}
+                Label {x:44px;width:parent.width - 66px;font-size:root.slim ? 11px : 12px;horizontal-alignment:right;
+                    text:i==2 ? root.kernel : root.running ? (i==0 ? root.mixed : root.socks=="" ? root.control : root.socks) : "未监听";}
+                if root.running || i==2: Image{x:parent.width - 18px;width:15px;height:15px;source:i==2 ? @image-url("refresh.svg") : @image-url("copy.svg");}
                 invoke=>{root.command(i==2 ? "check" : i==0 ? "copy-mixed" : root.socks=="" ? "copy-control" : "copy-socks");}
             }
         }
@@ -465,18 +470,26 @@ export component Desktop inherits Window {
                 if root.page==3: Button {x:parent.width - 110px;width:110px;caption:"诊断";enabled:root.ready && root.input!="";invoke=>{root.command("ext:diagnose:"+root.diag-port+":"+root.input);}}
                 if root.page==1: Button {x:parent.width - 110px;width:110px;caption:root.sorted ? "恢复顺序" : "延迟排序";invoke=>{root.command("sort");}}
             }
+            if root.grid: Flickable {
+                x:12px;y:root.list-top;width:parent.width - 24px;height:48px;
+                content-height:48px;content-width:max(self.width,root.groups-len*165px);
+                for g in root.groups-len: Action{
+                    x:g*165px;y:4px;width:157px;height:38px;border-radius:19px;
+                    selected:root.entries[g].chosen;enabled:!root.busy;
+                    hint:root.entries[g].name+" "+root.entries[g].note;
+                    if root.entries[g].flag.width>0: Image {x:10px;width:22px;height:16px;source:root.entries[g].flag;}
+                    Label{x:root.entries[g].flag.width>0 ? 39px : 12px;width:parent.width - self.x - 10px;height:100%;text:root.entries[g].name;font-size:14px;}
+                    invoke=>{root.command(root.entries[g].action);}
+                }
+            }
             if root.grid: ListView {
-                x:8px;y:root.list-top;width:parent.width - 16px;height:parent.height - root.list-top - 12px;
-                for idx[i] in root.groups-len + ceil((root.entries.length - root.groups-len)/2): Rectangle {
-                    height:i<root.groups-len ? 50px : 78px;
-                    if i<root.groups-len: Row {
-                        width:parent.width;name:root.entries[i].name;flag:root.entries[i].flag;note:root.entries[i].note;chosen:root.entries[i].chosen;
-                        enabled:!root.busy;invoke=>{root.command(root.entries[i].action);}
-                    }
-                    if i>=root.groups-len: HorizontalLayout {
+                x:8px;y:root.list-top + 50px;width:parent.width - 16px;height:parent.height - root.list-top - 62px;
+                for idx[i] in ceil((root.entries.length - root.groups-len)/root.columns): Rectangle {
+                    height:78px;
+                    HorizontalLayout {
                         spacing:8px;padding:4px;
-                        for col in 2: Rectangle {
-                            private property<int> pos: root.groups-len + (i - root.groups-len)*2 + col;
+                        for col in root.columns: Rectangle {
+                            private property<int> pos: root.groups-len + i*root.columns + col;
                             private property<Entry> item:root.entries[self.pos];
                             horizontal-stretch:1;
                             visible:pos<root.entries.length;
@@ -488,21 +501,60 @@ export component Desktop inherits Window {
                                 invoke=>{root.command(item.action);}
                                 if item.flag.width>0:Image{x:14px;y:15px;width:22px;height:16px;source:item.flag;}
                                 Label{x:item.flag.width>0 ? 44px : 14px;y:10px;height:25px;width:parent.width - self.x - 90px;text:item.name;font-weight:600;}
-                                Sub{x:14px;y:36px;height:23px;width:parent.width - 105px;text:(item.chosen ? "已选用  ·  " : "")+item.note;}
+                                Sub{font-family:"Consolas";color:item.delay<0 ? (Palette.light ? #a82531 : #ff8989) : item.delay==0 ? (Palette.light ? #516481 : #abb6cb) : item.delay<100 ? (Palette.light ? #007553 : #58dfae) : item.delay<=250 ? (Palette.light ? #9a5600 : #ffb95f) : (Palette.light ? #ab3535 : #ff9782);x:14px;y:36px;height:23px;width:parent.width - 105px;text:(item.chosen ? "已选用  ·  " : "")+item.note;}
                             }
                             Button{x:parent.width - 78px;y:16px;width:68px;caption:"测速";enabled:!root.testing && !root.busy;invoke=>{root.command("one:"+item.action);}}
                         }
                     }
                 }
             }
-            if !root.grid: ListView {
+            if root.wide-config: Rectangle{
+                x:8px;y:root.list-top;width:parent.width - 16px;height:parent.height - root.list-top - 12px;
+                for pane in 2: Rectangle{
+                    width:pane==0 ? parent.width*0.6 - 6px : parent.width*0.4 - 6px;
+                    x:pane==0 ? 0px : parent.width*0.6 + 6px;
+                    border-radius:16px;background:Palette.light ? #ffffff99 : #ffffff08;
+                    Label{x:16px;y:6px;height:40px;text:pane==0 ? "已导入配置" : "新建与导出";font-weight:600;}
+                    if pane==0 && root.entries.length==4:Sub{x:16px;y:50px;height:36px;text:"粘贴订阅或导入本地文件";}
+                    ListView{
+                        x:5px;y:48px;width:parent.width - 10px;height:parent.height - 58px;
+                        for r in (pane==0 ? max(0,root.entries.length - 4) : min(4,root.entries.length)):Rectangle{
+                            private property<Entry> data:root.entries[pane==0 ? r : root.entries.length - 4 + r];
+                            height:data.action.starts-with("refresh:") ? 64px : 50px;
+                            if !data.action.starts-with("refresh:"):Row{
+                                width:parent.width;name:data.name;note:data.note;chosen:data.chosen;
+                                enabled:!root.busy;invoke=>{if parent.data.action!=""{root.command(parent.data.action);}}
+                            }
+                            if data.action.starts-with("refresh:"):Action{
+                                height:60px;width:parent.width;enabled:!root.busy;hint:data.name;invoke=>{root.command(parent.data.action);}
+                                Sub{x:12px;width:parent.width - 108px;height:60px;wrap:word-wrap;text:data.name;}
+                                Label{x:parent.width - 85px;width:82px;height:60px;text:"立即更新";color:Palette.light ? #145ab7 : #7abaff;}
+                            }
+                        }
+                    }
+                }
+            }
+            if !root.grid && !root.wide-config: ListView {
                 x:8px;y:root.list-top;width:parent.width - 16px;height:parent.height - root.list-top - 12px;
                 for entry[i] in root.entries: Rectangle {
                     height:50px;
-                    Row {x:0;width:parent.width - (entry.action.starts-with("select:") || entry.action.starts-with("ext:enable:") ? 78px : 0px);
+                    if entry.action=="section":Label{x:10px;y:10px;height:38px;font-weight:600;font-size:14px;color:Palette.light ? #145ab7 : #7abaFF;text:entry.name;}
+                    if root.page==7 && entry.action!="section": Rectangle {
+                        private property<length> top-round:i>0 && root.entries[i - 1].action=="section" ? 14px : 0px;
+                        private property<length> bottom-round:i==root.entries.length - 1 || root.entries[i + 1].action=="section" ? 14px : 0px;
+                        border-top-left-radius:top-round;border-top-right-radius:top-round;
+                        border-bottom-left-radius:bottom-round;border-bottom-right-radius:bottom-round;
+                        height:50px;background:Palette.light ? #ffffff99 : #ffffff08;
+                    }
+                    if root.page==3:Rectangle{x:2px;y:16px;width:3px;height:18px;border-radius:1.5px;background:entry.note=="未启用" ? #8793a7 : entry.name.starts-with("DOMAIN") ? #409afa : entry.name.starts-with("IP") ? #35bd98 : #ad8bea;}
+                    if entry.action!="section": Row {x:0;width:parent.width - (entry.action.starts-with("select:") || entry.action.starts-with("ext:enable:") || entry.action.starts-with("disconnect:") ? 78px : 0px);
                         toggle:root.page==7 && (entry.action=="glass" || entry.action=="privacy" || entry.action=="system-theme" || entry.action=="startup" || entry.action=="auto-update" || entry.action=="kernel-auto" || entry.action=="notice-auto" || entry.action=="ext:login" || entry.action=="ext:silent");
                         flag:entry.flag;name:entry.name;note:entry.note;chosen:entry.chosen;last:i==root.entries.length - 1;
-                        enabled:!root.busy && !(root.measuring && entry.action.starts-with("measure:"));invoke=>{root.removing=false;if(entry.action!=""){root.command(entry.action);}}
+                        enabled:!root.busy && !(root.measuring && entry.action.starts-with("measure:"));invoke=>{root.removing=false;if(entry.action!="" && !entry.action.starts-with("disconnect:")){root.command(entry.action);}}
+                    }
+                    if entry.action.starts-with("disconnect:"): Button{
+                        x:parent.width - 73px;width:68px;caption:"断开";enabled:!root.busy;
+                        invoke=>{root.command(entry.action);}
                     }
                     if entry.action.starts-with("ext:enable:"): Button{
                         x:parent.width - 73px;width:68px;caption:"删除…";enabled:!root.busy;

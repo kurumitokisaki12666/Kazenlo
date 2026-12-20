@@ -58,6 +58,17 @@ $text=$names -join ' '
     return bool(flags['ip'] and flags['title'] and not flags['error'])
 
 def run(exe,home,sites):
+    isolated="--stop-core" in sys.argv
+    if isolated:
+        import json,socket
+        data=home/'KazenloRustPreview'
+        data.mkdir()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1",0))
+            port=listener.getsockname()[1]
+        cfg=data/'reject.yaml'
+        cfg.write_text(f"mixed-port: {port}\nrules:\n  - MATCH,REJECT\n")
+        (data/'state.json').write_text(json.dumps(dict(profile=str(cfg),start=True)))
     p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
     known=set()
     try:
@@ -89,16 +100,35 @@ def run(exe,home,sites):
             for msg in [512,513,514]:
                 assert user.PostMessageW(h,msg,int(msg==513),round(x*s)+(round(y*s)<<16))
             time.sleep(.55)
+        if isolated:
+            with socket.create_connection(("127.0.0.1",port),timeout=2) as conn:
+                conn.sendall(b"CONNECT example.invalid:443 HTTP/1.1\r\nHost: example.invalid\r\n\r\n")
+                assert conn.recv(256).split()[1]==b"403"
         click(80,427)
         click(450,215)
         assert memory(p,known,'before')==0
-        click(450,215)
+        offset=50 if isolated else 0
+        click(450,215+offset)
         for cycle,i in enumerate(sites):
-            click(450,265+i*50)
+            click(450,265+offset+i*50)
             v=wait(lambda:inspector(p.pid))
             print('site',i)
             time.sleep(6)
             memory(p,known,'open')
+            if isolated:
+                assert known and memory(p,known,'before stop')>0
+                t=time.monotonic()
+                click(w-70,39)
+                while time.monotonic()-t<2:
+                    if not inspector(p.pid) and not list(data.glob('inspector-*')) and memory(p,known,'after stop')==0:
+                        with socket.socket() as test:
+                            test.settimeout(.1)
+                            if test.connect_ex(('127.0.0.1',port))!=0:
+                                assert p.poll() is None
+                                print(f'PASS unauthenticated stop cleaned WebView2 + profile in {time.monotonic()-t:.3f}s')
+                                return
+                    time.sleep(.05)
+                raise AssertionError("incomplete WebView2 cleanup")
             if '--exit-open' in sys.argv:
                 assert known and memory(p,known,'before exit')>0
                 assert user.PostMessageW(h,16,0,0)
@@ -143,6 +173,6 @@ def run(exe,home,sites):
             p.wait()
             raise
 if __name__=='__main__':
-    if sys.argv[2]!='--live':raise SystemExit('Explicit --live required')
+    if sys.argv[2] not in ('--live','--stop-core'):raise SystemExit('Explicit --live or --stop-core required')
     with tempfile.TemporaryDirectory() as home:
         run(Path(sys.argv[1]).resolve(),Path(home),[int(n) for n in sys.argv[3:] if n!='--exit-open'] or [0])

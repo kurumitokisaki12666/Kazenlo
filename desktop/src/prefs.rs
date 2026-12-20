@@ -27,6 +27,26 @@ impl Default for Prefs {
     }
 }
 impl Prefs {
+    pub fn recover(dir: &Path) -> bool {
+        let path = dir.join("prefs.kzp");
+        let Ok(data) = fs::read(&path) else {
+            return false;
+        };
+        if library::crypt(&data, false)
+            .and_then(|bytes| Self::parse(&bytes))
+            .is_ok()
+        {
+            return false;
+        }
+        let mut backup = dir.join("prefs.kzp.bak");
+        if backup.exists() {
+            let Ok(random) = library::new_path(dir) else {
+                return false;
+            };
+            backup = random.with_extension("prefs.kzp.bak");
+        }
+        fs::rename(path, backup).is_ok()
+    }
     pub fn read(dir: &Path) -> Result<Self> {
         let file = dir.join("prefs.kzp");
         if !file.try_exists().map_err(|_| "设置不可访问")? {
@@ -184,4 +204,16 @@ fn override_preserves_nested_and_prepends() {
     ] {
         assert!(Prefs::parse(format!("override_yaml:\n  {raw}").as_bytes()).is_err());
     }
+}
+
+#[test]
+fn corrupt_prefs_backed_up() {
+    let dir = library::new_path(&std::env::temp_dir()).unwrap();
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("prefs.kzp"), b"damaged").unwrap();
+    assert!(Prefs::recover(&dir));
+    assert_eq!(fs::read(dir.join("prefs.kzp.bak")).unwrap(), b"damaged");
+    Prefs::read(&dir).unwrap().save(&dir).unwrap();
+    assert!(!Prefs::recover(&dir));
+    fs::remove_dir_all(dir).unwrap();
 }

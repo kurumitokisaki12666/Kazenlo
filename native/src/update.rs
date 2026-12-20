@@ -267,6 +267,51 @@ fn is_x64_pe(bytes: &[u8]) -> bool {
 }
 
 #[cfg(test)]
+pub(crate) fn test_archive(label: &str) -> (Vec<u8>, String) {
+    let home = std::env::temp_dir().join(format!(
+        "kz-{}-{}-{}",
+        std::process::id(),
+        label,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir(&home).unwrap();
+    fs::write(home.join("fixture.rs"),r#"fn main(){assert_eq!(std::env::args().nth(1).as_deref(),Some("--version"));println!("AvenRoute 0.2.6");}"#).unwrap();
+    assert!(
+        Command::new("rustc")
+            .current_dir(&home)
+            .args(["fixture.rs", "-C", "debuginfo=0", "-o", "AvenRoute.exe"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    // The test extracts and verifies the driver PE, never loads it.
+    let driver = std::env::var_os("SystemRoot").unwrap();
+    let output = Command::new("py")
+        .current_dir(&home)
+        .args([
+            "-3",
+            "-I",
+            "-c",
+            r#"import io, sys, zipfile
+b = io.BytesIO()
+with zipfile.ZipFile(b, 'w', zipfile.ZIP_DEFLATED) as z:
+    z.write('AvenRoute.exe')
+    z.write(sys.argv[1], 'wintun.dll')
+sys.stdout.buffer.write(b.getvalue())"#,
+        ])
+        .arg(PathBuf::from(driver).join("System32/version.dll"))
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    fs::remove_dir_all(home).unwrap();
+    let hash = format!("{:x}", Sha256::digest(&output.stdout));
+    (output.stdout, hash)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -289,10 +334,8 @@ mod tests {
     }
 
     #[test]
-    fn verifies_and_extracts_official_windows_archive() {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../vendor/AvenRoute-0.2.6-windows-x86_64.zip");
-        let archive = fs::read(source).expect("Pinned AvenRoute 0.2.6 archive missing.");
+    fn verifies_and_extracts_windows_archive() {
+        let (archive, hash) = test_archive("extract");
         let directory =
             std::env::temp_dir().join(format!("kazenlo-release-test-{}", std::process::id()));
         let size = archive.len();
@@ -301,14 +344,7 @@ mod tests {
         );
         assert!(!directory.exists());
         for _ in 0..2 {
-            let staged = stage_verified(
-                archive.clone(),
-                size,
-                "5f6db6e9a97bc9a4f7828862d8ca0ef5e27330621b02393d48c44e4ab43371c2",
-                &directory,
-                "0.2.6",
-            )
-            .unwrap();
+            let staged = stage_verified(archive.clone(), size, &hash, &directory, "0.2.6").unwrap();
             let path = staged["path"].as_str().unwrap();
             assert!(is_x64_pe(&fs::read(path).unwrap()));
             assert!(is_x64_pe(

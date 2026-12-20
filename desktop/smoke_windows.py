@@ -193,7 +193,7 @@ rules:
         click(390,78+112+125)
         wait(lambda:settings().get("light") is False)
         print("PASS switch light + dark and persist setting")
-        click(390,78+112+75)
+        click(390,78+112+275)
         wait(lambda: not user.IsWindowVisible(wt.HWND(h)))
         time.sleep(2)
         assert p.poll() is None

@@ -8,7 +8,11 @@ def run(exe, home):
     base = home / 'KazenloRustPreview'
     base.mkdir()
     path = base / 'initial.yaml'
-    path.write_text("mixed-port: 17890\nrules:\n  - MATCH,REJECT\n", encoding='utf8')
+    import socket
+    with socket.socket() as reserve:
+        reserve.bind(("127.0.0.1",0))
+        port=reserve.getsockname()[1]
+    path.write_text(f"mixed-port: {port}\nrules:\n  - MATCH,REJECT\n", encoding='utf8')
     (base/'state.json').write_text(json.dumps(dict(start=True, profile=str(path))))
     p = subprocess.Popen([exe], cwd=exe.parent, env=dict(os.environ, LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
     try:
@@ -27,7 +31,7 @@ def run(exe, home):
             time.sleep(.65)
 
         def status():
-            c=http.client.HTTPConnection('127.0.0.1',17890,timeout=3)
+            c=http.client.HTTPConnection('127.0.0.1',port,timeout=3)
             c.request('GET','http://example.invalid/demo')
             r=c.getresponse()
             value=(r.status,r.read())

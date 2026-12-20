@@ -8,6 +8,20 @@ class Origin(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self):
+        if self.path=="/socket":
+            if self.headers.get("Connection","").lower()!="upgrade" or self.headers.get("Upgrade","").lower()!="websocket":
+                self.send_error(400)
+                return
+            self.protocol_version="HTTP/1.1"
+            self.send_response(101)
+            self.send_header("Upgrade","websocket")
+            self.send_header("Connection","Upgrade")
+            self.send_header("Sec-WebSocket-Accept","s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+            self.end_headers()
+            if self.rfile.read(8)==b"\x81\x82abcd\t\x0b":
+                self.wfile.write(b"\x81\x02hi")
+            self.close_connection=True
+            return
         body=self.headers.get("X-QA","none").encode()
         self.send_response(200)
         self.send_header("Content-Length",str(len(body)))
@@ -66,6 +80,16 @@ def test(exe,d,origin):
         rules['scripts']=[dict(id='a',name='req',enabled=True,pattern='/script$',hook_type='http-request',script='if method=GET set X-QA: scripted'),
                           dict(id='b',name='res',enabled=True,pattern='/script$',hook_type='http-response',script='if status=200 set X-Hook: accepted')]
         query("PUT","/rewrite",rules,204)
+        for scheme in ('http','ws'):
+            with socket.create_connection(('127.0.0.1',mixed),timeout=5) as ws:
+                ws.sendall((f"GET {scheme}://127.0.0.1:{origin}/socket HTTP/1.1\r\nHost: 127.0.0.1:{origin}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+                f=ws.makefile("rb")
+                assert b"101 Switching Protocols" in f.readline()
+                while f.readline() not in (b"\r\n",b""): pass
+                ws.sendall(b"\x81\x82abcd\x09\x0b")
+                assert f.read(4)==b"\x81\x02hi"
+                f.close()
+        print("PASS WebSocket Upgrade 101 and masked bidirectional frames under unrelated rewrite")
         assert get("script")[:2]==(200,b"scripted")
         bad=json.loads(json.dumps(rules))
         bad["scripts"][0]["script"]="set Content-Length: 11"
@@ -76,6 +100,10 @@ def test(exe,d,origin):
         active["scripts"][0]["script"]="js: return {'X-QA':method.toLowerCase()}"
         active["scripts"][1]["script"]="js: if(status===200)return {'X-Hook':'accepted'}"
         query("PUT","/rewrite",active,204)
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(8) as group:
+            assert list(group.map(lambda _:get("script")[:2],range(8)))==[(200,b"get")]*8
+        print('PASS 8 concurrent QuickJS header requests')
         assert get("script")[:2]==(200,b"get")
         query("PUT","/rewrite",rules,204)
         print("PASS QuickJS over plain HTTP")

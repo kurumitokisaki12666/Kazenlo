@@ -60,6 +60,18 @@ def run(exe,home,echo):
             return c
         with tunnel() as a,tunnel() as b:
             click(80,322)
+            time.sleep(1.4)
+            click(1035,215)
+            import select
+            readable,_,_=select.select([a,b],[],[],3)
+            assert len(readable)==1,'one selected connection must terminate'
+            try:assert readable[0].recv(1)==b''
+            except ConnectionResetError:pass
+            live=b if readable[0]==a else a
+            live.sendall(b'live')
+            assert live.recv(4)==b'live'
+            print('PASS one selected connection closed, other still transferring')
+        with tunnel() as a,tunnel() as b:
             click(1020,109)
             for c in (a,b):
                 try:assert c.recv(1)==b''

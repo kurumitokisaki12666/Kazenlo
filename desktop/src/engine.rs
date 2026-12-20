@@ -19,7 +19,7 @@ use std::{
 };
 use windows_sys::Win32::System::JobObjects::*;
 
-pub const VERSION: &str = "0.4.2+win.074";
+pub const VERSION: &str = "0.4.3+win.075";
 pub const SAMPLE: &str = "mixed-port: 17890\nmode: rule\nrules:\n  - MATCH,DIRECT\n";
 
 pub fn snapshot(source: &str, api: &Controller) -> Result<(String, u16)> {
@@ -157,7 +157,8 @@ pub struct Engine {
     _pins: [fs::File; 2],
     pub version: String,
     child: Child,
-    pub events: std::sync::mpsc::Receiver<&'static str>,
+    pub events: std::sync::mpsc::Receiver<String>,
+    pub dropped: std::sync::Arc<std::sync::atomic::AtomicU64>,
     _job: OwnedHandle,
     pub ctl: Controller,
     pub port: u16,
@@ -207,7 +208,7 @@ impl Engine {
         let pins = [
             verify(
                 &exe,
-                "56130f07a3a694c7cc6ed545b7dd24ff9c160eeeac7f30101a8615fcf8b1c895",
+                "293b912a89ae7eed2f7dc70ffcfaf12674e238d13fd5921654ef0cb268766d82",
             )?,
             verify(
                 &exe.with_file_name("wintun.dll"),
@@ -244,7 +245,7 @@ impl Engine {
             token: "check".into(),
         };
         let (config, _) = configured(source, &ctl, prefs)?;
-        let path = home.join("validate.yaml");
+        let path = crate::library::new_path(home)?.with_extension("validate.yaml");
         fs::write(&path, config).map_err(|_| "无法写入校验副本")?;
         let validate = |offline: bool| {
             let mut child = Command::new(&exe);
@@ -420,40 +421,27 @@ impl Engine {
         }
         let output = child.stdout.take().unwrap();
         let errors = child.stderr.take().unwrap();
-        let (sink, events) = std::sync::mpsc::sync_channel(48);
+        let (sink, events) = std::sync::mpsc::sync_channel(1024);
+        let dropped = std::sync::Arc::<std::sync::atomic::AtomicU64>::default();
+        let missed = dropped.clone();
+        let skipped = dropped.clone();
         let out = sink.clone();
         thread::spawn(move || {
             for line in BufReader::new(errors)
                 .lines()
                 .map_while(std::result::Result::ok)
             {
-                // Classify only. Raw lines can include credentials or destinations.
-                let kind = if line.contains("407") || line.contains("authentication required") {
-                    "stderr · 入口认证失败 (407)，检查用户名与密码"
-                } else if line.contains("certificate") {
-                    "stderr · TLS 证书验证失败，检查证书链和主机名"
-                } else if line.contains("refused") {
-                    "stderr · 远端拒绝连接，检查节点端口"
-                } else if line.contains("unknown outbound") {
-                    "stderr · 分流目标不存在，请检查规则或策略组"
-                } else if line.contains("unreachable") {
-                    "stderr · 目标网络不可达，请检查路由"
-                } else if line.contains("DNS") {
-                    "stderr · DNS 诊断"
-                } else if line.contains("TUN") {
-                    "stderr · TUN 诊断"
-                } else if line.contains("timeout") {
-                    "stderr · 网络超时"
-                } else if line.contains("provider") {
-                    "stderr · 提供器诊断"
-                } else {
-                    "stderr · 内核诊断（已脱敏）"
-                };
-                let _ = sink.try_send(kind);
+                if sink
+                    .try_send(format!("stderr · {}", redact(&line)))
+                    .is_err()
+                {
+                    missed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
             }
         });
         let mut engine = Self {
             events,
+            dropped,
             _pins: pins,
             version,
             child,
@@ -484,14 +472,10 @@ impl Engine {
                     || line.starts_with("SOCKS5 ")
                     || line.starts_with("HTTP CONNECT ")
                 {
-                    let _ = out.try_send(if line.starts_with("API ") {
-                        "stdout · 控制接口就绪"
-                    } else {
-                        "stdout · 监听入口就绪"
-                    });
-                    let _ = tx.send(line);
-                } else if line.starts_with("TUN") {
-                    let _ = out.try_send("stdout · TUN 状态变更");
+                    let _ = tx.send(line.clone());
+                }
+                if out.try_send(format!("stdout · {}", redact(&line))).is_err() {
+                    skipped.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 }
             }
         });
@@ -534,6 +518,14 @@ impl Engine {
                     .to_string(),
             )?;
         }
+        Ok(())
+    }
+    pub fn update_bypass(&mut self, bypass: &str) -> Result<()> {
+        if self.proxy && self.prefs.bypass != bypass {
+            let req = json!({"enable":true,"server":self.http_addr().to_string(),"bypass":bypass,"state_path":self.home.join("proxy.json")});
+            sysproxy::apply(&req.to_string())?;
+        }
+        self.prefs.bypass = bypass.to_owned();
         Ok(())
     }
     fn set_proxy(&mut self, enable: bool) -> Result<()> {
@@ -594,6 +586,7 @@ impl Engine {
         Ok(())
     }
     pub fn shutdown(&mut self) -> Result<()> {
+        crate::purity::shutdown();
         let restore = self.set_proxy(false);
         self.credential = None;
         if self.alive() {
@@ -672,5 +665,48 @@ mod tests {
         assert_eq!(d["external-controller"], "127.0.0.1:32199");
         assert!(d["dns"]["listen"].is_null());
         assert!(d["port"].is_null());
+    }
+}
+
+fn redact(raw: &str) -> String {
+    use std::sync::LazyLock;
+    static MASK: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"(?ix)
+      (?:[a-z][a-z0-9+.-]*://|bearer\s+|basic\s+)[^\s]+
+      |(?:proxy-authorization|authorization|password|passwd|secret|token|uuid|api-key|authentication|credential|private-key|cookie)["']?\s*(?:[:=]|\s).*
+      |[a-z]:[\\/][^\r\n]+
+      |\b[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}\b
+      |(?:\d{1,3}\.){3}\d{1,3}
+      |(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]+
+      |(?:[\w-]+\.)+[a-z]{2,}\b
+      |[a-z0-9_+/=-]{32,}
+    "#).unwrap()
+    });
+    MASK.replace_all(raw, "•••")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(400)
+        .collect()
+}
+#[test]
+fn diagnostics_mask_fields() {
+    for bad in [
+        "password: sample",
+        "Authorization: Basic sample",
+        "secret=sample",
+        "uuid: sample",
+        "https://test.invalid/sample",
+        "token sample",
+        "192.0.2.1",
+        "2001:db8::1",
+        "Cookie: sample",
+        "00000000-0000-4000-8000-000000000000",
+    ] {
+        let s = redact(&format!("Wintun IPv4 address configuration failed · {bad}"));
+        assert!(
+            s.contains("IPv4 address configuration failed")
+                && !s.contains(bad)
+                && !s.contains("sample")
+        );
     }
 }

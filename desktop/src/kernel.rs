@@ -76,14 +76,15 @@ fn register(home: &Path, info: &Value, current: &str) -> Result<String> {
 }
 #[test]
 fn refuse_paths_and_downgrades() {
-    let mut v = json!({"version":"0.4.3","path":"external","exe_hash":"a".repeat(64),"dll_hash":"b".repeat(64)});
+    let mut v = json!({"version":"0.4.4","path":"external","exe_hash":"a".repeat(64),"dll_hash":"b".repeat(64)});
     let root = Path::new("sandbox");
     assert_eq!(
         candidate(root, &v, VERSION).unwrap().file,
-        root.join("kernels/0.4.3/AvenRoute.exe")
+        root.join("kernels/0.4.4/AvenRoute.exe")
     );
     for invalid in [
-        "0.3.7", "0.3.8", "0.3.9", "0.4.0", "0.4.1", "0.4.2", "../test", "1.1.1-rc", "1.2.3/",
+        "0.3.7", "0.3.8", "0.3.9", "0.4.0", "0.4.1", "0.4.2", "0.4.3", "../test", "1.1.1-rc",
+        "1.2.3/",
     ] {
         v["version"] = invalid.into();
         assert!(candidate(root, &v, VERSION).is_err());
@@ -94,19 +95,10 @@ fn refuse_paths_and_downgrades() {
 fn pinned_archive_activation_and_rollback() {
     let dir = library::new_path(&std::env::temp_dir()).unwrap();
     fs::create_dir(&dir).unwrap();
-    let zip = fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor/AvenRoute-0.2.6-windows-x86_64.zip"),
-    )
-    .unwrap();
+    let (zip, hash) = crate::kernel_fetch::test_archive("activation");
     let size = zip.len();
-    let info = crate::kernel_fetch::stage_verified(
-        zip,
-        size,
-        "5f6db6e9a97bc9a4f7828862d8ca0ef5e27330621b02393d48c44e4ab43371c2",
-        &dir.join("kernels"),
-        "0.2.6",
-    )
-    .unwrap();
+    let info = crate::kernel_fetch::stage_verified(zip, size, &hash, &dir.join("kernels"), "0.2.6")
+        .unwrap();
     let old = "0.2.5";
     register(&dir, &info, old).unwrap();
     assert!(selected(&dir, old).unwrap().is_none());
@@ -180,7 +172,7 @@ pub fn notify(home: &Path) -> Result<String> {
 }
 #[test]
 fn metadata_only() {
-    let mut v = json!({"tag_name":"v0.4.3","draft":false,"prerelease":false,"assets":[{"name":"AvenRoute-0.4.3-windows-x64.zip"}]});
+    let mut v = json!({"tag_name":"v0.4.4","draft":false,"prerelease":false,"assets":[{"name":"AvenRoute-0.4.4-windows-x64.zip"}]});
     assert!(
         release_notice(v.to_string().as_bytes(), VERSION)
             .unwrap()

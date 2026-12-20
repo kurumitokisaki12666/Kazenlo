@@ -49,6 +49,16 @@ fn model(items: Vec<Item>) -> ModelRc<Entry> {
                     (name, Default::default())
                 };
                 Entry {
+                    delay: note
+                        .strip_suffix(" ms")
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or_else(|| {
+                            if note.contains("超时") || note.contains("失败") {
+                                -1
+                            } else {
+                                0
+                            }
+                        }),
                     flag,
                     name: name.into(),
                     note: note.into(),
@@ -61,7 +71,9 @@ fn model(items: Vec<Item>) -> ModelRc<Entry> {
     )
 }
 
+type Commit = Box<dyn FnOnce(&mut App) -> Result<()> + Send>;
 pub enum Event {
+    Validated(Result<Commit>),
     Action(String),
     Measured(u64, bool, Vec<(String, String)>),
     Open(PathBuf),
@@ -108,7 +120,8 @@ fn mode_name(m: &str) -> &'static str {
     }
 }
 
-struct App {
+pub(crate) struct App {
+    validating: bool,
     view: Weak<Desktop>,
     dir: PathBuf,
     send: Sender<Event>,
@@ -340,7 +353,15 @@ impl App {
                     button = "断开全部".into();
                 }
                 title = if running {
-                    format!("{} 条活动连接 · 每秒更新", self.count)
+                    if self.count > self.connections.len() {
+                        format!(
+                            "{} 条活动连接 · 显示前 {} 条",
+                            self.count,
+                            self.connections.len()
+                        )
+                    } else {
+                        format!("{} 条活动连接 · 每秒更新", self.count)
+                    }
                 } else {
                     "内核已停止".into()
                 };
@@ -580,6 +601,29 @@ impl App {
                         .act(format!("probe:{url}"), self.probe == url),
                     );
                 }
+                let mut groups: [Vec<Item>; 4] = Default::default();
+                for item in rows.drain(..) {
+                    let group = match item.3.as_str() {
+                        "glass" | "theme" | "system-theme" => 0,
+                        "hide" | "startup" | "ext:login" | "ext:silent" => 1,
+                        "privacy" | "ext:shell" | "ext:cmd" | "ext:bash" => 2,
+                        a if a.starts_with("probe:")
+                            || a.starts_with("mode:")
+                            || matches!(item.0.as_str(), "测速地址" | "出站模式") =>
+                        {
+                            2
+                        }
+                        _ => 3,
+                    };
+                    groups[group].push(item);
+                }
+                for (label, items) in ["外观与主题", "启动与托盘", "网络与代理", "更新与诊断"]
+                    .into_iter()
+                    .zip(groups)
+                {
+                    rows.push(Item::new(label, "").act("section", false));
+                    rows.extend(items);
+                }
             }
             _ => {}
         }
@@ -693,6 +737,7 @@ impl App {
             w.set_current(current.into());
             w.set_mode(mode.into());
             w.set_message(msg.into());
+            crate::title_theme(light);
             w.global::<crate::ui::Palette>().set_light(light);
             w.set_glass(glass);
             w.set_paused(paused);
@@ -835,6 +880,16 @@ impl App {
         self.cancel_measure();
         let raw = self.native_source()?;
         let c = Engine::start(&self.dir, &self.read_profile()?, raw.as_deref())?;
+        if c.version == crate::engine::VERSION
+            && self.dir.join("kernel.kzp").exists()
+            && !matches!(
+                crate::kernel::selected(&self.dir, crate::engine::VERSION),
+                Ok(None)
+            )
+        {
+            self.log("暂存内核校验失败，已回退到随包内核");
+            self.notice = "暂存内核不可用，已使用随包内核".into();
+        }
         self.mode = text(&c.ctl.get("/configs")?["mode"]).into();
         self.log(format!(
             "内核已就绪 · PID {} · {}",
@@ -1036,6 +1091,7 @@ impl App {
                             human(number(&v["upload"]))
                         ),
                     )
+                    .act(format!("disconnect:{}", text(&v["id"])), false)
                 })
                 .collect();
         }
@@ -1130,15 +1186,59 @@ impl App {
         Ok(())
     }
     fn save(&self) -> Result<()> {
-        let tmp = self.dir.join("state.new");
+        let tmp = crate::library::new_path(&self.dir)?.with_extension("state.new");
         fs::write(
             &tmp,
             json!({"profile":self.profile,"light":self.light,"system_theme":self.system_theme,"glass":self.glass,"probe":self.probe,"start":self.auto_start,"mask_hosts":self.mask_hosts,"automatic":self.automatic,"notify_kernel":self.notify_kernel,"next_check":self.next_check}).to_string(),
         )
-        .and_then(|_| fs::rename(tmp, self.dir.join("state.json")))
+        .and_then(|_| {
+            for attempt in 0..6{
+                match fs::rename(&tmp,self.dir.join("state.json")){
+                    Err(e) if e.kind()==std::io::ErrorKind::PermissionDenied && attempt<5=>std::thread::sleep(std::time::Duration::from_millis(12)),
+                    result=>return result
+                }
+            }
+            unreachable!()
+        }).inspect_err(|_|{let _=fs::remove_file(&tmp);})
         .map_err(|_| "保存设置失败".into())
     }
+    fn validate(
+        &mut self,
+        check: impl FnOnce(PathBuf) -> Result<Commit> + Send + 'static,
+    ) -> Result<()> {
+        if self.fetching || self.validating {
+            return Err("请等待上次校验完成".into());
+        }
+        self.validating = true;
+        let send = self.send.clone();
+        let dir = self.dir.clone();
+        let original = self.profile.clone();
+        let before = self.read_profile().ok();
+        self.notice = "正在校验配置…".into();
+        thread::spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| check(dir)))
+                .unwrap_or_else(|_| Err("校验线程异常退出".into()))
+                .map(|commit| {
+                    Box::new(move |app: &mut App| {
+                        if app.profile != original || app.read_profile().ok() != before {
+                            return Err("校验期间配置已更改，请重试".into());
+                        }
+                        commit(app)
+                    }) as Commit
+                });
+            let _ = send.send(Event::Validated(result));
+        });
+        Ok(())
+    }
     fn command(&mut self, s: &str) -> Result<()> {
+        if self.validating
+            && (s.starts_with("ext:")
+                || s.starts_with("use:")
+                || s.starts_with("refresh:")
+                || s == "power")
+        {
+            return Err("正在校验，请稍候".into());
+        }
         if self.tool_view == "purity" && (s == "tool" || s.starts_with("page:")) {
             self.show_sites = false;
             if self.risk_task {
@@ -1432,6 +1532,14 @@ impl App {
             self.probe = u.to_string();
             self.save()?;
             self.notice = "已保存测速地址".into();
+        } else if let Some(id) = s.strip_prefix("disconnect:") {
+            let id = id.parse::<u64>().map_err(|_| "无效连接")?;
+            self.core.as_ref().ok_or("请先启动内核")?.ctl.call(
+                "DELETE",
+                &format!("/connections/{id}"),
+                Json::Null,
+            )?;
+            self.tick()?;
         } else if s == "close-all" {
             self.core.as_ref().ok_or("请先启动内核")?.ctl.call(
                 "DELETE",
@@ -1551,7 +1659,9 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
         .ok()
         .and_then(|d| serde_json::from_slice(&d).ok())
         .unwrap_or_default();
+    let recovered = crate::prefs::Prefs::recover(&dir);
     let mut app = App {
+        validating: false,
         profiles: crate::library::scan(&dir),
         apply_next: false,
         expand_logs: false,
@@ -1592,7 +1702,11 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
         light: saved["light"].as_bool().unwrap_or(false),
         glass: saved["glass"].as_bool().unwrap_or(true),
         visible: true,
-        notice: String::new(),
+        notice: if recovered {
+            "高级设置损坏，已备份并恢复默认设置".into()
+        } else {
+            String::new()
+        },
         history: VecDeque::new(),
         traffic: Traffic::default(),
         stream: None,
@@ -1638,6 +1752,11 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
             Ok(Event::Action(s)) => {
                 app.notice.clear();
                 app.command(&s)
+            }
+            Ok(Event::Validated(result)) => {
+                app.validating = false;
+                app.notice.clear();
+                result.and_then(|commit| commit(&mut app))
             }
             Ok(Event::Measured(id, done, rows)) => {
                 if app.measure_id != id {
@@ -1749,7 +1868,9 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                 }
                 let previous = app.fetching;
                 let mut dirty = false;
-                app.due();
+                if !app.validating {
+                    app.due();
+                }
                 if app.notify_kernel && !app.checking && crate::library::now() >= app.next_notice {
                     let _ = app.command("notice-now");
                     dirty = true;
@@ -1760,6 +1881,12 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                 {
                     let _ = app.command("scheduled");
                     dirty = true;
+                }
+                if let Some(c) = &app.core {
+                    let lost = c.dropped.swap(0, std::sync::atomic::Ordering::Relaxed);
+                    if lost > 0 {
+                        app.log(format!("日志队列繁忙，跳过 {lost} 行"))
+                    }
                 }
                 while let Some(event) = app.core.as_ref().and_then(|c| c.events.try_recv().ok()) {
                     app.log(event);

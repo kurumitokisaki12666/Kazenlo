@@ -62,3 +62,4 @@ app.*.map.json
 /android/app/src/main/jniLibs/
 /dist/*.apk
 /dist/*.apk.sha256
+/vendor/AvenRoute-0.2.6-windows-x86_64.zip

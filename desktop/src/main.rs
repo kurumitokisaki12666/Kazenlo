@@ -62,7 +62,12 @@ fn run() -> Result<(), String> {
         dir
     } else if exe.with_file_name("portable.enabled").is_file() {
         exe.with_file_name("Data")
-    } else if old.join("state.json").exists() {
+    } else if old.join("state.json").is_file()
+        || old.join("prefs.kzp").is_file()
+        || fs::read_dir(&old).is_ok_and(|mut files| {
+            files.any(|e| e.is_ok_and(|e| e.path().extension().is_some_and(|v| v == "kz")))
+        })
+    {
         old
     } else {
         local.join("KazenloDesktop")
@@ -76,6 +81,7 @@ fn run() -> Result<(), String> {
         }
         Err(_) => return Err("无法锁定当前会话".into()),
     }
+    purity::clean_stale(&home);
     for name in ["session.yaml", "reload.yaml", "validate.yaml"] {
         let _ = fs::remove_file(home.join(name));
     }
@@ -257,7 +263,27 @@ fn run() -> Result<(), String> {
             let _ = sender.send(Event::Visible(true));
         }
     });
-    tray.on_exit_app(|| {
+    let closing = w.as_weak();
+    tray.on_exit_app(move || {
+        if let Some(view) = closing.upgrade()
+            && view.get_editing()
+        {
+            use windows_sys::Win32::UI::WindowsAndMessaging::*;
+            let msg: Vec<_> = "编辑器仍打开，未保存的修改可能丢失。确定退出？\0"
+                .encode_utf16()
+                .collect();
+            if unsafe {
+                MessageBoxW(
+                    std::ptr::null_mut(),
+                    msg.as_ptr(),
+                    std::ptr::null(),
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+                )
+            } != IDYES
+            {
+                return;
+            }
+        }
         let _ = slint::quit_event_loop();
     });
     let on_close = w.as_weak();
@@ -298,6 +324,43 @@ fn main() {
                 title.as_ptr(),
                 MB_OK | MB_ICONERROR,
             );
+        }
+    }
+}
+
+fn title_theme(light: bool) {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+    #[link(name = "dwmapi")]
+    unsafe extern "system" {
+        fn DwmSetWindowAttribute(
+            hwnd: *mut std::ffi::c_void,
+            key: u32,
+            v: *const i32,
+            len: u32,
+        ) -> i32;
+    }
+    static LAST: AtomicU8 = AtomicU8::new(2);
+    if LAST.load(Ordering::Relaxed) == light as u8 {
+        return;
+    }
+    let name: Vec<_> = "Kazenlo\0".encode_utf16().collect();
+    unsafe {
+        let mut h = std::ptr::null_mut();
+        loop {
+            h = FindWindowExW(std::ptr::null_mut(), h, std::ptr::null(), name.as_ptr());
+            if h.is_null() {
+                break;
+            }
+            let mut id = 0;
+            GetWindowThreadProcessId(h, &mut id);
+            if id == std::process::id() {
+                let dark = (!light) as i32;
+                if DwmSetWindowAttribute(h, 20, &dark, 4) >= 0 {
+                    LAST.store(light as u8, Ordering::Relaxed)
+                }
+                break;
+            }
         }
     }
 }

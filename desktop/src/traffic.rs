@@ -1,4 +1,5 @@
 use crate::ui::Desktop;
+use slint::ComponentHandle;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::time::Instant;
 
@@ -49,7 +50,13 @@ impl Traffic {
         w.set_active_count(count.to_string().into());
         w.set_total_down(human(down).into());
         w.set_total_up(human(up).into());
-        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(1200, 240);
+        let scale = w.window().scale_factor();
+        let width = (w.get_plot_w() * scale).round().clamp(120., 4096.) as i32;
+        let height = (w.get_plot_h() * scale).round().clamp(24., 2160.) as i32;
+        let spacing = (width as f32 / 60.).min(height as f32 / 20.);
+        let size = (spacing * 0.30).clamp(1., 6.);
+        let radius_limit = size.ceil() as i32;
+        let mut buf = SharedPixelBuffer::<Rgba8Pixel>::new(width as u32, height as u32);
         let data = buf.make_mut_bytes();
         let peak = self
             .samples
@@ -69,18 +76,21 @@ impl Traffic {
             for (dir, n, color) in [(1i32, d, [70, 165, 255]), (-1, u, [254, 163, 64])] {
                 let levels = (9. * (n as f64 / peak as f64).sqrt()).ceil() as i32;
                 for row in 0..levels.max(1) {
-                    for dy in -4..=4 {
-                        for dx in -4..=4 {
+                    for dy in -radius_limit..=radius_limit {
+                        for dx in -radius_limit..=radius_limit {
                             let radius = ((dx * dx + dy * dy) as f32).sqrt();
-                            if radius > 4. {
+                            if radius > size {
                                 continue;
                             }
-                            let x = 1190 - i as i32 * 20 + dx;
-                            let y = 120 - dir * (6 + row * 13) + dy;
-                            let off = ((y * 1200 + x) * 4) as usize;
+                            let x = ((119 - i as i32 * 2) * width / 120) + dx;
+                            let y = height / 2 - dir * ((row * 2 + 1) * height / 38) + dy;
+                            if !(0..width).contains(&x) || !(0..height).contains(&y) {
+                                continue;
+                            }
+                            let off = ((y * width + x) * 4) as usize;
                             data[off..off + 3].copy_from_slice(&color);
                             data[off + 3] =
-                                ((4. - radius).min(1.) * if n > 0 { 255. } else { 60. }) as u8;
+                                ((size - radius).min(1.) * if n > 0 { 255. } else { 60. }) as u8;
                         }
                     }
                 }

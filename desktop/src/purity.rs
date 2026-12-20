@@ -64,16 +64,42 @@ fn sample_web(env: &ICoreWebView2Environment8) -> windows::core::Result<()> {
         Ok(())
     }
 }
+struct BusyGuard;
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        WEB_PRIVATE.store(0, Ordering::Relaxed);
+        BUSY.store(false, Ordering::Release);
+    }
+}
+pub fn clean_stale(home: &std::path::Path) {
+    use std::os::windows::fs::MetadataExt;
+    if let Ok(items) = std::fs::read_dir(home) {
+        for item in items.flatten() {
+            let name = item.file_name();
+            if name
+                .to_str()
+                .and_then(|n| n.strip_prefix("inspector-"))
+                .is_some_and(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+                && item
+                    .metadata()
+                    .is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0)
+            {
+                let _ = std::fs::remove_dir_all(item.path());
+            }
+        }
+    }
+}
 static BUSY: AtomicBool = AtomicBool::new(false);
 
 static STOP: AtomicBool = AtomicBool::new(false);
 static WORKER: std::sync::Mutex<Option<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(None);
 pub fn shutdown() {
-    STOP.store(true, Ordering::Release);
-    if let Ok(mut worker) = WORKER.lock()
-        && let Some(handle) = worker.take()
-    {
-        let _ = handle.join();
+    if let Ok(mut worker) = WORKER.lock() {
+        STOP.store(true, Ordering::Release);
+        if let Some(handle) = worker.take() {
+            let _ = handle.join();
+        }
+        STOP.store(false, Ordering::Release);
     }
 }
 fn private_folder(dir: &std::path::Path) -> std::io::Result<PathBuf> {
@@ -98,11 +124,13 @@ pub fn open(
     }
     BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .map_err(|_| "请先关闭已有的检测窗口")?;
+    let guard = BusyGuard;
     let path = private_folder(&dir).map_err(|_| {
         BUSY.store(false, Ordering::Release);
         "无法创建临时检测目录"
     })?;
     *slot = Some(std::thread::spawn(move || {
+        let _guard = guard;
         let failed = show(path.clone(), url, proxy, credential).is_err();
         WEB_PRIVATE.store(0, Ordering::Relaxed);
         for _ in 0..50 {
@@ -121,7 +149,6 @@ pub fn open(
                 );
             });
         }
-        BUSY.store(false, Ordering::Release);
     }));
     Ok(())
 }

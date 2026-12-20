@@ -13,23 +13,66 @@ fn client(route: Option<Route<'_>>) -> io::Result<Client> {
     let mut b = Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(15))
-        .user_agent("clash-verge/v2 Kazenlo/0.7.4");
+        .user_agent("clash-verge/v2 Kazenlo/0.7.5");
     if let Some(r) = route {
-        if !r.addr.ip().is_loopback() || r.addr.port() == 0 {
-            return Err(io::Error::other("需要本机入口"));
-        }
-        let mut proxy = reqwest::Proxy::all(format!("http://{}", r.addr)).map_err(failed)?;
-        if let Some(w) = r.credential {
-            let key = w.upgrade().ok_or_else(|| io::Error::other("认证已失效"))?;
-            let (u, p) = key
-                .split_once(':')
-                .ok_or_else(|| io::Error::other("无效凭据"))?;
-            proxy = proxy.basic_auth(u, p);
-        }
-        b = b.proxy(proxy);
+        b = b.proxy(loopback(r)?);
     }
     b.build().map_err(failed)
+}
+fn loopback(r: Route<'_>) -> io::Result<reqwest::Proxy> {
+    if !r.addr.ip().is_loopback() || r.addr.port() == 0 {
+        return Err(io::Error::other("需要本机入口"));
+    }
+    let mut proxy = reqwest::Proxy::all(format!("http://{}", r.addr)).map_err(failed)?;
+    if let Some(w) = r.credential {
+        let key = w.upgrade().ok_or_else(|| io::Error::other("认证已失效"))?;
+        let (u, p) = key
+            .split_once(':')
+            .ok_or_else(|| io::Error::other("无效凭据"))?;
+        proxy = proxy.basic_auth(u, p);
+    }
+    Ok(proxy)
+}
+pub fn download(
+    url: &str,
+    r: Route<'_>,
+    mut progress: impl FnMut(usize) -> bool,
+    stop: impl Fn() -> bool,
+) -> io::Result<()> {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .proxy(loopback(r)?)
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(8))
+            .read_timeout(Duration::from_secs(15))
+            .build()
+            .map_err(failed)?;
+        let mut transfer = std::pin::pin!(async {
+            let mut response = client.get(url).send().await.map_err(failed)?;
+            if response.status() != 200 {
+                return Err(io::Error::other("测速服务器拒绝请求"));
+            }
+            while let Some(chunk) = response.chunk().await.map_err(failed)? {
+                if !progress(chunk.len()) {
+                    break;
+                }
+            }
+            Ok(())
+        });
+        while !stop() {
+            if let Ok(result) = tokio::time::timeout(Duration::from_millis(40), &mut transfer).await
+            {
+                return result;
+            }
+        }
+        Ok(())
+    })
 }
 pub fn probe(
     url: &str,
@@ -140,8 +183,8 @@ pub fn subscription(
             let get = |name: &str| {
                 v.split(';')
                     .filter_map(|s| s.trim().split_once('='))
-                    .find(|(k, _)| *k == name)
-                    .and_then(|(_, v)| v.parse::<u64>().ok())
+                    .find(|(k, _)| k.trim().eq_ignore_ascii_case(name))
+                    .and_then(|(_, v)| v.trim().parse::<u64>().ok())
             };
             if let (Some(up), Some(down), Some(total)) =
                 (get("upload"), get("download"), get("total"))
@@ -152,6 +195,22 @@ pub fn subscription(
                     up.saturating_add(down) as f64 / 1073741824.,
                     total as f64 / 1073741824.
                 );
+            }
+            if let Some(expiry) = get("expire").filter(|x| *x > 0 && *x <= 253402300799) {
+                let ticks = (expiry + 11644473600) * 10_000_000;
+                let ft = windows_sys::Win32::Foundation::FILETIME {
+                    dwLowDateTime: ticks as u32,
+                    dwHighDateTime: (ticks >> 32) as u32,
+                };
+                let mut date = windows_sys::Win32::Foundation::SYSTEMTIME::default();
+                if unsafe { windows_sys::Win32::System::Time::FileTimeToSystemTime(&ft, &mut date) }
+                    != 0
+                {
+                    note.push_str(&format!(
+                        " · 到期 {:04}-{:02}-{:02} UTC",
+                        date.wYear, date.wMonth, date.wDay
+                    ));
+                }
             }
         }
         let mut buf = String::new();
@@ -179,7 +238,8 @@ fn utf8_real_mixed_and_subscription() {
         return;
     };
     let origin = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/test", origin.local_addr().unwrap());
+    let url = "http://subscription.invalid/test".to_string();
+    let port = origin.local_addr().unwrap().port();
     let addr = TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -196,7 +256,7 @@ fn utf8_real_mixed_and_subscription() {
     std::fs::write(
         &path,
         format!(
-            "mixed-port: {}\nauthentication:\n  - '{}'\nrules:\n  - MATCH,DIRECT\n",
+            "mixed-port: {}\nauthentication:\n  - '{}'\nproxies:\n  - {{name: fixture, type: socks5, server: 127.0.0.1, port: {port}}}\nrules:\n  - DOMAIN,subscription.invalid,fixture\n  - MATCH,REJECT\n",
             addr.port(),
             key
         ),
@@ -229,6 +289,21 @@ fn utf8_real_mixed_and_subscription() {
         for _ in 0..2 {
             let (mut c, _) = origin.accept().unwrap();
             c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            // The reserved domain is resolved only by this test SOCKS server.
+            let mut hello = [0; 2];
+            c.read_exact(&mut hello).unwrap();
+            assert_eq!(hello[0], 5);
+            c.read_exact(&mut vec![0; hello[1] as usize]).unwrap();
+            c.write_all(&[5, 0]).unwrap();
+            let mut request = [0; 5];
+            c.read_exact(&mut request).unwrap();
+            assert_eq!(&request[..4], &[5, 1, 0, 3]);
+            let mut domain = vec![0; request[4] as usize];
+            c.read_exact(&mut domain).unwrap();
+            assert_eq!(domain, b"subscription.invalid");
+            let mut port = [0; 2];
+            c.read_exact(&mut port).unwrap();
+            c.write_all(&[5, 0, 0, 1, 127, 0, 0, 1, 0, 80]).unwrap();
             for line in BufReader::new(&c).lines() {
                 let line = line.unwrap();
                 if line.is_empty() {
@@ -236,7 +311,7 @@ fn utf8_real_mixed_and_subscription() {
                 }
                 assert!(!line.to_ascii_lowercase().contains("authorization:"));
             }
-            c.write_all(b"HTTP/1.1 200 OK\r\nsubscription-userinfo: upload=1; download=2; total=1073741824\r\nContent-Length: 4\r\nConnection: close\r\n\r\nPASS").unwrap();
+            c.write_all(b"HTTP/1.1 200 OK\r\nSubscription-UserInfo: Upload=1; Download=2; TOTAL=1073741824; Expire = 1893456000\r\nContent-Length: 4\r\nConnection: close\r\n\r\nPASS").unwrap();
         }
     });
     let wrong = Arc::<str>::from("wrong:wrong");
@@ -255,9 +330,22 @@ fn utf8_real_mixed_and_subscription() {
         407
     );
     assert_eq!(probe(&url, route, 8, None).unwrap().ok().unwrap(), b"PASS");
+    assert!(
+        subscription(
+            Url::parse(&url).unwrap(),
+            Some(Route {
+                addr,
+                credential: Some(&Arc::downgrade(&wrong))
+            }),
+            8
+        )
+        .unwrap_err()
+        .contains("407")
+    );
     let (body, note) = subscription(Url::parse(&url).unwrap(), Some(route), 8).unwrap();
     assert_eq!(body, "PASS");
     assert!(note.contains("1.0 GiB"));
+    assert!(note.contains("2030-01-01 UTC"));
     worker.join().unwrap();
     drop(key);
     assert!(probe(&url, route, 8, None).is_err());

@@ -6,6 +6,8 @@ import tomllib
 
 def run(exe, home):
     base=home/'KazenloRustPreview'
+    base.mkdir()
+    (base/'prefs.kzp').write_bytes(b'damaged')
     p=subprocess.Popen([exe],cwd=exe.parent,env=dict(os.environ,LOCALAPPDATA=str(home),KAZENLO_DATA_DIR=str(Path(home)/'KazenloRustPreview')))
     try:
         h=wt.HWND(wait(lambda:window(p.pid)))
@@ -20,6 +22,7 @@ def run(exe, home):
             for msg in [512,513,514]:
                 assert user.PostMessageW(h,msg,int(msg==513),pos)
             time.sleep(.45)
+        assert (base/'prefs.kzp.bak').read_bytes()==b'damaged'
         click(80,218)
         click(460,367)
         click(330,bottom) # insert a rule
@@ -41,6 +44,7 @@ def run(exe, home):
         click(1020,110)
         click(1036,310) # delete the added rule
         click(990,bottom)
+        wait(lambda: len(read()[0]['rules'])==1)
         doc,yaml=read()
         assert len(doc['rules'])==1 and doc['rules'][0]['action']=='reject',doc
         assert 'DOMAIN-SUFFIX,example.invalid,DIRECT' not in yaml
@@ -60,7 +64,7 @@ def run(exe, home):
         click(901,bottom)
         assert 'guard: true' in crypt(prefs.read_bytes(),False).decode()
         assert not (base/'session.toml').exists() and not (base/'session.yaml').exists()
-        print("PASS advanced settings encrypted save and cancel, no running core")
+        print("PASS corrupt prefs backed up, advanced settings encrypted save and cancel, no running core")
     finally:
         if window(p.pid):
             user.PostMessageW(wt.HWND(window(p.pid)),16,0,0)

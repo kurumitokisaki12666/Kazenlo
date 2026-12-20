@@ -31,13 +31,16 @@ fn format_command(exe_path: &str, silent: bool) -> String {
     }
 }
 
-fn parse_command(raw: &str) -> (bool, bool) {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
-        return (false, false);
+fn parse_command(raw: &str, exe: &str) -> (bool, bool) {
+    for silent in [false, true] {
+        if raw
+            .trim()
+            .eq_ignore_ascii_case(&format_command(exe, silent))
+        {
+            return (true, silent);
+        }
     }
-    let silent = trimmed.to_ascii_lowercase().contains("--silent");
-    (true, silent)
+    (false, false)
 }
 
 unsafe fn read_run_value(hkey: HKEY) -> Option<String> {
@@ -96,7 +99,11 @@ pub fn handle(raw: &str) -> Result<Value, String> {
         let existing = unsafe { read_run_value(hkey) };
         let (enabled, silent) = existing
             .as_deref()
-            .map(parse_command)
+            .and_then(|cmd| {
+                std::env::current_exe()
+                    .ok()
+                    .map(|exe| parse_command(cmd, &exe.to_string_lossy()))
+            })
             .unwrap_or((false, false));
         Ok(json!({ "enabled": enabled, "silent": silent }))
     } else if req.action == "set" {
@@ -142,13 +149,21 @@ mod tests {
 
     #[test]
     fn formats_and_parses_autostart_command_lines() {
+        let exe = r"C:\Program Files\Kazenlo\Kazenlo.exe";
+        assert_eq!(
+            parse_command(
+                r#""C:\Program Files\Kazenlo Rust\kazenlo-desktop.exe""#,
+                exe
+            ),
+            (false, false)
+        );
         let normal = format_command(r"C:\Program Files\Kazenlo\Kazenlo.exe", false);
         assert_eq!(normal, r#""C:\Program Files\Kazenlo\Kazenlo.exe""#);
-        assert_eq!(parse_command(&normal), (true, false));
+        assert_eq!(parse_command(&normal, exe), (true, false));
 
         let silent = format_command(r"C:\Program Files\Kazenlo\Kazenlo.exe", true);
         assert_eq!(silent, r#""C:\Program Files\Kazenlo\Kazenlo.exe" --silent"#);
-        assert_eq!(parse_command(&silent), (true, true));
-        assert_eq!(parse_command("   "), (false, false));
+        assert_eq!(parse_command(&silent, exe), (true, true));
+        assert_eq!(parse_command("   ", exe), (false, false));
     }
 }

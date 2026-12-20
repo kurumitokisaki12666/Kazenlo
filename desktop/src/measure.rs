@@ -202,7 +202,7 @@ pub fn speed(
     std::thread::scope(|scope| {
         for _ in 0..4 {
             scope.spawn(|| {
-                let mut cb = |n: usize| {
+                let cb = |n: usize| {
                     if cancel.load(Ordering::Acquire) || start.elapsed() >= Duration::from_secs(10)
                     {
                         return false;
@@ -215,7 +215,11 @@ pub fn speed(
                     );
                     bytes.fetch_add(n as u64, Ordering::Relaxed) + (n as u64) < LIMIT
                 };
-                let _ = crate::wire::probe(site.1, endpoint, 110_000_000, Some(&mut cb));
+                let _ = crate::wire::download(site.1, endpoint, cb, || {
+                    cancel.load(Ordering::Acquire)
+                        || start.elapsed() >= Duration::from_secs(10)
+                        || bytes.load(Ordering::Relaxed) >= LIMIT
+                });
                 completed.fetch_add(1, Ordering::Release);
             });
         }
@@ -489,4 +493,38 @@ fn authenticated_diagnostics_no_origin_credentials() {
         rows[0].1.ends_with(" · 16 B"),
         "four authenticated readers must each receive four bytes"
     );
+}
+
+#[test]
+fn cancel_stalled_body() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let signal = cancel.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        assert!(stream.read(&mut [0; 1024]).unwrap() > 0);
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 80000\r\n\r\nx")
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(120));
+        signal.store(true, Ordering::Release);
+        let at = Instant::now();
+        std::thread::sleep(Duration::from_secs(2));
+        drop(stream);
+        at
+    });
+    let rows = speed(
+        ("test", "http://speed.invalid/"),
+        Route {
+            addr,
+            credential: None,
+        },
+        cancel,
+        |_| {},
+    );
+    let end = Instant::now();
+    assert_eq!(rows[0].1, "已取消");
+    assert!(end.duration_since(server.join().unwrap()) < Duration::from_secs(1));
 }

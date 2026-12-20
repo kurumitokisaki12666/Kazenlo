@@ -321,7 +321,14 @@ fn mutate(r: &mut Vec<Row>, op: &str, i: usize) -> Result<()> {
             r[i].content = "".into()
         }
         "del" => {
+            let parent = (0..i).rev().find(|j| r[*j].depth < r[i].depth);
             r.drain(i..stop);
+            if let Some(j) = parent
+                && r[j].optional
+                && end(r, j) == j + 1
+            {
+                r[j].content = "".into();
+            }
         }
         "up" if i > 0 => {
             if let Some(p) = (0..i).rev().find(|j| r[*j].depth <= r[i].depth)

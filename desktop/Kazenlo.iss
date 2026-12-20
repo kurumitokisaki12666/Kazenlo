@@ -1,11 +1,11 @@
-﻿#define Version "0.7.4"
+﻿#define Version "0.7.5"
 [Setup]
 AppId={{5A17F354-44D3-4F9F-B115-C4599719BB56}
 AppName=Kazenlo
 AppVersion={#Version}
 VersionInfoVersion={#Version}.0
 AppPublisher=Kazenlo
-DefaultDirName={autopf}\Kazenlo
+DefaultDirName={autopf}\Kazenlo Desktop
 DefaultGroupName=Kazenlo
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
@@ -19,13 +19,19 @@ SolidCompression=yes
 WizardStyle=modern
 CloseApplications=yes
 CloseApplicationsFilter=Kazenlo.exe,kazenlo-desktop.exe,AvenRoute.exe,wintun.dll
-UsePreviousAppDir=no
+UsePreviousAppDir=yes
 RestartApplications=no
 ShowLanguageDialog=no
 [Languages]
 Name: "chinesesimplified"; MessagesFile: "..\installer\ChineseSimplified.isl"
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
+[InstallDelete]
+; Reuse the Inno-registered directory. Only remove the retired executable
+; and its exact shortcut names. Never recursively delete user directories.
+Type: files; Name: "{app}\kazenlo-desktop.exe"
+Type: files; Name: "{autoprograms}\Kazenlo Rust\Kazenlo Rust.lnk"
+Type: files; Name: "{autodesktop}\Kazenlo Rust.lnk"
 [Files]
 Source: "{#Bin}\Kazenlo.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Bin}\AvenRoute.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -42,7 +48,7 @@ Name: "{autodesktop}\Kazenlo"; Filename: "{app}\Kazenlo.exe"; Tasks: desktopicon
 Filename: "{app}\Kazenlo.exe"; Description: "启动 Kazenlo"; Flags: nowait postinstall skipifsilent runasoriginaluser unchecked
 
 [Code]
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function CheckLocks(Dir: String): String;
 var
   Files: array[0..3] of String;
   I: Integer;
@@ -55,16 +61,25 @@ begin
   Files[3] := 'kazenlo-desktop.exe';
   Result := '';
   for I := 0 to 3 do begin
-    F := ExpandConstant('{app}\') + Files[I];
+    F := AddBackslash(Dir) + Files[I];
     if FileExists(F) then begin
       try
         H := TFileStream.Create(F, fmOpenReadWrite or fmShareExclusive);
         H.Free;
       except
-        Result := '文件正在使用或不可写。请从托盘选择“停止内核并退出”，再重试。' + Files[I];
+        Result := '文件正在使用或不可写。请从托盘选择“停止内核并退出”，再重试。 文件：' + Files[I];
         exit;
       end;
 
     end;
   end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := CheckLocks(ExpandConstant('{app}'));
+  if Result = '' then
+    Result := CheckLocks(ExpandConstant('{autopf}\Kazenlo Rust'));
+  if (Result = '') and FileExists(ExpandConstant('{app}\flutter_windows.dll')) then
+    Result := '此目录已有 Flutter 版，请选择独立的安装目录。';
 end;

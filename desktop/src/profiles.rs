@@ -18,9 +18,13 @@ impl App {
             return Err("请等待更新完成".into());
         }
         let mut profile = Profile::load(path)?;
-        Engine::check(&self.dir, &profile.runtime(17890)?)?;
-        profile.interval = 0;
-        self.finish_download(library::new_path(&self.dir)?, false, Ok(profile))
+        self.validate(move |dir| {
+            Engine::check(&dir, &profile.runtime(17890)?)?;
+            profile.interval = 0;
+            Ok(Box::new(move |app| {
+                app.finish_download(library::new_path(&app.dir)?, false, Ok(profile))
+            }))
+        })
     }
     pub(super) fn profile_rows(&self) -> Vec<Item> {
         let mut items = Vec::new();
@@ -362,10 +366,27 @@ impl App {
             None
         };
         self.profile = path;
+        let mut restarted = false;
         let switch = (|| {
             let next = self.read_profile()?;
-            if self.core.is_some() && self.native_source()?.is_some() {
-                return Err("TOML 双端口需要停止后再切换".into());
+            let raw = self.native_source()?;
+            if let Some(c) = &self.core {
+                let restart = raw.is_some() || c.native.is_some() || {
+                    let (config, port) = engine::configured(&next, &c.ctl, &c.prefs)?;
+                    let config: Json = serde_yaml::from_str(&config).map_err(|_| "运行参数无效")?;
+                    port != c.port
+                        || config["authentication"].get(0).and_then(Json::as_str)
+                            != c.credential.as_deref()
+                };
+                if restart {
+                    if c.proxy || c.tun {
+                        return Err("入口变更需要重启内核，请先关闭系统代理或 TUN".into());
+                    }
+                    restarted = true;
+                    self.stop()?;
+                    self.start()?;
+                    return self.save();
+                }
             }
             if let Some(c) = &mut self.core {
                 c.reload(&next)?;
@@ -388,6 +409,13 @@ impl App {
         })();
         if let Err(e) = switch {
             self.profile = old;
+            if restarted {
+                if self.core.is_some() {
+                    self.stop()?;
+                }
+                self.start().map_err(|_| format!("{e}，恢复原配置失败"))?;
+                return Err(format!("{e}，已恢复原配置"));
+            }
             return Err(e);
         }
         self.after_change()?;

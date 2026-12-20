@@ -102,28 +102,32 @@ impl App {
         }
         profile.overrides = override_rules;
         let next = profile.runtime(17890)?;
-        Engine::check(&self.dir, &next)?;
-        if let Some(file) = managed {
-            self.finish_download(file, false, Ok(profile))?;
-        } else {
-            let file = library::new_path(&self.dir)?;
-            profile.save(&file)?;
-            self.upsert(profile.summary(file.clone()));
-            if let Err(e) = self.change_profile(Some(file.clone())) {
-                if self.profile.as_ref() != Some(&file) && fs::remove_file(&file).is_ok() {
-                    self.profiles.retain(|entry| entry.file != file);
+        self.validate(move |dir| {
+            Engine::check(&dir, &next)?;
+            Ok(Box::new(move |app| {
+                if let Some(file) = managed {
+                    app.finish_download(file, false, Ok(profile))?;
+                } else {
+                    let file = library::new_path(&app.dir)?;
+                    profile.save(&file)?;
+                    app.upsert(profile.summary(file.clone()));
+                    if let Err(e) = app.change_profile(Some(file.clone())) {
+                        if app.profile.as_ref() != Some(&file) && fs::remove_file(&file).is_ok() {
+                            app.profiles.retain(|entry| entry.file != file);
+                        }
+                        return Err(e);
+                    }
                 }
-                return Err(e);
-            }
-        }
-        self.close_editor();
-        self.notice = if self.core.is_some() {
-            "规则已保存并加载"
-        } else {
-            "已保存至配置，下次启动生效"
-        }
-        .into();
-        Ok(())
+                app.close_editor();
+                app.notice = if app.core.is_some() {
+                    "规则已保存并加载"
+                } else {
+                    "已保存至配置，下次启动生效"
+                }
+                .into();
+                Ok(())
+            }))
+        })
     }
     pub(super) fn restore_rewrite(&self) -> Result<()> {
         let file = self.dir.join("http.rules");
@@ -594,26 +598,38 @@ impl App {
                     }
                     let yaml = library::convert_toml(raw)?;
                     engine::NativePorts::parse(raw)?;
-                    Engine::check_toml(&self.dir, raw)?;
-                    p.toml_source = Some(raw.into());
-                    p.yaml = yaml;
-                    p.overrides = None;
-                    p.updated = library::now();
-                    p.save(&file)?;
-                    self.upsert(p.summary(file));
-                    self.close_editor();
-                    self.notice = "已保存原生 TOML，启动后生效".into();
+                    let raw = raw.to_owned();
+                    return self.validate(move |dir| {
+                        Engine::check_toml(&dir, &raw)?;
+                        Ok(Box::new(move |app| {
+                            p.toml_source = Some(raw);
+                            p.yaml = yaml;
+                            p.overrides = None;
+                            p.updated = library::now();
+                            p.save(&file)?;
+                            app.upsert(p.summary(file));
+                            app.close_editor();
+                            app.notice = "已保存原生 TOML，启动后生效".into();
+                            Ok(())
+                        }))
+                    });
                 } else if let Some(v) = cmd.strip_prefix("prefs:") {
                     let pref = crate::prefs::Prefs::parse(v.as_bytes())?;
                     let source = self.read_profile()?;
-                    Engine::check_with(&self.dir, &source, &pref)?;
-                    pref.save(&self.dir)?;
-                    if let Some(c) = self.core.as_mut() {
-                        c.prefs.guard = pref.guard;
-                    }
-                    self.auto_kernel = pref.auto_kernel;
-                    self.close_editor();
-                    self.notice = "已保存，运行参数下次启动内核生效".into();
+                    return self.validate(move |dir| {
+                        Engine::check_with(&dir, &source, &pref)?;
+                        Ok(Box::new(move |app| {
+                            pref.save(&app.dir)?;
+                            if let Some(c) = app.core.as_mut() {
+                                c.update_bypass(&pref.bypass)?;
+                                c.prefs.guard = pref.guard;
+                            }
+                            app.auto_kernel = pref.auto_kernel;
+                            app.close_editor();
+                            app.notice = "已保存，运行参数下次启动内核生效".into();
+                            Ok(())
+                        }))
+                    });
                 } else if let Some(v) = cmd.strip_prefix("save:") {
                     self.set_rewrite(serde_yaml::from_str(v).map_err(|_| "重写 YAML 无效")?)?;
                 } else if let Some(v) = cmd.strip_prefix("rules:") {
