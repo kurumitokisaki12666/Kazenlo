@@ -33,9 +33,15 @@ fn check_rule(line: &str) -> Result<()> {
 }
 impl App {
     pub(super) fn open_editor(&self, kind: &'static str, data: String) {
+        self.open_target(kind, data, String::new())
+    }
+    pub(super) fn open_target(&self, kind: &'static str, data: String, target: String) {
         let page = self.page;
         let _ = self.view.upgrade_in_event_loop(move |w| {
             if w.get_page() == page {
+                w.set_target_id(target.into());
+                w.set_initial(data.clone().into());
+                w.set_modified(false);
                 w.set_kind(kind.into());
                 if kind == "rules" {
                     w.set_raw_mode(false);

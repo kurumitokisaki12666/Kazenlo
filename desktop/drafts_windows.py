@@ -18,7 +18,7 @@ def run(exe,home,kind):
                 assert user.PostMessageW(h,msg,int(msg==513),pos)
             time.sleep(.55)
         click(80,218)
-        click(460,317 if kind=='yaml' else 367)
+        click(490 if kind=='yaml' else 650,207)
         click(314 if kind=='yaml' else 990,rect.bottom/s-56)
         wait(lambda:len(list(base.glob('*.kz')))==1)
         wait(lambda:(base/'state.json').exists())
@@ -34,8 +34,8 @@ def run(exe,home,kind):
             data["toml_source"] = "\ufeff# 注释\r\n" + data["toml_source"].replace("\n", "\r\n")
             file.write_bytes(crypt(json.dumps(data).encode(), True))
             click(431,86)
-            click(320,207)
-            click(991,rect.bottom/s-56)
+            click(480,323) # local card: Edit
+            click(880,103) # explicit save as copy
             wait(lambda:len(list(base.glob("*.kz")))==2)
             copy = next(x for x in base.glob("*.kz") if x != file)
             restored = json.loads(crypt(copy.read_bytes(),False))

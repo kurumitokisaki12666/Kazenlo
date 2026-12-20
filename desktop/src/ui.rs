@@ -2,7 +2,7 @@ slint::slint! { #[edition = "1.19"]
 import { ListView, TextEdit } from "std-widgets.slint";
 export global Palette { pure callback lens(float,float,float,float,bool,float)->image; in-out property<bool> light; }
 export struct FormRow { key:string, title:string, ty:string, content:string, depth:int, entry:bool, secret:bool, optional:bool, origin:int }
-export struct Entry { usage:float, expires:string, delay:int, flag:image, name:string, note:string, chosen:bool, action:string, }
+export struct Entry { online:bool,scheduled:bool,quota:string, usage:float, expires:string, delay:int, flag:image, name:string, note:string, chosen:bool, action:string, }
 export component Tray inherits SystemTrayIcon {
     icon: @image-url("../../assets/app_icon.png");
     tooltip: "Kazenlo";
@@ -74,6 +74,7 @@ component Action inherits Rectangle {
     }
 }
 component Field inherits Rectangle {
+    clip:true;
     in property<string> prompt;
     in property<bool> secret:false;
     in-out property<string> value <=> editor.text;
@@ -84,7 +85,7 @@ component Field inherits Rectangle {
     if value=="": Sub {x:12px;width:parent.width - 24px;height:100%;text:root.prompt;}
     editor:= TextInput {
         x:12px;width:parent.width - 24px;height:100%;font-size:14px;color:Palette.light ? #15233a : #f5f7ff;
-        single-line:true;vertical-alignment:center;
+        single-line:true;wrap:no-wrap;vertical-alignment:center;
         input-type:root.secret ? password : text;
         accepted=>{root.accepted();}
         edited=>{root.changed(self.text);}
@@ -193,12 +194,33 @@ export component Desktop inherits Window {
     in property<bool> managed;
     in property<bool> remote;
     private property<string> input;
+    in-out property<string> initial;
+    in-out property<string> target-id;
+    in-out property<bool> modified;
+    in property<string> summary;
+    in property<bool> privacy;
+    private property<bool> shield:root.privacy;
+    changed privacy => {root.shield=root.privacy;}
+    private property<string> rename-id;
+    private property<string> delete-id;
     private property<bool> renaming;
+    private property<int> pending-page:-2;
+    private property<bool> locked:root.validating || root.fetching || root.busy;
+    function leave(n:int){
+        root.pending-page=-2;root.editing=false;root.target-id="";root.initial="";root.draft="";root.modified=false;
+        root.rule-op("clear",0,"");root.form-op("clear",0,"");
+        if n>=0 {root.navigate(n);}
+    }
+    function request-leave(n:int){
+        if !root.locked {
+            if root.modified || root.initial!=root.draft {root.pending-page=n;}else{root.leave(n);}
+        }
+    }
     private property<bool> removing;
     private property<length> list-top:page==6 && network ? 112px : page==2 ? 164px : page==7 || page==1 || page==3 || page==4 || page==5 ? 112px : 62px;
     function submit(){
         if(root.input!="" && !root.fetching && !root.validating){
-            root.command((root.page==7 ? "probe:" : root.renaming ? "rename:" : "import:")+root.input);
+            root.command((root.page==7 ? "probe:" : root.renaming ? "card:rename:"+root.rename-id+":" : "import:")+root.input);
             root.input="";root.renaming=false;
         }
     }
@@ -221,7 +243,7 @@ export component Desktop inherits Window {
     in property <[Entry]> nodes;
     in property <[Entry]> entries;
     in property <int> groups-len;
-    private property<bool> wide-config: page==2 && self.width>=1250px;
+    private property<bool> wide-config: page==2 && self.width>=1080px;
     private property <bool> grid: page==1 && self.width>=960px && entries.length>groups-len;
     in property <string> subtitle;
     in property <string> tool;
@@ -238,7 +260,8 @@ export component Desktop inherits Window {
     private property <length> bottom:max(194px,min(254px,self.height*0.34));
     private property <length> item-h:(bottom - 12px)/4;
     private property <bool> ready:running && !busy;
-    function go(n:int) {if root.editing {return;}root.input="";root.renaming=false;root.removing=false;root.page=n;root.command("page:"+n);}
+    function go(n:int) {if root.editing {root.request-leave(n);return;}root.navigate(n);}
+    function navigate(n:int){root.delete-id="";root.input="";root.renaming=false;root.removing=false;root.page=n;root.command("page:"+n);}
     if glass: Rectangle {x:0;y:0;width:100%;height:100%;Image {width:100%;height:100%;image-fit:fill;source:Palette.lens(0,0,parent.width/1px,parent.height/1px,Palette.light,0);}}
     Panel {
         x:10px;y:10px;width:root.rail - 10px;height:root.height - 20px;
@@ -270,7 +293,7 @@ export component Desktop inherits Window {
         Sub {x:90px;width:parent.width - 310px;y:0;height:78px;text:root.endpoint;}
         Rectangle { x:parent.width - 201px;y:35px;width:9px;height:9px;border-radius:5px;background:root.busy ? #f6b956 : root.running ? #52e198 : #8491a3;}
         Label { x:parent.width - 183px;y:0;height:78px;width:80px;text:root.status;font-size:14px;}
-        Button { x:parent.width - 92px;y:21px;width:92px;enabled:!root.busy;primary:!root.running;
+        Button { x:parent.width - 92px;y:21px;width:92px;enabled:!root.locked;primary:!root.running;
             caption:root.running ? "停止" : "启动";invoke=>{root.busy=true;root.command("power");}
         }
         if root.message!="": Action {
@@ -371,8 +394,9 @@ export component Desktop inherits Window {
         }
         if root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
+            if root.target-id!="": Button{x:parent.width - 250px;y:7px;width:120px;caption:"另存为副本";enabled:!root.locked;invoke=>{if root.kind=="toml"{root.form-op("copy",0,"");}else{root.command("copy-draft:"+root.draft);}}}
             if root.kind=="yaml" || root.kind=="toml": Button{x:parent.width - 120px;y:7px;width:104px;caption:"保存草稿";enabled:!root.validating && !root.fetching;invoke=>{if root.kind=="toml"{root.form-op("stash",0,"");}else{root.command("stash:yaml:"+root.draft);}}}
-            Sub{x:18px;y:10px;width:parent.width - (root.kind=="yaml" || root.kind=="toml" ? 142px : 32px);height:32px;text:root.form-error!="" ? root.form-error : root.kind=="native" ? "原生 TOML · 依次匹配，点击切换方式和动作 · 停止内核后可保存" : root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 保存前请核对规则 · cron 使用 UTC 五段式 · 逐行脚本返回字符串" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "TOML · 原生 SOCKS5 与 HTTP CONNECT 双端口 · 切换前先停止内核" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
+            Sub{x:18px;y:10px;width:parent.width - (root.target-id!="" ? 270px : root.kind=="yaml" || root.kind=="toml" ? 142px : 32px);height:32px;text:root.form-error!="" ? root.form-error : root.kind=="batch" ? "批量导入 · 每行一个节点链接，检查后再确认导入" : root.target-id!="" ? "编辑本地配置 · 保存会更新原文件，使用中的配置会同时应用" : root.kind=="native" ? "原生 TOML · 依次匹配，点击切换方式和动作 · 停止内核后可保存" : root.kind=="rules" ? "每行一条 · 方式,匹配值,动作 · 从上往下匹配，MATCH 放最后" : root.kind=="rewrite" ? "YAML · 保存前请核对规则 · cron 使用 UTC 五段式 · 逐行脚本返回字符串" : root.kind=="prefs" ? "高级设置 · 运行参数在下次启动内核时生效" : root.kind=="toml" ? "TOML · 原生 SOCKS5 与 HTTP CONNECT 双端口 · 切换前先停止内核" : "本地 YAML 副本 · 含节点凭据，请勿分享。保存后不随原订阅更新。";}
             if root.kind=="rules" && !root.raw-mode: ListView{
                 x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;
                 for line[i] in root.rule-lines: Rectangle {
@@ -428,10 +452,10 @@ export component Desktop inherits Window {
             if root.kind=="rules" && !root.raw-mode: Button{x:79px;y:parent.height - 52px;width:60px;caption:"添加";invoke=>{root.rule-op("add",0,"");}}
             if root.kind=="rules" && root.managed: Button{x:144px;y:parent.height - 52px;width:112px;caption:"恢复原规则";invoke=>{root.command("ext:original");}}
             if root.kind=="toml": Button{x:143px;y:parent.height - 52px;width:68px;caption:"导出";enabled:!root.validating && !root.fetching;invoke=>{root.form-op("write",0,"");}}
-            if root.kind=="toml": Button{x:215px;y:parent.height - 52px;width:106px;caption:"另存并应用";enabled:!root.validating && !root.fetching;invoke=>{root.form-op("apply",0,"");}}
-            if root.kind=="yaml": Button{x:16px;y:parent.height - 52px;width:132px;caption:"另存并应用";enabled:!root.validating && !root.fetching;invoke=>{root.command("apply-draft:"+root.draft);}}
-            Button{x:parent.width - (root.form && root.kind!="rewrite" ? 237px : 288px);y:parent.height - 52px;width:root.form && root.kind!="rewrite" ? 65px : 96px;caption:"取消";enabled:!root.validating && !root.fetching;invoke=>{root.draft="";root.editing=false;root.rule-op("clear",0,"");root.form-op("clear",0,"");}}
-            Button{x:parent.width - 166px;y:parent.height - 52px;width:148px;primary:true;caption:root.fetching || root.validating ? "校验中" : root.kind=="native" || root.kind=="prefs" ? "校验并保存" : root.kind=="yaml" || root.kind=="toml" ? "校验并另存" : "校验并应用";enabled:!root.validating && !root.fetching;invoke=>{if root.form{root.form-op("save",0,"");}else if root.kind=="rules" && !root.raw-mode{root.rule-op("save",0,"");}else{root.command((root.kind=="rules" ? "ext:rules:" : root.kind=="rewrite" ? "ext:save:" : root.kind=="prefs" ? "ext:prefs:" : root.kind=="toml" ? "toml:" : "draft:")+root.draft);}}}
+            if root.kind=="toml" && root.target-id=="": Button{x:215px;y:parent.height - 52px;width:106px;caption:"另存并应用";enabled:!root.validating && !root.fetching;invoke=>{root.form-op("apply",0,"");}}
+            if root.kind=="yaml" && root.target-id=="": Button{x:16px;y:parent.height - 52px;width:132px;caption:"另存并应用";enabled:!root.validating && !root.fetching;invoke=>{root.command("apply-draft:"+root.draft);}}
+            Button{x:parent.width - (root.form && root.kind!="rewrite" ? 237px : 288px);y:parent.height - 52px;width:root.form && root.kind!="rewrite" ? 65px : 96px;caption:"取消";enabled:!root.validating && !root.fetching;invoke=>{root.request-leave(-1);}}
+            Button{x:parent.width - 166px;y:parent.height - 52px;width:148px;primary:true;caption:root.fetching || root.validating ? "校验中" : root.kind=="batch" ? "确认导入" : root.target-id!="" ? "保存到原配置" : root.kind=="native" || root.kind=="prefs" ? "校验并保存" : root.kind=="yaml" || root.kind=="toml" ? "校验并另存" : "校验并应用";enabled:!root.validating && !root.fetching;invoke=>{if root.kind=="batch"{root.command("import:"+root.draft);}else if root.form{root.form-op("save",0,"");}else if root.kind=="rules" && !root.raw-mode{root.rule-op("save",0,"");}else{root.command((root.kind=="rules" ? "ext:rules:" : root.kind=="rewrite" ? "ext:save:" : root.kind=="prefs" ? "ext:prefs:" : root.kind=="toml" ? "toml:" : "draft:")+root.draft);}}}
         }
         if root.page!=0 && !root.editing: Panel {
             y:root.top;width:parent.width;height:parent.height - root.top - 22px;glass:root.glass;
@@ -446,10 +470,11 @@ export component Desktop inherits Window {
             if root.page==2 || root.page==7: Rectangle{
                 x:18px;y:60px;width:parent.width - 36px;height:40px;
                 if root.page==7:Button{x:parent.width - 193px;width:84px;caption:"默认值";invoke=>{root.input="http://www.gstatic.com/generate_204";}}
-                Field {x:0;width:parent.width - (root.page==7 ? 204px : 110px);secret:root.page==2 && !root.renaming;
+                Field {x:0;width:parent.width - (root.page==7 ? 204px : 178px);secret:root.shield && root.page==2 && !root.renaming;
                     prompt:root.page==7 ? "测速地址 · HTTP(S) 204 或空响应" : root.renaming ? "输入新名称" : "粘贴订阅 URL、Base64 或节点链接";
                     value<=>root.input;accepted=>{root.submit();}
                 }
+                if root.page==2:Button{x:parent.width - 171px;width:65px;caption:root.renaming ? "取消" : root.shield ? "显示" : "隐藏";invoke=>{if root.renaming{root.input="";root.renaming=false;}else{root.shield=!root.shield;}}}
                 Button{x:parent.width - 98px;width:98px;primary:true;caption:root.page==7 ? "保存测速" : root.renaming ? "保存名称" : "导入";
                     enabled:!root.validating && !root.fetching && root.input!="";invoke=>{root.submit();}}
             }
@@ -461,13 +486,11 @@ export component Desktop inherits Window {
             }
             if root.page==2: HorizontalLayout {
                 x:18px;y:112px;width:parent.width - 36px;height:36px;spacing:8px;
-                Button{caption:"编辑副本";enabled:!root.validating && !root.fetching;invoke=>{root.command("edit");}}
-                Button{caption:"批量粘贴";enabled:!root.validating && !root.fetching;invoke=>{root.command("paste");}}
-                Button{caption:root.renaming ? "取消" : "重命名";enabled:root.managed;invoke=>{root.input="";root.renaming=!root.renaming;}}
-                Button{caption:"定时更新";enabled:root.remote;invoke=>{root.command("interval");}}
-                Button{caption:root.removing ? "确认删除" : "删除当前";enabled:root.managed && !root.running && !root.fetching;invoke=>{
-                    if root.removing{root.command("delete");}root.removing=!root.removing;
-                }}
+                Button{caption:"批量粘贴";enabled:!root.locked;invoke=>{root.command("paste");}}
+                Button{caption:"新建 YAML";enabled:!root.locked;invoke=>{root.command("new-yaml");}}
+                Button{caption:"新建 TOML";enabled:!root.locked;invoke=>{root.command("new-toml");}}
+                Button{caption:"直连示例";enabled:!root.locked;invoke=>{root.command("sample");}}
+                Button{caption:"导出当前";enabled:!root.locked;invoke=>{root.command("export-config");}}
             }
             if root.page==1 || root.page==3 || root.page==4 || root.page==5: Rectangle {
                 x:18px;y:60px;height:40px;width:parent.width - 36px;
@@ -521,34 +544,42 @@ export component Desktop inherits Window {
                     }
                 }
             }
-            if root.wide-config: Rectangle{
-                x:8px;y:root.list-top;width:parent.width - 16px;height:parent.height - root.list-top - 12px;
-                for pane in 2: Rectangle{
-                    width:pane==0 ? parent.width*0.6 - 6px : parent.width*0.4 - 6px;
-                    x:pane==0 ? 0px : parent.width*0.6 + 6px;
-                    border-radius:16px;background:Palette.light ? #ffffff99 : #ffffff08;
-                    Label{x:16px;y:6px;height:40px;text:pane==0 ? "已导入配置" : "新建与导出";font-weight:600;}
-                    if pane==0 && root.entries.length==4:Sub{x:16px;y:50px;height:36px;text:"粘贴订阅或导入本地文件";}
-                    ListView{
-                        x:5px;y:48px;width:parent.width - 10px;height:parent.height - 58px;
-                        for r in (pane==0 ? max(0,root.entries.length - 4) : min(4,root.entries.length)):Rectangle{
-                            private property<Entry> data:root.entries[pane==0 ? r : root.entries.length - 4 + r];
-                            height:data.action.starts-with("refresh:") ? 64px : 50px;
-                            if !data.action.starts-with("refresh:"):Row{
-                                width:parent.width;name:data.name;note:data.note;chosen:data.chosen;
-                                enabled:!root.busy;invoke=>{if parent.data.action!=""{root.command(parent.data.action);}}
-                            }
-                            if data.action.starts-with("refresh:"):Action{
-                                height:60px;width:parent.width;enabled:!root.busy;hint:data.name;invoke=>{root.command(parent.data.action);}
-                                Sub{x:12px;y:0px;width:parent.width - 108px;height:40px;wrap:word-wrap;text:data.name;}
-                                Usage{x:12px;y:40px;width:parent.width - 110px;value:data.usage;expiry:data.expires;}
-                                Label{x:parent.width - 85px;width:82px;height:60px;text:"立即更新";color:Palette.light ? #145ab7 : #7abaff;}
+            if root.page==2: Rectangle {
+                x:18px;y:root.list-top;width:parent.width - 36px;height:parent.height - root.list-top - 12px;
+                private property<length> side:root.wide-config ? min(350px,self.width*0.36) : 0px;
+                if root.entries.length==0:Sub{x:12px;y:12px;width:parent.width - parent.side - 20px;height:52px;text:"暂无配置 · 粘贴订阅链接或选择本地文件";}
+                ListView {
+                    width:parent.width - parent.side;height:parent.height;
+                    for data in root.entries: Rectangle {
+                        height:116px;
+                        Rectangle {
+                            x:0px;y:0px;width:parent.width - 12px;height:108px;border-radius:16px;
+                            background:data.chosen ? (Palette.light ? #e6f1ff : #203654) : (Palette.light ? #ffffffbd : #ffffff0b);
+                            border-width:1px;border-color:data.chosen ? #478ff6 : #8899aa28;
+                            Label{x:14px;y:5px;height:26px;width:parent.width - 178px;font-weight:600;text:data.name;}
+                            Sub{x:parent.width - 160px;y:5px;height:26px;width:146px;horizontal-alignment:right;text:data.note+(data.chosen ? "   ·   使用中" : "");}
+                            Sub{x:14px;y:33px;height:22px;width:parent.width*0.52 - 18px;text:data.online ? (data.quota=="" ? "远程订阅 · 未提供用量" : data.quota) : data.action=="" ? "外部文件 · 编辑另存副本" : "本地配置";}
+                            if data.online:Usage{x:parent.width*0.52;y:36px;width:parent.width*0.48 - 14px;value:data.usage;expiry:data.expires;}
+                            HorizontalLayout {
+                                x:12px;y:63px;height:36px;width:min(parent.width - 24px,570px);spacing:6px;
+                                if data.action!="":Button{caption:data.chosen ? "当前" : "切换";primary:!data.chosen;enabled:!root.locked && !data.chosen;invoke=>{root.command("use:"+data.action);}}
+                                if data.online:Button{caption:"更新";enabled:!root.locked;invoke=>{root.command("refresh:"+data.action);}}
+                                Button{caption:data.online || data.action=="" ? "编辑副本" : "编辑";enabled:!root.locked;invoke=>{root.command(data.action=="" ? "edit" : "card:edit:"+data.action);}}
+                                if data.action!="":Button{caption:"重命名";enabled:!root.locked && !root.privacy;invoke=>{root.rename-id=data.action;root.input=data.name;root.renaming=true;}}
+                                if data.online:Button{caption:data.scheduled ? "定时 6h" : "定时关";enabled:!root.locked;invoke=>{root.command("card:interval:"+data.action);}}
+                                if data.action!="":Button{caption:root.delete-id==data.action ? "确认删除" : "删除";enabled:!root.locked && !(root.running && data.chosen);invoke=>{if root.delete-id==data.action {root.command("card:delete:"+data.action);root.delete-id="";}else{root.delete-id=data.action;}}}
                             }
                         }
                     }
                 }
+                if root.wide-config: Rectangle {
+                    x:parent.width - parent.side + 6px;width:parent.side - 6px;height:208px;border-radius:16px;background:Palette.light ? #ffffffaa : #ffffff0b;
+                    Label{x:18px;y:12px;width:parent.width - 36px;height:32px;font-weight:600;text:"当前配置";}
+                    Sub{x:18px;y:50px;width:parent.width - 36px;height:86px;wrap:word-wrap;text:root.summary;}
+                    Button{x:16px;y:151px;width:parent.width - 32px;caption:"查看节点  ›";invoke=>{root.go(1);}}
+                }
             }
-            if !root.grid && !root.wide-config: ListView {
+            if !root.grid && root.page!=2: ListView {
                 x:8px;y:root.list-top;width:parent.width - 16px;height:parent.height - root.list-top - 12px;
                 for entry[i] in root.entries: Rectangle {
                     height:50px;
@@ -566,7 +597,7 @@ export component Desktop inherits Window {
                         delay:entry.delay;flag:entry.flag;name:entry.name;note:entry.note;chosen:entry.chosen;last:i==root.entries.length - 1 || (root.page==7 && root.entries[i + 1].action=="section");
                         enabled:!root.busy && !(root.measuring && entry.action.starts-with("measure:"));invoke=>{root.removing=false;if(entry.action!="" && !entry.action.starts-with("disconnect:")){root.command(entry.action);}}
                     }
-                    if entry.action.starts-with("refresh:"):Usage{x:12px;y:32px;width:parent.width*0.62 - 12px;value:entry.usage;expiry:entry.expires;}
+
                     if entry.action.starts-with("disconnect:"): Button{
                         x:parent.width - 73px;width:68px;caption:"断开";enabled:!root.busy;
                         invoke=>{root.command(entry.action);}
@@ -581,6 +612,16 @@ export component Desktop inherits Window {
                     }
                 }
             }
+        }
+    }
+    if root.pending-page!=-2:Rectangle {
+        background:#00000066;
+        TouchArea {}
+        Rectangle{width:340px;height:150px;border-radius:20px;background:Palette.light ? #ffffff : #202b40;
+            Label{x:24px;y:17px;height:30px;text:"放弃未保存的改动？";font-weight:600;}
+            Sub{x:24px;y:49px;height:24px;text:"离开后，本次编辑的内容将丢失。";}
+            Button{x:22px;y:92px;width:142px;caption:"放弃改动";invoke=>{root.leave(root.pending-page);}}
+            Button{x:176px;y:92px;width:142px;primary:true;caption:"继续编辑";invoke=>{root.pending-page=-2;}}
         }
     }
 }

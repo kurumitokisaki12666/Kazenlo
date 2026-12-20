@@ -150,6 +150,17 @@ fn run() -> Result<(), String> {
     w.on_inspect(glass::inspect);
     let weak_editor = w.as_weak();
     w.on_form_op(move |op, i, s| {
+        if let Some(w) = weak_editor.upgrade() {
+            if w.get_validating() || w.get_fetching() {
+                return;
+            }
+            if matches!(
+                op.as_str(),
+                "value" | "add" | "del" | "toggle" | "reset" | "add-rule"
+            ) {
+                w.set_modified(true)
+            }
+        }
         if let Some(w) = weak_editor.upgrade()
             && !w.get_validating()
             && let Err(e) = forms::act(&w, &op, i as usize, s)
@@ -165,6 +176,9 @@ fn run() -> Result<(), String> {
         };
         if w.get_validating() {
             return;
+        }
+        if !matches!(op.as_str(), "clear" | "swap" | "save") {
+            w.set_modified(true)
         }
         let model = w.get_rule_lines();
         let i = i as usize;
@@ -215,7 +229,8 @@ fn run() -> Result<(), String> {
     let sender = tx.clone();
     w.on_command(move |cmd| {
         let Some(w) = weak.upgrade() else { return };
-        if w.get_validating() && app::mutates_config(cmd.as_str()) {
+        if (w.get_validating() || w.get_fetching()) && app::mutates_config(cmd.as_str()) {
+            w.set_busy(false);
             w.set_message("正在校验，请稍候".into());
             return;
         }
@@ -320,7 +335,14 @@ fn run() -> Result<(), String> {
                     .into(),
                 );
             }
-            let _ = sender.send(Event::Action(cmd.to_string()));
+            let mut action = cmd.to_string();
+            if w.get_editing()
+                && !w.get_target_id().is_empty()
+                && (cmd.starts_with("draft:") || cmd.starts_with("toml:"))
+            {
+                action = format!("replace:{}:{cmd}", w.get_target_id());
+            }
+            let _ = sender.send(Event::Action(action));
         }
     });
     let weak = w.as_weak();

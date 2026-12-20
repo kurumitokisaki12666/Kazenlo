@@ -24,7 +24,7 @@ def run(exe, home):
             time.sleep(.45)
         assert (base/'prefs.kzp.bak').read_bytes()==b'damaged'
         click(80,218)
-        click(460,367)
+        click(650,207)
         click(330,bottom) # insert a rule
         click(290,310) # domain -> domain suffix
         click(875,310) # reject -> direct

@@ -5,7 +5,7 @@ param(
   [string]$Compiler="$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
 )
 $ErrorActionPreference="Stop"
-$version="0.7.6"
+$version="0.7.7"
 $base="Kazenlo-$version-windows-x64"
 $bin=Join-Path $Out $base
 if(Test-Path -LiteralPath $bin){throw 'Use a fresh staging directory'}
@@ -20,6 +20,7 @@ foreach($name in 'wintun.dll','vcruntime140.dll','vcruntime140_1.dll','WINTUN-LI
   Copy-Item -LiteralPath "$Runtime/$name" -Destination $bin
 }
 Copy-Item -LiteralPath "$PSScriptRoot/target/release/Kazenlo.exe","$PSScriptRoot/../LICENSE","$PSScriptRoot/../assets/FLAGS-LICENSE.md","$PSScriptRoot/README.md","$PSScriptRoot/PARITY.md","$PSScriptRoot/QUICKJS-LICENSE.md" -Destination $bin
+Copy-Item "$PSScriptRoot/vendor/slint-winit/LICENSES/LicenseRef-Slint-Royalty-free-2.0.md" "$bin/SLINT-LICENSE.md"
 $dump=Get-ChildItem 'C:/Program Files/Microsoft Visual Studio/*/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe','C:/Program Files (x86)/Microsoft Visual Studio/*/*/VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe' -ErrorAction SilentlyContinue |Select-Object -Last 1
 if(!$dump){throw 'MSVC dumpbin required'}
 foreach($pe in Get-ChildItem -LiteralPath $bin -File |Where-Object Extension -in '.exe','.dll'){

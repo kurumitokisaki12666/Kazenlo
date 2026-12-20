@@ -37,7 +37,7 @@ def run(exe,home,echo):
                 time.sleep(.6)
             click(80,218)
             if not phase:
-                click(470,416) # file + direct sample + YAML + TOML
+                click(650,207) # new TOML
                 click(1010,103)
                 f=base/'editor.draft'
                 wait(f.exists)

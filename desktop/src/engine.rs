@@ -19,7 +19,7 @@ use std::{
 };
 use windows_sys::Win32::System::JobObjects::*;
 
-pub const VERSION: &str = "0.4.4+win.076";
+pub const VERSION: &str = "0.4.5+win.077";
 pub const SAMPLE: &str = "mixed-port: 17890\nmode: rule\nrules:\n  - MATCH,DIRECT\n";
 
 pub fn snapshot(source: &str, api: &Controller) -> Result<(String, u16)> {
@@ -208,7 +208,7 @@ impl Engine {
         let pins = [
             verify(
                 &exe,
-                "25341c1c930fc6800b337692a5c7002ab22a5506ff6244c7a3acc4361774396b",
+                "0414eb5187a60a848d11e89ae88bd48df52c0e763c2f53be36d091ee6fdc2fde",
             )?,
             verify(
                 &exe.with_file_name("wintun.dll"),
@@ -226,12 +226,19 @@ impl Engine {
             .arg(&path)
             .current_dir(home)
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .creation_flags(0x08000000)
-            .status();
+            .output();
         fs::remove_file(&path).map_err(|_| "校验临时文件清理失败")?;
-        if !status.is_ok_and(|s| s.success()) {
-            return Err("内核拒绝 TOML，请检查入口、DNS 和分流规则".into());
+        let out = status.map_err(|_| "无法启动内核进行 TOML 校验")?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            let reason = stderr
+                .lines()
+                .rev()
+                .find(|s| !s.trim().is_empty())
+                .unwrap_or("请检查入口、DNS 和分流规则");
+            return Err(format!("内核拒绝 TOML · {}", redact(reason)));
         }
         Ok(())
     }
@@ -294,8 +301,11 @@ impl Engine {
                 ("invalid bind", "监听地址无效"),
             ] {
                 if errors.contains(key) {
-                    return Err(msg.into());
+                    return Err(format!("{msg} · {}", redact(errors)));
                 }
+            }
+            if !errors.trim().is_empty() {
+                return Err(format!("校验失败 · {}", redact(errors)));
             }
         }
         if status.is_ok_and(|s| s.status.success()) {
@@ -668,6 +678,13 @@ mod tests {
     }
 }
 
+pub fn yaml_error(e: serde_yaml::Error) -> String {
+    let loc = e
+        .location()
+        .map(|l| format!("第 {} 行，第 {} 列", l.line(), l.column()))
+        .unwrap_or_default();
+    format!("YAML {loc} · {}", redact(&e.to_string()))
+}
 fn redact(raw: &str) -> String {
     use std::sync::LazyLock;
     static MASK: LazyLock<regex::Regex> = LazyLock::new(|| {

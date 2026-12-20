@@ -1,4 +1,4 @@
-# Windows 功能对照 · Kazenlo 0.7.6
+# Windows 功能对照 · Kazenlo 0.7.7
 
 范围为同仓库 lib 下的 Flutter 桌面页面与 desktop/src 的 Rust 客户端。只列 Windows。可操作的入口与本轮实际测试分开记录。
 

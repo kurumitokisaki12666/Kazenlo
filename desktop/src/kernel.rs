@@ -76,14 +76,14 @@ fn register(home: &Path, info: &Value, current: &str) -> Result<String> {
 }
 #[test]
 fn refuse_paths_and_downgrades() {
-    let mut v = json!({"version":"0.4.5","path":"external","exe_hash":"a".repeat(64),"dll_hash":"b".repeat(64)});
+    let mut v = json!({"version":"0.4.6","path":"external","exe_hash":"a".repeat(64),"dll_hash":"b".repeat(64)});
     let root = Path::new("sandbox");
     assert_eq!(
         candidate(root, &v, VERSION).unwrap().file,
-        root.join("kernels/0.4.5/AvenRoute.exe")
+        root.join("kernels/0.4.6/AvenRoute.exe")
     );
     for invalid in [
-        "0.3.7", "0.3.8", "0.3.9", "0.4.0", "0.4.1", "0.4.2", "0.4.3", "0.4.4", "../test",
+        "0.3.7", "0.3.8", "0.3.9", "0.4.0", "0.4.1", "0.4.2", "0.4.3", "0.4.4", "0.4.5", "../test",
         "1.1.1-rc", "1.2.3/",
     ] {
         v["version"] = invalid.into();
@@ -172,7 +172,7 @@ pub fn notify(home: &Path) -> Result<String> {
 }
 #[test]
 fn metadata_only() {
-    let mut v = json!({"tag_name":"v0.4.5","draft":false,"prerelease":false,"assets":[{"name":"AvenRoute-0.4.5-windows-x64.zip"}]});
+    let mut v = json!({"tag_name":"v0.4.6","draft":false,"prerelease":false,"assets":[{"name":"AvenRoute-0.4.6-windows-x64.zip"}]});
     assert!(
         release_notice(v.to_string().as_bytes(), VERSION)
             .unwrap()

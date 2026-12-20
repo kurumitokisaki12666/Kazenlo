@@ -26,10 +26,10 @@ use std::{
 };
 
 #[derive(Default, Clone)]
-struct Item(String, String, bool, String);
+struct Item(String, String, bool, String, Option<(String, bool, bool)>);
 impl Item {
     fn new(name: impl Into<String>, note: impl Into<String>) -> Self {
-        Self(name.into(), note.into(), false, String::new())
+        Self(name.into(), note.into(), false, String::new(), None)
     }
     fn act(mut self, action: impl Into<String>, chosen: bool) -> Self {
         self.2 = chosen;
@@ -60,23 +60,46 @@ fn real_usage_only() {
     assert_eq!(usage_parts("手动").0, -1.);
     assert_eq!(usage_parts("手动 · 125%").0, 1.);
 }
+#[test]
+fn card_keeps_identity_and_separates_expiry() {
+    use slint::Model;
+    let mut row = Item::new("demo", "3 节点").act("id", true);
+    row.4 = Some((
+        " · 已用 3 / 8 GiB · 37.50% · 到期 2030-01-01 UTC".into(),
+        true,
+        true,
+    ));
+    let cards = model(vec![row, Item::new("local", "1 节点").act("id2", false)]);
+    let a = cards.row_data(0).unwrap();
+    assert!(a.scheduled && a.online && a.chosen && a.action == "id");
+    assert_eq!(a.usage, 0.375);
+    assert_eq!(a.expires, "2030-01-01");
+    assert!(!a.quota.contains("到期"));
+    let b = cards.row_data(1).unwrap();
+    assert!(!b.online && !b.scheduled && !b.chosen && b.usage < 0.);
+}
 fn model(items: Vec<Item>) -> ModelRc<Entry> {
     ModelRc::from(
         items
             .into_iter()
-            .map(|Item(name, note, chosen, action)| {
+            .map(|Item(name, note, chosen, action, card)| {
                 let (name, flag) = if action.starts_with("select:") || action.starts_with("group:")
                 {
                     crate::flags::split(&name)
                 } else {
                     (name, Default::default())
                 };
-                let (usage, expires) = if action.starts_with("refresh:") {
-                    usage_parts(&name)
-                } else {
-                    (-1., String::new())
-                };
+                let (meter, online, scheduled) = card.unwrap_or_default();
+                let (usage, expires) = usage_parts(&meter);
+                let quota = meter
+                    .split(" · 到期 ")
+                    .next()
+                    .unwrap_or("")
+                    .trim_start_matches(" · ");
                 Entry {
+                    online,
+                    scheduled,
+                    quota: quota.into(),
                     usage,
                     expires: expires.into(),
                     delay: note
@@ -223,6 +246,11 @@ pub(crate) fn mutates_config(s: &str) -> bool {
                 | "import"
                 | "draft"
                 | "toml"
+                | "copy-draft"
+                | "copy-toml"
+                | "apply-toml"
+                | "card"
+                | "replace"
                 | "apply-draft"
                 | "rename"
                 | "scheduled"
@@ -250,6 +278,10 @@ fn validation_interlock() {
         "draft:test",
         "toml:test",
         "apply-draft:test",
+        "apply-toml:test",
+        "card:delete:a",
+        "replace:a",
+        "power",
         "use:x",
         "refresh:x",
         "ext:save:x",
@@ -779,6 +811,12 @@ impl App {
         }
         let nodes: Vec<_> = list.iter().take(4).map(|n| self.node(n)).collect();
         let mode = mode_name(&self.mode);
+        let privacy = self.mask_hosts;
+        let summary = if self.page == 2 && refresh {
+            Some(self.active_summary())
+        } else {
+            None
+        };
         let msg = self.notice.clone();
         let fetching = self.fetching;
         let validating = self.validating;
@@ -832,6 +870,10 @@ impl App {
             w.set_testing(testing);
             w.set_fetching(fetching);
             w.set_validating(validating);
+            w.set_privacy(privacy);
+            if let Some(s) = summary {
+                w.set_summary(s.into());
+            }
             w.set_sorted(sorted);
             w.set_managed(managed);
             w.set_remote(can_refresh);
@@ -1320,7 +1362,7 @@ impl App {
         Ok(())
     }
     fn command(&mut self, s: &str) -> Result<()> {
-        if self.validating && mutates_config(s) {
+        if (self.validating || self.fetching) && mutates_config(s) {
             return Err("正在校验，请稍候".into());
         }
         if self.tool_view == "purity" && (s == "tool" || s.starts_with("page:")) {
@@ -1534,6 +1576,22 @@ impl App {
         } else if s == "startup" {
             self.auto_start = !self.auto_start;
             self.save()?;
+        } else if let Some(args) = s.strip_prefix("card:") {
+            let (action, id) = args.split_once(':').ok_or("无效操作")?;
+            self.card_command(action, id)?;
+        } else if let Some(args) = s.strip_prefix("replace:") {
+            let (id, rest) = args.split_once(':').ok_or("配置不存在")?;
+            let (kind, raw) = rest.split_once(':').ok_or("缺少配置")?;
+            let file = self.managed_path(id)?;
+            if library::Profile::load(&file)?.url.is_some() {
+                return Err("远程订阅请另存副本".into());
+            }
+            let (yaml, toml) = match kind {
+                "toml" => (library::convert_toml(raw)?, Some(raw.to_string())),
+                "draft" => (raw.to_string(), None),
+                _ => return Err("配置类型无效".into()),
+            };
+            self.launch_profile(yaml, Some(file), Some("本地副本".into()), toml)?;
         } else if s == "edit" {
             if let Some(p) = self.profile.as_ref().filter(|p| library::managed(p))
                 && let Some(raw) = library::Profile::load(p)?.toml_source
@@ -1542,19 +1600,14 @@ impl App {
                 return Ok(());
             }
             let doc = self.read_profile()?;
-            let _ = self.view.upgrade_in_event_loop(move |w| {
-                if w.get_page() == 2 {
-                    w.set_kind("yaml".into());
-                    w.set_draft(doc.into());
-                    w.set_editing(true);
-                }
-            });
+            self.open_editor("yaml", doc);
         } else if s == "new-yaml" {
             self.open_editor("yaml", engine::SAMPLE.into());
         } else if s == "new-toml" {
             self.open_editor("toml","socks5 = \"127.0.0.1:1080\"\nhttp_connect = \"127.0.0.1:8080\"\ndefault_action = \"direct\"\n\n[[rules]]\nmatch = \"domain_suffix\"\nvalue = \"example.invalid\"\naction = \"reject\"\n".into());
         } else if let Some(raw) = s
             .strip_prefix("toml:")
+            .or_else(|| s.strip_prefix("copy-toml:"))
             .or_else(|| s.strip_prefix("apply-toml:"))
         {
             if s.starts_with("apply-toml:") && self.core.is_some() {
@@ -1569,19 +1622,17 @@ impl App {
             self.apply_next = s.starts_with("apply-toml:");
         } else if let Some(raw) = s
             .strip_prefix("draft:")
+            .or_else(|| s.strip_prefix("copy-draft:"))
             .or_else(|| s.strip_prefix("apply-draft:"))
         {
-            let doc: serde_yaml::Value = serde_yaml::from_str(raw).map_err(|_| "YAML 格式错误")?;
+            let doc: serde_yaml::Value = serde_yaml::from_str(raw).map_err(engine::yaml_error)?;
             if !doc.is_mapping() {
                 return Err("需要 YAML 对象".into());
             }
             self.launch_download(raw.into(), None, Some("本地副本".into()))?;
             self.apply_next = s.starts_with("apply-draft:");
         } else if s == "paste" {
-            let raw = arboard::Clipboard::new()
-                .and_then(|mut c| c.get_text())
-                .map_err(|_| "剪贴板没有可导入的文本")?;
-            self.launch_download(raw, None, None)?;
+            self.open_editor("batch", String::new());
         } else if let Some(raw) = s.strip_prefix("import:") {
             self.launch_download(raw.to_string(), None, None)?;
         } else if s.starts_with("use:")

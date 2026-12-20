@@ -430,7 +430,7 @@ pub fn act(w: &Desktop, op: &str, i: usize, s: slint::SharedString) -> Result<()
         return Ok(());
     }
     let mut r: Vec<_> = m.iter().collect();
-    if matches!(op, "swap" | "save" | "apply" | "write" | "stash") {
+    if matches!(op, "swap" | "save" | "copy" | "apply" | "write" | "stash") {
         let kind = w.get_kind();
         let v = if w.get_raw_mode() {
             w.get_draft().to_string()
@@ -457,6 +457,7 @@ pub fn act(w: &Desktop, op: &str, i: usize, s: slint::SharedString) -> Result<()
                 "rewrite" => "ext:save:",
                 "prefs" => "ext:prefs:",
                 "native" => "ext:native:",
+                _ if op == "copy" => "copy-toml:",
                 _ if op == "apply" => "apply-toml:",
                 _ => "toml:",
             };

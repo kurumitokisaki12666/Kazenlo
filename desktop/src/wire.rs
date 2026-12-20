@@ -15,7 +15,10 @@ fn client(route: Option<Route<'_>>) -> io::Result<Client> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(8))
         .timeout(Duration::from_secs(15))
-        .user_agent("clash-verge/v2 Kazenlo/0.7.6");
+        .user_agent(concat!(
+            "clash-verge/v2 Kazenlo/",
+            env!("CARGO_PKG_VERSION")
+        ));
     if let Some(r) = route {
         b = b.proxy(loopback(r)?);
     }
@@ -158,7 +161,10 @@ pub fn subscription(
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(8))
                 .read_timeout(Duration::from_secs(15))
-                .user_agent("clash-verge/v2 Kazenlo/0.7.6");
+                .user_agent(concat!(
+                    "clash-verge/v2 Kazenlo/",
+                    env!("CARGO_PKG_VERSION")
+                ));
             if !local && let Some(route) = r {
                 builder = builder.proxy(loopback(route).map_err(|e| e.to_string())?);
             }

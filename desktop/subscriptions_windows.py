@@ -97,27 +97,56 @@ def run(exe,home,server,probe,echo):
         # is not an ordering key for freshly imported subscriptions.
         print("fixture name order differs from import order:",first>second)
         t=time.monotonic()
-        click(435,267,.08)
+        click(293,324,.08)
         wait(lambda:selected()==first)
         elapsed=time.monotonic()-t
         verify(True)
-        click(435,367)
+        click(293,440)
         wait(lambda:selected()==second)
         verify(False)
         print(f'PASS hot swap + isolated selections, first switch including input {elapsed:.3f}s')
+        # An inactive card is editable without changing the live route.
+        from history_windows import crypt
+        def read_first():return json.loads(crypt(first.read_bytes(),False))
+        def core_pid():
+            output=subprocess.check_output(['pwsh','-NoProfile','-Command',
+                f"""(Get-CimInstance Win32_Process -Filter "ParentProcessId={p.pid} AND Name='AvenRoute.exe'").ProcessId"""],text=True)
+            return int(output.strip())
+        core=core_pid()
+        dismiss()
+        click(610,323)
+        wait(lambda:read_first()["interval"]==21600)
+        assert selected()==second
+        dismiss()
+        click(530,323)
+        click(405,157)
+        for c in 'Renamed':
+            for msg,key,l in [(256,231,1),(258,ord(c),1),(257,231,0xc0000001)]:
+                user.PostMessageW(wt.HWND(h),msg,key,l)
+        time.sleep(.35)
+        click(1000,157)
+        wait(lambda:'Renamed' in read_first()["title"])
+        dismiss()
+        saved=first.read_bytes()
+        click(375,323,.8)
+        wait(lambda:first.read_bytes()!=saved)
+        assert 'Renamed' in read_first()["title"] and read_first()["interval"]==21600
+        assert selected()==second and core==core_pid()
+        verify(False)
+        print("PASS inactive rename, scheduled refresh and update preserved PID and route")
         old=second.read_bytes()
         Fixture.broken=True
-        click(440,417,.9)
+        click(374,440,.9)
         assert Fixture.requests[-1]=='/two' and second.read_bytes()==old
         verify(False)
         dismiss()
         Fixture.broken=False
-        click(440,417,.85)
+        click(374,440,.85)
         wait(lambda:second.read_bytes()!=old)
         verify(False)
         print('PASS failed update kept original contents and route, valid update preserved selection')
         dismiss()
-        click(320,207)
+        click(456,440)
         client=wt.RECT()
         assert user.GetClientRect(wt.HWND(h),ct.byref(client))
         click(991,client.bottom/scale-56,.85)
@@ -125,6 +154,14 @@ def run(exe,home,server,probe,echo):
         assert selected()==second
         verify(False)
         print('PASS local YAML copy validated, active subscription unchanged')
+        dismiss()
+        click(685,323)
+        assert first.exists()
+        click(685,323)
+        wait(lambda:not first.exists())
+        assert selected()==second and core==core_pid() and len(list(base.glob("*.kz")))==2
+        verify(False)
+        print("PASS two-step deletion of inactive subscription preserved PID and live route")
     finally:
         h=window(p.pid)
         if h:user.PostMessageW(wt.HWND(h),16,0,0)

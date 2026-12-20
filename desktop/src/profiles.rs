@@ -26,52 +26,81 @@ impl App {
             }))
         })
     }
+    pub(super) fn active_summary(&self) -> String {
+        let Ok(raw) = self.read_profile() else {
+            return "无法读取当前配置".into();
+        };
+        let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&raw) else {
+            return "配置解析失败".into();
+        };
+        let count = |key: &str| doc[key].as_sequence().map_or(0, Vec::len);
+        let src = if self.profile.is_none() {
+            "内置示例"
+        } else if self
+            .profiles
+            .iter()
+            .any(|p| Some(&p.file) == self.profile.as_ref() && p.remote)
+        {
+            "远程订阅"
+        } else {
+            "本地配置"
+        };
+        let port = if let Ok(Some(raw)) = self.native_source() {
+            format!(
+                "SOCKS5 / HTTP   {}",
+                engine::NativePorts::parse(&raw)
+                    .map(|p| format!("{} / {}", p.socks5.port(), p.http_connect.port()))
+                    .unwrap_or_default()
+            )
+        } else {
+            format!("Mixed   {}", doc["mixed-port"].as_u64().unwrap_or(17890))
+        };
+        format!(
+            "{src}   ·   {port}\n\n节点    {}        策略组    {}        规则    {}",
+            count("proxies"),
+            count("proxy-groups"),
+            count("rules")
+        )
+    }
+    pub(super) fn card_command(&mut self, action: &str, id: &str) -> Result<()> {
+        let (id, arg) = id.split_once(':').unwrap_or((id, ""));
+        let path = self.managed_path(id)?;
+        match action {
+            "edit" => {
+                let p = Profile::load(&path)?;
+                let target = if p.url.is_none() {
+                    id.to_owned()
+                } else {
+                    String::new()
+                };
+                if let Some(raw) = p.toml_source {
+                    self.open_target("toml", raw, target)
+                } else {
+                    self.open_target("yaml", p.yaml, target)
+                };
+                Ok(())
+            }
+            "rename" => self.modify_profile(&format!("rename:{arg}"), path),
+            "delete" | "interval" => self.modify_profile(action, path),
+            _ => Err("无效配置操作".into()),
+        }
+    }
     pub(super) fn profile_rows(&self) -> Vec<Item> {
         let mut items = Vec::new();
         for info in &self.profiles {
             let chosen = self.profile.as_ref() == Some(&info.file);
             let id = info.file.file_stem().unwrap().to_string_lossy();
-            let age = library::now().saturating_sub(info.updated) / 60;
-            let time = if age == 0 {
-                "刚刚".into()
-            } else if age < 60 {
-                format!("{age} 分钟前")
-            } else {
-                format!("{} 小时前", age / 60)
-            };
-            items.push(
-                Item::new(
-                    format!(
-                        "{}  ·  {}",
-                        if self.mask_hosts {
-                            "••••••"
-                        } else {
-                            &info.title
-                        },
-                        id.chars().take(5).collect::<String>()
-                    ),
-                    format!(
-                        "{} 节点 · {}",
-                        info.count,
-                        if chosen { "使用中" } else { "切换" }
-                    ),
-                )
-                .act(format!("use:{id}"), chosen),
-            );
-            if info.remote {
-                let auto = if info.interval == 0 {
-                    "手动"
+            let mut row = Item::new(
+                if self.mask_hosts {
+                    "••••••".to_owned()
                 } else {
-                    "每 6 小时"
-                };
-                items.push(
-                    Item::new(
-                        format!("更新于 {time}  ·  {auto}{}", info.usage),
-                        "立即更新",
-                    )
-                    .act(format!("refresh:{id}"), false),
-                );
-            }
+                    info.title.clone()
+                },
+                format!("{} 节点", info.count),
+            )
+            .act(id.to_string(), chosen);
+            row.4 = Some((info.usage.clone(), info.remote, info.interval != 0));
+            items.push(row);
         }
         if let Some(p) = &self.profile
             && !library::managed(p)
@@ -88,13 +117,6 @@ impl App {
                 .act(String::new(), true),
             );
         }
-        items.push(
-            Item::new("本机直连示例 · Mixed 17890", "使用示例")
-                .act("sample", self.profile.is_none()),
-        );
-        items.push(Item::new("新建 YAML", "打开示例").act("new-yaml", false));
-        items.push(Item::new("新建 TOML", "表单与原文").act("new-toml", false));
-        items.push(Item::new("导出当前 YAML · 包含凭据", "保存到文件").act("export-config", false));
         items
     }
     pub(super) fn managed_path(&self, id: &str) -> Result<PathBuf> {
@@ -143,19 +165,23 @@ impl App {
         thread::spawn(move || {
             let result = (|| {
                 let previous = update.as_deref().map(Profile::load).transpose()?;
-                let input = if let Some(p) = &previous {
+                let local = title.as_deref() == Some("本地副本")
+                    && previous.as_ref().is_none_or(|p| p.url.is_none());
+                let input = if local {
+                    source.as_str()
+                } else if let Some(p) = &previous {
                     p.url.as_deref().ok_or("仅支持远程订阅更新")?
                 } else {
                     &source
                 };
-                let local = title.as_deref() == Some("本地副本") && previous.is_none();
+
                 if let Some(raw) = &toml_source {
                     engine::NativePorts::parse(raw)?;
                     Engine::check_toml(&dir, raw)?;
                 }
                 let mut profile = if local {
                     let doc: serde_yaml::Value =
-                        serde_yaml::from_str(input).map_err(|_| "本地 YAML 无效")?;
+                        serde_yaml::from_str(input).map_err(engine::yaml_error)?;
                     let port = doc
                         .get("mixed-port")
                         .map(|v| {
@@ -232,7 +258,7 @@ impl App {
         } else {
             p.save(&file)?;
         }
-        if !update {
+        if !update || p.url.is_none() {
             let _ = self.view.upgrade_in_event_loop(|w| {
                 w.set_editing(false);
                 w.set_draft("".into());
@@ -273,7 +299,15 @@ impl App {
         if let Some(id) = s.strip_prefix("refresh:") {
             return self.launch_download(String::new(), Some(self.managed_path(id)?), None);
         }
-        let file = self.active_file()?;
+        self.modify_profile(s, self.active_file()?)
+    }
+    fn modify_profile(&mut self, s: &str, file: PathBuf) -> Result<()> {
+        if s == "delete" && self.profile.as_ref() != Some(&file) {
+            fs::remove_file(&file).map_err(|_| "无法删除配置")?;
+            self.profiles.retain(|v| v.file != file);
+            self.notice = "已删除未使用配置".into();
+            return Ok(());
+        }
         if s == "delete" {
             if self.core.is_some() || self.fetching {
                 return Err("请先停止内核并等待更新完成".into());
