@@ -1904,7 +1904,7 @@ pub fn run(view: Weak<Desktop>, dir: PathBuf, send: Sender<Event>, rx: Receiver<
                 }
                 Ok(())
             }
-            Ok(Event::Open(_) | Event::Workspace(_, false)) if app.validating => {
+            Ok(Event::Open(_) | Event::Workspace(_, false)) if app.validating || app.fetching => {
                 Err("正在校验，请稍候".into())
             }
             Ok(Event::Workspace(path, export)) => app.workspace(&path, export),

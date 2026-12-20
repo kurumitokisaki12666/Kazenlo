@@ -26,6 +26,17 @@ def run(exe,home,kind):
         assert Path(json.loads((base/'state.json').read_text())['profile']).resolve()==file.resolve()
         data=json.loads(crypt(file.read_bytes(),False))
         assert 'MATCH,DIRECT' in data['yaml']
+        if kind=='yaml':
+            click(431,86)
+            click(442,323) # second button on local card, no remote actions
+            before=file.read_bytes()
+            click(991,rect.bottom/s-56)
+            wait(lambda:file.read_bytes()!=before)
+            # DPAPI encryption uses a fresh nonce; verify single-file identity separately.
+            time.sleep(1)
+            assert len(list(base.glob("*.kz")))==1 and file.exists()
+            assert json.loads(crypt(file.read_bytes(),False))["yaml"]==data["yaml"]
+            print("PASS YAML in-place save retained the selected file")
         if kind=='toml':
             assert data['toml_source'].startswith('socks5 = "127.0.0.1:1080"')
             assert data['toml_source'].endswith('action = "reject"\n')

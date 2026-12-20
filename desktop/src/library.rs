@@ -120,8 +120,26 @@ pub fn convert_toml(raw: &str) -> Result<String> {
         }
     }
     validate_text(raw)?;
-    let cfg: Legacy = toml::from_str(raw.strip_prefix('\u{feff}').unwrap_or(raw))
-        .map_err(|_| "此 TOML 无法转成 Mixed 配置，可用「保存原文」保留全部字段")?;
+    let cfg: Legacy = toml::from_str(raw.strip_prefix('\u{feff}').unwrap_or(raw)).map_err(|e| {
+        let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw);
+        let line = e.span().map(|span| {
+            raw.as_bytes()[..span.start.min(raw.len())]
+                .iter()
+                .filter(|&&b| b == b'\n')
+                .count()
+                + 1
+        });
+        let reason = e
+            .message()
+            .split(['\'', '"', '\x60'])
+            .next()
+            .unwrap_or("字段无效");
+        format!(
+            "TOML {} · {}",
+            line.map(|l| format!("第 {l} 行")).unwrap_or_default(),
+            reason
+        )
+    })?;
     if !cfg.socks5.ip().is_loopback() || !cfg.http_connect.ip().is_loopback() {
         return Err("Kazenlo仅支持本机入口".into());
     }

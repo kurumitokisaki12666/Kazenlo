@@ -62,6 +62,10 @@ def run(exe, home):
         click(1020,110)
         click(650,205)
         click(901,bottom)
+        # First keep the editor, then discard via sidebar navigation.
+        click(rect.right/s/2+77,rect.bottom/s/2+35)
+        click(85,214)
+        click(rect.right/s/2-77,rect.bottom/s/2+35)
         assert 'guard: true' in crypt(prefs.read_bytes(),False).decode()
         assert not (base/'session.toml').exists() and not (base/'session.yaml').exists()
         print("PASS corrupt prefs backed up, advanced settings encrypted save and cancel, no running core")

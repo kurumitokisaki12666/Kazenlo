@@ -261,7 +261,7 @@ export component Desktop inherits Window {
     private property <length> item-h:(bottom - 12px)/4;
     private property <bool> ready:running && !busy;
     function go(n:int) {if root.editing {root.request-leave(n);return;}root.navigate(n);}
-    function navigate(n:int){root.delete-id="";root.input="";root.renaming=false;root.removing=false;root.page=n;root.command("page:"+n);}
+    function navigate(n:int){root.delete-id="";root.shield=root.privacy;root.input="";root.renaming=false;root.removing=false;root.page=n;root.command("page:"+n);}
     if glass: Rectangle {x:0;y:0;width:100%;height:100%;Image {width:100%;height:100%;image-fit:fill;source:Palette.lens(0,0,parent.width/1px,parent.height/1px,Palette.light,0);}}
     Panel {
         x:10px;y:10px;width:root.rail - 10px;height:root.height - 20px;
@@ -447,7 +447,7 @@ export component Desktop inherits Window {
             }
             if root.form:Button{x:12px;y:parent.height - 52px;width:60px;caption:root.raw-mode ? "表单" : "原文";invoke=>{root.form-op("swap",0,"");}}
             if (root.kind=="native" || root.kind=="toml") && !root.raw-mode:Button{x:76px;y:parent.height - 52px;width:62px;caption:"+ 规则";invoke=>{root.form-op("add-rule",0,"");}}
-            if (root.kind!="rules" && !root.form) || root.raw-mode: TextEdit{x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;read-only:root.validating;text<=>root.draft;font-family:"Consolas";font-size:14px;}
+            if (root.kind!="rules" && !root.form) || root.raw-mode: TextEdit{x:18px;y:54px;width:parent.width - 36px;height:parent.height - 120px;read-only:root.validating || root.fetching || root.pending-page!=-2;text<=>root.draft;font-family:"Consolas";font-size:14px;}
             if root.kind=="rules": Button{x:14px;y:parent.height - 52px;width:60px;caption:root.raw-mode ? "表格" : "原文";invoke=>{root.rule-op("swap",0,"");}}
             if root.kind=="rules" && !root.raw-mode: Button{x:79px;y:parent.height - 52px;width:60px;caption:"添加";invoke=>{root.rule-op("add",0,"");}}
             if root.kind=="rules" && root.managed: Button{x:144px;y:parent.height - 52px;width:112px;caption:"恢复原规则";invoke=>{root.command("ext:original");}}
@@ -549,7 +549,7 @@ export component Desktop inherits Window {
                 private property<length> side:root.wide-config ? min(350px,self.width*0.36) : 0px;
                 if root.entries.length==0:Sub{x:12px;y:12px;width:parent.width - parent.side - 20px;height:52px;text:"暂无配置 · 粘贴订阅链接或选择本地文件";}
                 ListView {
-                    width:parent.width - parent.side;height:parent.height;
+                    x:0px;y:0px;width:parent.width - parent.side;height:parent.height;
                     for data in root.entries: Rectangle {
                         height:116px;
                         Rectangle {
@@ -565,7 +565,7 @@ export component Desktop inherits Window {
                                 if data.action!="":Button{caption:data.chosen ? "当前" : "切换";primary:!data.chosen;enabled:!root.locked && !data.chosen;invoke=>{root.command("use:"+data.action);}}
                                 if data.online:Button{caption:"更新";enabled:!root.locked;invoke=>{root.command("refresh:"+data.action);}}
                                 Button{caption:data.online || data.action=="" ? "编辑副本" : "编辑";enabled:!root.locked;invoke=>{root.command(data.action=="" ? "edit" : "card:edit:"+data.action);}}
-                                if data.action!="":Button{caption:"重命名";enabled:!root.locked && !root.privacy;invoke=>{root.rename-id=data.action;root.input=data.name;root.renaming=true;}}
+                                if data.action!="":Button{caption:"重命名";enabled:!root.locked && !root.privacy;hint:root.privacy ? "关闭隐私模式后可查看原名" : "重命名";invoke=>{root.rename-id=data.action;root.input=data.name;root.renaming=true;}}
                                 if data.online:Button{caption:data.scheduled ? "定时 6h" : "定时关";enabled:!root.locked;invoke=>{root.command("card:interval:"+data.action);}}
                                 if data.action!="":Button{caption:root.delete-id==data.action ? "确认删除" : "删除";enabled:!root.locked && !(root.running && data.chosen);invoke=>{if root.delete-id==data.action {root.command("card:delete:"+data.action);root.delete-id="";}else{root.delete-id=data.action;}}}
                             }
@@ -573,7 +573,7 @@ export component Desktop inherits Window {
                     }
                 }
                 if root.wide-config: Rectangle {
-                    x:parent.width - parent.side + 6px;width:parent.side - 6px;height:208px;border-radius:16px;background:Palette.light ? #ffffffaa : #ffffff0b;
+                    x:parent.width - parent.side + 6px;y:0px;width:parent.side - 6px;height:208px;border-radius:16px;background:Palette.light ? #ffffffaa : #ffffff0b;
                     Label{x:18px;y:12px;width:parent.width - 36px;height:32px;font-weight:600;text:"当前配置";}
                     Sub{x:18px;y:50px;width:parent.width - 36px;height:86px;wrap:word-wrap;text:root.summary;}
                     Button{x:16px;y:151px;width:parent.width - 32px;caption:"查看节点  ›";invoke=>{root.go(1);}}

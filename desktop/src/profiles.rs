@@ -261,6 +261,8 @@ impl App {
         if !update || p.url.is_none() {
             let _ = self.view.upgrade_in_event_loop(|w| {
                 w.set_editing(false);
+                w.set_initial("".into());
+                w.set_target_id("".into());
                 w.set_draft("".into());
                 w.set_fields(Default::default());
             });
@@ -457,7 +459,7 @@ impl App {
         Ok(())
     }
     pub(super) fn due(&mut self) {
-        if self.fetching {
+        if self.fetching || self.validating {
             return;
         }
         let now = library::now();

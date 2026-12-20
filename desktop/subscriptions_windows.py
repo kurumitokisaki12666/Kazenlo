@@ -120,6 +120,9 @@ def run(exe,home,server,probe,echo):
         dismiss()
         click(530,323)
         click(405,157)
+        # Keep VK_PACKET and WM_CHAR adjacent when winit peeks ahead.
+        for _ in range(450):
+            user.PostMessageW(wt.HWND(h),512,0,0)
         for c in 'Renamed':
             for msg,key,l in [(256,231,1),(258,ord(c),1),(257,231,0xc0000001)]:
                 user.PostMessageW(wt.HWND(h),msg,key,l)
@@ -134,6 +137,7 @@ def run(exe,home,server,probe,echo):
         assert selected()==second and core==core_pid()
         verify(False)
         print("PASS inactive rename, scheduled refresh and update preserved PID and route")
+        dismiss()
         old=second.read_bytes()
         Fixture.broken=True
         click(374,440,.9)
