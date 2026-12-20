@@ -1,0 +1,55 @@
+name: Windows x64 verification
+on:
+  push:
+    branches: [main, 'fix/windows-*', 'release/**']
+  pull_request:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Windows x64 gate
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read pinned AvenRoute commit
+        id: revision
+        shell: pwsh
+        run: |
+          $revision = (Get-Content -Raw desktop/avenroute.rev).Trim()
+          if ($revision -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid AvenRoute pin' }
+          "sha=$revision" >> $env:GITHUB_OUTPUT
+      - uses: actions/checkout@v4
+        with:
+          repository: kurumitokisaki12666/AvenRoute
+          ref: ${{ steps.revision.outputs.sha }}
+          path: core-check
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            core-check
+            desktop
+            native
+      - run: cargo fmt --manifest-path desktop/Cargo.toml --all -- --check
+      - run: cargo clippy --manifest-path desktop/Cargo.toml --release --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path native/Cargo.toml --locked
+      - run: cargo build --manifest-path core-check/Cargo.toml --release --locked
+      - run: python core-check/tests/smoke.py core-check/target/release/AvenRoute.exe
+      - run: cargo test --manifest-path desktop/Cargo.toml --release --locked
+        env:
+          KAZENLO_TEST_CORE: ${{ github.workspace }}\core-check\target\release\AvenRoute.exe
+      - run: cargo build --manifest-path desktop/Cargo.toml --release --locked
